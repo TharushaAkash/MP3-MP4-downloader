@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import './App.css'
 
 const platforms = [
@@ -10,8 +10,34 @@ const platforms = [
   { name: 'SoundCloud', url: 'www.soundcloud.com', icon: 'SC' },
 ]
 
+const API_BASE = (import.meta.env.VITE_API_BASE || '').replace(/\/$/, '')
+const API_ROOT = API_BASE ? `${API_BASE}/api/url` : '/api/url'
+
+const parseApiError = async (response, fallbackMessage) => {
+  try {
+    const data = await response.json()
+    return data?.error || data?.message || fallbackMessage
+  } catch {
+    return fallbackMessage
+  }
+}
+
+const formatFileSize = (bytes) => {
+  if (!bytes || Number.isNaN(Number(bytes))) return 'Unknown size'
+  const size = Number(bytes)
+  const units = ['B', 'KB', 'MB', 'GB']
+  let index = 0
+  let value = size
+
+  while (value >= 1024 && index < units.length - 1) {
+    value /= 1024
+    index += 1
+  }
+
+  return `${value.toFixed(index === 0 ? 0 : 1)} ${units[index]}`
+}
+
 function App() {
-  const timerRef = useRef(null)
   const [isDark, setIsDark] = useState(() => {
     const saved = localStorage.getItem('theme')
     if (saved) return saved === 'dark'
@@ -20,8 +46,24 @@ function App() {
   const [query, setQuery] = useState('')
   const [progress, setProgress] = useState(0)
   const [status, setStatus] = useState('idle')
-  const [message, setMessage] = useState('Paste a video URL, then start download.')
+  const [message, setMessage] = useState('Paste a video URL, then get formats.')
   const [showFormatMenu, setShowFormatMenu] = useState(false)
+  const [mediaTitle, setMediaTitle] = useState('')
+  const [allFormats, setAllFormats] = useState([])
+  const [selectedType, setSelectedType] = useState('mp4')
+  const [selectedFormatId, setSelectedFormatId] = useState('')
+
+  const filteredFormats = useMemo(() => {
+    if (selectedType === 'mp3') {
+      return allFormats
+        .filter((f) => f.isAudioOnly)
+        .sort((a, b) => (b.abr || 0) - (a.abr || 0))
+    }
+
+    return allFormats
+      .filter((f) => f.hasVideo && f.ext === 'mp4')
+      .sort((a, b) => (b.height || 0) - (a.height || 0))
+  }, [allFormats, selectedType])
 
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', isDark ? 'dark' : 'light')
@@ -29,52 +71,120 @@ function App() {
   }, [isDark])
 
   useEffect(() => {
-    return () => {
-      if (timerRef.current) {
-        clearInterval(timerRef.current)
-      }
-    }
-  }, [])
-
-  const startDownload = (format) => {
-    if (!query.trim()) {
-      setStatus('error')
-      setMessage('Please enter a video URL or title first.')
-      setShowFormatMenu(false)
+    if (!filteredFormats.length) {
+      setSelectedFormatId('')
       return
     }
 
-    if (timerRef.current) {
-      clearInterval(timerRef.current)
+    setSelectedFormatId(filteredFormats[0].format_id)
+  }, [filteredFormats])
+
+  const fetchFormats = async () => {
+    if (!query.trim()) {
+      setStatus('error')
+      setMessage('Please enter a video URL first.')
+      return
     }
 
-    setStatus('downloading')
-    setMessage(`Preparing ${format} download...`)
-    setProgress(0)
-    setShowFormatMenu(false)
+    try {
+      setStatus('fetching')
+      setMessage('Fetching available qualities...')
+      setProgress(20)
+      setShowFormatMenu(true)
 
-    timerRef.current = setInterval(() => {
-      setProgress((prev) => {
-        const step = Math.floor(Math.random() * 15) + 7
-        const next = Math.min(prev + step, 100)
-
-        if (next >= 100) {
-          clearInterval(timerRef.current)
-          timerRef.current = null
-          const success = Math.random() > 0.15
-          setStatus(success ? 'success' : 'error')
-          setMessage(
-            success
-              ? `${format} download complete. Your file is ready.`
-              : 'Download failed. Try another URL or retry.',
-          )
-        } else {
-          setMessage(`Downloading... ${next}%`)
-        }
-
-        return next
+      const response = await fetch(API_ROOT, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ url: query.trim() }),
       })
-    }, 450)
+
+      if (!response.ok) {
+        const message = await parseApiError(response, 'Could not load available formats')
+        throw new Error(message)
+      }
+
+      const data = await response.json()
+      setAllFormats(data.formats || [])
+      setMediaTitle(data.title || '')
+      setStatus('ready')
+      setProgress(100)
+      setMessage('Formats loaded. Choose type and quality, then start download.')
+    } catch (error) {
+      setStatus('error')
+      setProgress(0)
+      setMessage(error.message || 'Failed to fetch formats.')
+      setShowFormatMenu(false)
+    }
+  }
+
+  const startDownload = async () => {
+    if (!selectedFormatId) {
+      setStatus('error')
+      setMessage('Select a quality option first.')
+      return
+    }
+
+    try {
+      setStatus('downloading')
+      setMessage(`Starting ${selectedType.toUpperCase()} download...`)
+      setProgress(5)
+
+      const params = new URLSearchParams({
+        url: query.trim(),
+        format_id: selectedFormatId,
+        type: selectedType,
+      })
+
+      const response = await fetch(`${API_ROOT}?${params.toString()}`)
+      if (!response.ok) {
+        const message = await parseApiError(response, 'Download failed to start')
+        throw new Error(message)
+      }
+
+      const contentLength = Number(response.headers.get('content-length') || 0)
+      const reader = response.body?.getReader()
+      const chunks = []
+      let received = 0
+
+      if (!reader) {
+        throw new Error('Browser cannot read download stream')
+      }
+
+      while (true) {
+        const { done, value } = await reader.read()
+        if (done) break
+        chunks.push(value)
+        received += value.length
+
+        if (contentLength > 0) {
+          const next = Math.min(95, Math.round((received / contentLength) * 100))
+          setProgress(next)
+          setMessage(`Downloading... ${next}%`)
+        } else {
+          setProgress((prev) => Math.min(95, prev + 3))
+          setMessage('Downloading...')
+        }
+      }
+
+      const blob = new Blob(chunks, {
+        type: selectedType === 'mp3' ? 'audio/mpeg' : 'video/mp4',
+      })
+      const fileUrl = window.URL.createObjectURL(blob)
+      const a = document.createElement('a')
+      a.href = fileUrl
+      a.download = `${(mediaTitle || 'download').replace(/[\\/:*?"<>|]/g, '_')}.${selectedType}`
+      document.body.appendChild(a)
+      a.click()
+      a.remove()
+      window.URL.revokeObjectURL(fileUrl)
+
+      setStatus('success')
+      setProgress(100)
+      setMessage(`${selectedType.toUpperCase()} download complete.`)
+    } catch (error) {
+      setStatus('error')
+      setMessage(error.message || 'Download failed.')
+    }
   }
 
   return (
@@ -92,7 +202,7 @@ function App() {
           <input
             className="search-input"
             type="text"
-            placeholder="Paste video URL or type video title"
+            placeholder="Paste video URL"
             value={query}
             onChange={(event) => setQuery(event.target.value)}
           />
@@ -109,29 +219,63 @@ function App() {
             </span>
           </button>
           <div className="download-actions">
-            <button
-              className="search-btn"
-              onClick={() => setShowFormatMenu((prev) => !prev)}
-            >
-              Download
+            <button className="search-btn" onClick={fetchFormats}>
+              Get Qualities
             </button>
-            {showFormatMenu && (
-              <div className="format-menu">
-                <button className="format-btn" onClick={() => startDownload('MP3')}>
-                  Download MP3
-                </button>
-                <button className="format-btn" onClick={() => startDownload('MP4')}>
-                  Download MP4
-                </button>
-              </div>
-            )}
           </div>
         </header>
 
         <section className="hero fade-in-up">
-          <h2>Search Video Name from YouTube</h2>
-          <p>Click a site below to find your favorite videos easily</p>
+          <h2>Download Video or MP3</h2>
+          <p>Load formats, pick quality, then download</p>
         </section>
+
+        {showFormatMenu && (
+          <section className="progress-panel fade-in-up">
+            <div className="format-type-row">
+              <button
+                className={`type-btn ${selectedType === 'mp4' ? 'active' : ''}`}
+                onClick={() => setSelectedType('mp4')}
+              >
+                MP4
+              </button>
+              <button
+                className={`type-btn ${selectedType === 'mp3' ? 'active' : ''}`}
+                onClick={() => setSelectedType('mp3')}
+              >
+                MP3
+              </button>
+            </div>
+
+            <div className="quality-list">
+              {filteredFormats.length ? (
+                filteredFormats.slice(0, 10).map((format) => (
+                  <label key={`${selectedType}-${format.format_id}`} className="quality-item">
+                    <input
+                      type="radio"
+                      name="quality"
+                      value={format.format_id}
+                      checked={selectedFormatId === format.format_id}
+                      onChange={(e) => setSelectedFormatId(e.target.value)}
+                    />
+                    <span>
+                      {selectedType === 'mp3'
+                        ? `${format.abr || 'Unknown'} kbps`
+                        : `${format.quality || format.height || 'Unknown'} (${format.ext})`}
+                    </span>
+                    <small>{formatFileSize(format.filesize)}</small>
+                  </label>
+                ))
+              ) : (
+                <p className="progress-message">No formats available for this type.</p>
+              )}
+            </div>
+
+            <button className="search-btn" onClick={startDownload} disabled={!selectedFormatId}>
+              Download {selectedType.toUpperCase()}
+            </button>
+          </section>
+        )}
 
         <section className="progress-panel fade-in-up">
           <div className="progress-row">
