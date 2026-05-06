@@ -57,7 +57,15 @@ export default async function getInfo(req, res){
                 
                 const availableFormats = [];
                 
-                // Add the MP3 option at the top!
+                // Add the Best Video option at the top!
+                availableFormats.push({
+                    format_id: 'best', // 'best' always grabs the highest quality pre-merged video + audio stream
+                    quality: 'Best Quality (Video + Audio)',
+                    ext: 'mp4',
+                    type: 'Video'
+                });
+
+                // Add the MP3 option!
                 availableFormats.push({
                     format_id: 'bestaudio', // yt-dlp will pull the best audio to convert
                     quality: 'High Quality',
@@ -70,6 +78,10 @@ export default async function getInfo(req, res){
                     if (f.ext === 'mhtml' || (f.format_note && f.format_note.includes('storyboard'))) return;
                     // Skip if neither audio nor video
                     if (f.vcodec === 'none' && f.acodec === 'none') return;
+                    
+                    // CRITICAL: Skip video-only streams (where video exists but audio is 'none')
+                    // Because we stream directly to the browser, we cannot merge separated video and audio on the fly.
+                    if (f.vcodec !== 'none' && f.acodec === 'none') return;
 
                     let type = f.vcodec === 'none' ? 'Audio' : 'Video';
                     let quality = f.format_note || f.resolution || 'unknown';
