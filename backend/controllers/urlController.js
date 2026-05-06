@@ -1,4 +1,4 @@
-import exec from 'child_process'
+import { exec } from "child_process";
 import { title } from 'process';
 
 export default async function getInfo(req, res){
@@ -7,6 +7,7 @@ export default async function getInfo(req, res){
 
         exec(`yt-dlp -J ${url}`, (err, stdout) => {
             if(err){
+                console.log(err.message);
                 return res.status(500).json({error: err.message});
             }
 
@@ -25,6 +26,7 @@ export default async function getInfo(req, res){
 
 
     }catch(err){
+        console.log(err.message);
         res.status(500).json(
             {
                 message: err.message
@@ -32,4 +34,20 @@ export default async function getInfo(req, res){
         )
     }
 
+}
+
+
+
+export async function downlaod(req, res) {
+    try {
+
+        const { url } = req.query;
+        const process = exec(`yt-dlp -o - ${url}`);
+
+        res.setHeader("Content-Disposition", "attachment; filename=video.mp4")
+        process.stdout.pipe(res);
+
+    }catch(err){
+        res.status(500).json({message: err.message});
+    }
 }
