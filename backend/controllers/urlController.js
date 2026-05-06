@@ -76,20 +76,17 @@ export default async function getInfo(req, res){
                 data.formats.forEach(f => {
                     // Skip storyboards
                     if (f.ext === 'mhtml' || (f.format_note && f.format_note.includes('storyboard'))) return;
-                    // Skip if neither audio nor video
-                    if (f.vcodec === 'none' && f.acodec === 'none') return;
-                    
-                    // CRITICAL: Skip video-only streams (where video exists but audio is 'none')
-                    // Because we stream directly to the browser, we cannot merge separated video and audio on the fly.
-                    if (f.vcodec !== 'none' && f.acodec === 'none') return;
+                    // Instead of skipping high-quality silent videos, we flag them to be merged with audio later
+                    const needsMerge = f.vcodec !== 'none' && f.acodec === 'none';
+                    const customFormatId = needsMerge ? `${f.format_id}_merged` : f.format_id;
 
                     let type = f.vcodec === 'none' ? 'Audio' : 'Video';
                     let quality = f.format_note || f.resolution || 'unknown';
 
                     availableFormats.push({
-                        format_id: f.format_id,
-                        quality: quality,
-                        ext: f.ext,
+                        format_id: customFormatId,
+                        quality: quality + (needsMerge ? ' (HD Merged)' : ''),
+                        ext: 'mp4', // Force MP4 for merged output
                         type: type
                     });
                 });
@@ -121,12 +118,17 @@ export async function download(req, res) {
         // We strip non-ASCII chars for the fallback filename, and use the encodedTitle for the proper UTF-8 filename.
         const asciiTitle = safeTitle.replace(/[^\x20-\x7E]/g, '').replace(/["\\]/g, '').trim() || 'download';
         
-        // If the user requested MP3, we must use the extraction commands and save to a temp file
-        // because yt-dlp cannot extract to mp3 directly to stdout natively.
-        if (ext === 'mp3') {
-            const tempFileName = `audio_${Date.now()}`;
+        // Check if this format requires merging
+        const needsMerge = format_id && format_id.endsWith('_merged');
+        const realFormatId = needsMerge ? format_id.replace('_merged', '') : format_id;
+        
+        // If the user requested MP3 or a merged video, we must use extraction and save to a temp file
+        if (ext === 'mp3' || needsMerge) {
+            const tempFileName = `media_${Date.now()}`;
             const tempFilePathTemplate = path.join(os.tmpdir(), tempFileName + '.%(ext)s');
-            const finalFilePath = path.join(os.tmpdir(), tempFileName + '.mp3');
+            
+            let finalExt;
+            let args;
 
             // If a cookies.txt file exists, use it
             const cookiesPath = path.join(process.cwd(), 'cookies.txt');
@@ -141,26 +143,45 @@ export async function download(req, res) {
                 baseArgs.push('--extractor-args', 'youtube:player_client=web');
             }
 
-            // The relevant yt-dlp command to download and convert to mp3
-            const args = [...baseArgs, '-x', '--audio-format', 'mp3', '--audio-quality', '0', '-o', tempFilePathTemplate, url];
+            if (ext === 'mp3') {
+                finalExt = 'mp3';
+                args = [...baseArgs, '-x', '--audio-format', 'mp3', '--audio-quality', '0', '-o', tempFilePathTemplate, url];
+            } else {
+                finalExt = 'mp4';
+                // Merge video and best audio
+                args = [...baseArgs, '-f', `${realFormatId}+bestaudio[ext=m4a]/bestaudio`, '--merge-output-format', 'mp4', '-o', tempFilePathTemplate, url];
+            }
+            
+            const finalFilePath = path.join(os.tmpdir(), tempFileName + `.${finalExt}`);
             const ytDlp = spawn('yt-dlp', args);
 
             ytDlp.stderr.on('data', (data) => console.log(`yt-dlp: ${data}`));
 
             ytDlp.on('close', (code) => {
-                if (code === 0 && fs.existsSync(finalFilePath)) {
-                    res.setHeader("Content-Disposition", `attachment; filename="${asciiTitle}.mp3"; filename*=UTF-8''${encodedTitle}.mp3`);
-                    res.setHeader("Content-Type", "audio/mpeg");
+                // Because yt-dlp might use mkv instead of mp4 if ffmpeg fails to merge mp4, let's gracefully fallback
+                let actualFilePath = finalFilePath;
+                if (!fs.existsSync(actualFilePath) && finalExt === 'mp4') {
+                    if (fs.existsSync(path.join(os.tmpdir(), tempFileName + '.mkv'))) {
+                        actualFilePath = path.join(os.tmpdir(), tempFileName + '.mkv');
+                        finalExt = 'mkv';
+                    } else if (fs.existsSync(path.join(os.tmpdir(), tempFileName + '.webm'))) {
+                        actualFilePath = path.join(os.tmpdir(), tempFileName + '.webm');
+                        finalExt = 'webm';
+                    }
+                }
+
+                if (code === 0 && fs.existsSync(actualFilePath)) {
+                    res.setHeader("Content-Disposition", `attachment; filename="${asciiTitle}.${finalExt}"; filename*=UTF-8''${encodedTitle}.${finalExt}`);
+                    res.setHeader("Content-Type", ext === 'mp3' ? "audio/mpeg" : "video/mp4");
                     
-                    const fileStream = fs.createReadStream(finalFilePath);
+                    const fileStream = fs.createReadStream(actualFilePath);
                     fileStream.pipe(res);
                     fileStream.on('close', () => {
-                        // Clean up the temp file after sending it
-                        fs.unlinkSync(finalFilePath);
+                        fs.unlinkSync(actualFilePath);
                     });
                 } else {
                     if (!res.headersSent) {
-                        res.status(500).json({ error: "Failed to convert to MP3" });
+                        res.status(500).json({ error: "Failed to process media file." });
                     }
                 }
             });
@@ -172,7 +193,7 @@ export async function download(req, res) {
                 }
             });
 
-            return; // We stop execution here so it doesn't run the standard stream below
+            return; // Stop execution here
         }
 
         // If a cookies.txt file exists, use it
@@ -189,7 +210,7 @@ export async function download(req, res) {
         }
 
         // Use the specific format_id so yt-dlp doesn't try to merge to stdout (which causes it to fail)
-        const args = format_id ? [...baseArgs, '-f', format_id, '-o', '-', url] : [...baseArgs, '-o', '-', url];
+        const args = realFormatId ? [...baseArgs, '-f', realFormatId, '-o', '-', url] : [...baseArgs, '-o', '-', url];
         const ytDlp = spawn('yt-dlp', args);
 
         const currentExt = ext || 'mp4';
