@@ -1,25 +1,19 @@
-FROM node:20-bullseye-slim
+FROM node:20-bookworm
 
-# Install system dependencies: Python3 (required for yt-dlp), ffmpeg (required for MP3), and curl
+# Install ffmpeg and pip, then install yt-dlp properly via pip
 RUN apt-get update && \
-    apt-get install -y python3 ffmpeg curl && \
-    curl -L https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp -o /usr/local/bin/yt-dlp && \
-    chmod a+rx /usr/local/bin/yt-dlp && \
+    apt-get install -y ffmpeg python3-pip && \
+    pip3 install -U yt-dlp --break-system-packages && \
     apt-get clean && \
     rm -rf /var/lib/apt/lists/*
 
-# Set working directory
 WORKDIR /app
 
-# Copy package files and install Node modules
 COPY package*.json ./
 RUN npm install
 
-# Copy backend source code
 COPY . .
 
-# Expose port
 EXPOSE 5000
 
-# Start server
 CMD ["npm", "start"]
