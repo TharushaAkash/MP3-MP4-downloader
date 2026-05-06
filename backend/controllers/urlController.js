@@ -13,6 +13,13 @@ export default async function getInfo(req, res){
         let stdoutData = '';
         let stderrData = '';
 
+        ytDlp.on('error', (err) => {
+            console.error(`Subprocess error: ${err}`);
+            if (!res.headersSent) {
+                res.status(500).json({ error: "Failed to start yt-dlp. Is it installed on the server?" });
+            }
+        });
+
         ytDlp.stdout.on('data', (data) => {
             stdoutData += data.toString();
         });
