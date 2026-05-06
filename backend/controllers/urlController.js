@@ -14,6 +14,8 @@ export default async function getInfo(req, res){
         
         // Explicitly enable Node.js runtime for YouTube's new JS challenge
         baseArgs.push('--js-runtimes', 'node');
+        // Pretend to be a mobile device to bypass YouTube's strict web-player bot protections
+        baseArgs.push('--extractor-args', 'youtube:player_client=android,ios');
 
         // Using spawn prevents command injection vulnerabilities
         const ytDlp = spawn('yt-dlp', [...baseArgs, '-J', url]);
@@ -109,6 +111,7 @@ export async function download(req, res) {
             const cookiesPath = path.join(process.cwd(), 'cookies.txt');
             const baseArgs = fs.existsSync(cookiesPath) ? ['--cookies', cookiesPath] : [];
             baseArgs.push('--js-runtimes', 'node');
+            baseArgs.push('--extractor-args', 'youtube:player_client=android,ios');
 
             // The relevant yt-dlp command to download and convert to mp3
             const args = [...baseArgs, '-x', '--audio-format', 'mp3', '--audio-quality', '0', '-o', tempFilePathTemplate, url];
@@ -148,6 +151,7 @@ export async function download(req, res) {
         const cookiesPath = path.join(process.cwd(), 'cookies.txt');
         const baseArgs = fs.existsSync(cookiesPath) ? ['--cookies', cookiesPath] : [];
         baseArgs.push('--js-runtimes', 'node');
+        baseArgs.push('--extractor-args', 'youtube:player_client=android,ios');
 
         // Use the specific format_id so yt-dlp doesn't try to merge to stdout (which causes it to fail)
         const args = format_id ? [...baseArgs, '-f', format_id, '-o', '-', url] : [...baseArgs, '-o', '-', url];
