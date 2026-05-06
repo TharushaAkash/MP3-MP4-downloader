@@ -13,6 +13,7 @@ export default async function getInfo(req, res){
 
             const data = JSON.parse(stdout);
             res.status(201).json({
+                url: url,
                 title: data.title,
                 formats: data.formats.map(f => ({
                     format_id: f.format_id,
@@ -41,7 +42,7 @@ export default async function getInfo(req, res){
 export async function downlaod(req, res) {
     try {
 
-        const { url } = req.query;
+        const { url } = req.body;
         const process = exec(`yt-dlp -o - ${url}`);
 
         res.setHeader("Content-Disposition", "attachment; filename=video.mp4")
