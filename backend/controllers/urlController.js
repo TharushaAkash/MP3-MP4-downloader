@@ -19,11 +19,11 @@ export default async function getInfo(req, res) {
         baseArgs.push('--remote-components', 'ejs:github');
 
         if (!hasCookies) {
-            // Pretend to be a mobile device to bypass YouTube's strict web-player bot protections (only works WITHOUT cookies)
-            baseArgs.push('--extractor-args', 'youtube:player_client=android,ios');
+            // Using 'tv' and 'mweb' clients is the current best way to get 1080p on datacenter IPs without getting blocked
+            baseArgs.push('--extractor-args', 'youtube:player_client=tv,mweb');
         } else {
-            // If using cookies, we must use web clients
-            baseArgs.push('--extractor-args', 'youtube:player_client=web');
+            // With cookies, we can include 'web' but still prioritize 'tv' for better compatibility
+            baseArgs.push('--extractor-args', 'youtube:player_client=tv,mweb,web');
         }
 
         // Using spawn prevents command injection vulnerabilities
@@ -142,9 +142,9 @@ export async function download(req, res) {
             baseArgs.push('--remote-components', 'ejs:github');
             
             if (!hasCookies) {
-                baseArgs.push('--extractor-args', 'youtube:player_client=android,ios');
+                baseArgs.push('--extractor-args', 'youtube:player_client=tv,mweb');
             } else {
-                baseArgs.push('--extractor-args', 'youtube:player_client=web');
+                baseArgs.push('--extractor-args', 'youtube:player_client=tv,mweb,web');
             }
 
             if (ext === 'mp3') {
@@ -208,9 +208,9 @@ export async function download(req, res) {
         baseArgs.push('--remote-components', 'ejs:github');
 
         if (!hasCookies) {
-            baseArgs.push('--extractor-args', 'youtube:player_client=android,ios');
+            baseArgs.push('--extractor-args', 'youtube:player_client=tv,mweb');
         } else {
-            baseArgs.push('--extractor-args', 'youtube:player_client=web');
+            baseArgs.push('--extractor-args', 'youtube:player_client=tv,mweb,web');
         }
 
         // Use the specific format_id so yt-dlp doesn't try to merge to stdout (which causes it to fail)
