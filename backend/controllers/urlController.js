@@ -3,7 +3,7 @@ import fs from "fs";
 import os from "os";
 import path from "path";
 
-export default async function getInfo(req, res){
+export default async function getInfo(req, res) {
     try {
         const { url } = req.body;
         console.log("BODY RECEIVED:", req.body);
@@ -12,12 +12,12 @@ export default async function getInfo(req, res){
         const cookiesPath = path.join(process.cwd(), 'cookies.txt');
         const hasCookies = fs.existsSync(cookiesPath);
         const baseArgs = hasCookies ? ['--cookies', cookiesPath] : [];
-        
+
         // Explicitly enable Node.js runtime for YouTube's new JS challenge
         baseArgs.push('--js-runtimes', 'node');
         // Enable downloading remote component for challenge solver
         baseArgs.push('--remote-components', 'ejs:github');
-        
+
         if (!hasCookies) {
             // Pretend to be a mobile device to bypass YouTube's strict web-player bot protections (only works WITHOUT cookies)
             baseArgs.push('--extractor-args', 'youtube:player_client=android,ios');
@@ -54,9 +54,9 @@ export default async function getInfo(req, res){
 
             try {
                 const data = JSON.parse(stdoutData);
-                
+
                 const availableFormats = [];
-                
+
                 // Add the Best Video option at the top!
                 availableFormats.push({
                     format_id: 'best', // 'best' always grabs the highest quality pre-merged video + audio stream
@@ -76,7 +76,11 @@ export default async function getInfo(req, res){
                 data.formats.forEach(f => {
                     // Skip storyboards
                     if (f.ext === 'mhtml' || (f.format_note && f.format_note.includes('storyboard'))) return;
-                    // Instead of skipping high-quality silent videos, we flag them to be merged with audio later
+                    // Skip if neither audio nor video
+                    if (f.vcodec === 'none' && f.acodec === 'none') return;
+
+                    // INSTEAD OF SKIPPING silent videos (which removes YouTube 1080p+),
+                    // we keep them, but flag them with _merged so the backend knows to download audio too!
                     const needsMerge = f.vcodec !== 'none' && f.acodec === 'none';
                     const customFormatId = needsMerge ? `${f.format_id}_merged` : f.format_id;
 
@@ -86,7 +90,7 @@ export default async function getInfo(req, res){
                     availableFormats.push({
                         format_id: customFormatId,
                         quality: quality + (needsMerge ? ' (HD Merged)' : ''),
-                        ext: 'mp4', // Force MP4 for merged output
+                        ext: needsMerge ? 'mp4' : f.ext,
                         type: type
                     });
                 });
@@ -102,7 +106,7 @@ export default async function getInfo(req, res){
             }
         });
 
-    }catch(err){
+    } catch (err) {
         console.log(err.message);
         res.status(500).json({ message: err.message });
     }
@@ -111,13 +115,13 @@ export default async function getInfo(req, res){
 export async function download(req, res) {
     try {
         const { url, format_id, ext, title } = req.query;
-        
+
         const safeTitle = title || 'download';
         const encodedTitle = encodeURIComponent(safeTitle);
         // Node.js strict header parser requires the basic filename="..." attribute to be purely ASCII.
         // We strip non-ASCII chars for the fallback filename, and use the encodedTitle for the proper UTF-8 filename.
         const asciiTitle = safeTitle.replace(/[^\x20-\x7E]/g, '').replace(/["\\]/g, '').trim() || 'download';
-        
+
         // Check if this format requires merging
         const needsMerge = format_id && format_id.endsWith('_merged');
         const realFormatId = needsMerge ? format_id.replace('_merged', '') : format_id;
@@ -189,11 +193,11 @@ export async function download(req, res) {
             ytDlp.on('error', (err) => {
                 console.error(`Subprocess error: ${err}`);
                 if (!res.headersSent) {
-                    res.status(500).json({message: err.message});
+                    res.status(500).json({ message: err.message });
                 }
             });
 
-            return; // Stop execution here
+            return; // We stop execution here so it doesn't run the standard stream below
         }
 
         // If a cookies.txt file exists, use it
@@ -202,7 +206,7 @@ export async function download(req, res) {
         const baseArgs = hasCookies ? ['--cookies', cookiesPath] : [];
         baseArgs.push('--js-runtimes', 'node');
         baseArgs.push('--remote-components', 'ejs:github');
-        
+
         if (!hasCookies) {
             baseArgs.push('--extractor-args', 'youtube:player_client=android,ios');
         } else {
@@ -216,7 +220,7 @@ export async function download(req, res) {
         const currentExt = ext || 'mp4';
         res.setHeader("Content-Disposition", `attachment; filename="${asciiTitle}.${currentExt}"; filename*=UTF-8''${encodedTitle}.${currentExt}`);
         res.setHeader("Content-Type", "application/octet-stream");
-        
+
         ytDlp.stdout.pipe(res);
 
         ytDlp.stderr.on('data', (data) => {
@@ -227,14 +231,14 @@ export async function download(req, res) {
         ytDlp.on('error', (err) => {
             console.error(`Subprocess error: ${err}`);
             if (!res.headersSent) {
-                res.status(500).json({message: err.message});
+                res.status(500).json({ message: err.message });
             }
         });
 
-    }catch(err){
+    } catch (err) {
         console.error(err.message);
         if (!res.headersSent) {
-            res.status(500).json({message: err.message});
+            res.status(500).json({ message: err.message });
         }
     }
 }
