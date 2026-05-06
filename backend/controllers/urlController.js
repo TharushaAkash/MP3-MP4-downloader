@@ -1,161 +1,164 @@
-import { spawn } from 'child_process'
-import fs from 'fs'
-import os from 'os'
-import path from 'path'
+import { spawn } from "child_process";
+import fs from "fs";
+import os from "os";
+import path from "path";
 
-const ytDlpBin = process.env.YTDLP_PATH || (process.platform === 'win32' ? 'yt-dlp.exe' : 'yt-dlp')
+export default async function getInfo(req, res){
+    try {
+        const { url } = req.body;
+        console.log("BODY RECEIVED:", req.body);
 
-const missingMessage =
-  'yt-dlp not found. Set YTDLP_PATH (example: /usr/local/bin/yt-dlp in Docker or D:\\tools\\yt-dlp\\yt-dlp.exe on Windows).'
+        // Using spawn prevents command injection vulnerabilities
+        const ytDlp = spawn('yt-dlp', ['-J', url]);
+        let stdoutData = '';
+        let stderrData = '';
 
-const normalizeFormats = (formats = []) => {
-  return formats
-    .filter((f) => f?.format_id)
-    .filter((f) => !(f.ext === 'mhtml' || (f.format_note && f.format_note.includes('storyboard'))))
-    .filter((f) => !(f.vcodec === 'none' && f.acodec === 'none'))
-    .map((f) => {
-      const isAudioOnly = f.vcodec === 'none' && f.acodec !== 'none'
-      const hasVideo = !!(f.vcodec && f.vcodec !== 'none')
-      const quality = f.format_note || f.resolution || (f.height ? `${f.height}p` : 'unknown')
+        ytDlp.on('error', (err) => {
+            console.error(`Subprocess error: ${err}`);
+            if (!res.headersSent) {
+                res.status(500).json({ error: "Failed to start yt-dlp. Is it installed on the server?", details: String(err) });
+            }
+        });
 
-      return {
-        format_id: f.format_id,
-        quality,
-        ext: f.ext,
-        type: isAudioOnly ? 'Audio' : 'Video',
-        isAudioOnly,
-        hasVideo,
-        height: f.height || null,
-        abr: f.abr || null,
-        filesize: f.filesize || f.filesize_approx || null,
-      }
-    })
-}
+        ytDlp.stdout.on('data', (data) => {
+            stdoutData += data.toString();
+        });
 
-export default async function getInfo(req, res) {
-  try {
-    const { url } = req.body
+        ytDlp.stderr.on('data', (data) => {
+            stderrData += data.toString();
+        });
 
-    if (!url) {
-      return res.status(400).json({ error: 'url is required' })
+        ytDlp.on('close', (code) => {
+            if (code !== 0) {
+                console.error("yt-dlp error:", stderrData);
+                return res.status(500).json({ error: "yt-dlp failed to fetch video info", details: stderrData });
+            }
+
+            try {
+                const data = JSON.parse(stdoutData);
+                
+                const availableFormats = [];
+                
+                // Add the MP3 option at the top!
+                availableFormats.push({
+                    format_id: 'bestaudio', // yt-dlp will pull the best audio to convert
+                    quality: 'High Quality',
+                    ext: 'mp3',
+                    type: 'Audio'
+                });
+
+                data.formats.forEach(f => {
+                    // Skip storyboards
+                    if (f.ext === 'mhtml' || (f.format_note && f.format_note.includes('storyboard'))) return;
+                    // Skip if neither audio nor video
+                    if (f.vcodec === 'none' && f.acodec === 'none') return;
+
+                    let type = f.vcodec === 'none' ? 'Audio' : 'Video';
+                    let quality = f.format_note || f.resolution || 'unknown';
+
+                    availableFormats.push({
+                        format_id: f.format_id,
+                        quality: quality,
+                        ext: f.ext,
+                        type: type
+                    });
+                });
+
+                res.status(201).json({
+                    url: url,
+                    title: data.title,
+                    formats: availableFormats
+                });
+            } catch (err) {
+                console.error("JSON Parse Error:", err);
+                res.status(500).json({ error: "Failed to parse video data" });
+            }
+        });
+
+    }catch(err){
+        console.log(err.message);
+        res.status(500).json({ message: err.message });
     }
-
-    const yt = spawn(ytDlpBin, ['-J', url])
-    let stdoutData = ''
-    let stderrData = ''
-    let responded = false
-
-    yt.on('error', (error) => {
-      if (responded) return
-      responded = true
-      if (error.code === 'ENOENT') {
-        return res.status(500).json({ error: missingMessage })
-      }
-      return res.status(500).json({ error: error.message })
-    })
-
-    yt.stdout.on('data', (data) => {
-      stdoutData += data.toString()
-    })
-
-    yt.stderr.on('data', (data) => {
-      stderrData += data.toString()
-    })
-
-    yt.on('close', (code) => {
-      if (responded) return
-      responded = true
-
-      if (code !== 0) {
-        return res.status(500).json({ error: stderrData || 'Failed to fetch video info' })
-      }
-
-      try {
-        const data = JSON.parse(stdoutData)
-        const availableFormats = normalizeFormats(data.formats)
-
-        return res.status(200).json({
-          url,
-          title: data.title,
-          formats: availableFormats,
-        })
-      } catch (err) {
-        return res.status(500).json({ error: `Failed to parse video data: ${err.message}` })
-      }
-    })
-  } catch (err) {
-    return res.status(500).json({ message: err.message })
-  }
 }
 
 export async function download(req, res) {
-  try {
-    const { url, format_id, ext = 'mp4', title = 'download' } = req.query
+    try {
+        const { url, format_id, ext, title } = req.query;
+        
+        const safeTitle = title || 'download';
+        const encodedTitle = encodeURIComponent(safeTitle);
+        // Node.js strict header parser requires the basic filename="..." attribute to be purely ASCII.
+        // We strip non-ASCII chars for the fallback filename, and use the encodedTitle for the proper UTF-8 filename.
+        const asciiTitle = safeTitle.replace(/[^\x20-\x7E]/g, '').replace(/["\\]/g, '').trim() || 'download';
+        
+        // If the user requested MP3, we must use the extraction commands and save to a temp file
+        // because yt-dlp cannot extract to mp3 directly to stdout natively.
+        if (ext === 'mp3') {
+            const tempFileName = `audio_${Date.now()}`;
+            const tempFilePathTemplate = path.join(os.tmpdir(), tempFileName + '.%(ext)s');
+            const finalFilePath = path.join(os.tmpdir(), tempFileName + '.mp3');
 
-    if (!url) {
-      return res.status(400).json({ error: 'url is required' })
-    }
+            // The relevant yt-dlp command to download and convert to mp3
+            const args = ['-x', '--audio-format', 'mp3', '--audio-quality', '0', '-o', tempFilePathTemplate, url];
+            const ytDlp = spawn('yt-dlp', args);
 
-    const encodedTitle = encodeURIComponent(title)
-    const asciiTitle = title.replace(/[^\x20-\x7E]/g, '').replace(/["\\]/g, '').trim() || 'download'
+            ytDlp.stderr.on('data', (data) => console.log(`yt-dlp: ${data}`));
 
-    if (ext === 'mp3') {
-      const tempFileName = `audio_${Date.now()}`
-      const tempTemplate = path.join(os.tmpdir(), `${tempFileName}.%(ext)s`)
-      const finalFilePath = path.join(os.tmpdir(), `${tempFileName}.mp3`)
+            ytDlp.on('close', (code) => {
+                if (code === 0 && fs.existsSync(finalFilePath)) {
+                    res.setHeader("Content-Disposition", `attachment; filename="${asciiTitle}.mp3"; filename*=UTF-8''${encodedTitle}.mp3`);
+                    res.setHeader("Content-Type", "audio/mpeg");
+                    
+                    const fileStream = fs.createReadStream(finalFilePath);
+                    fileStream.pipe(res);
+                    fileStream.on('close', () => {
+                        // Clean up the temp file after sending it
+                        fs.unlinkSync(finalFilePath);
+                    });
+                } else {
+                    if (!res.headersSent) {
+                        res.status(500).json({ error: "Failed to convert to MP3" });
+                    }
+                }
+            });
 
-      const args = ['-x', '--audio-format', 'mp3', '--audio-quality', '0', '-o', tempTemplate, url]
-      const yt = spawn(ytDlpBin, args)
+            ytDlp.on('error', (err) => {
+                console.error(`Subprocess error: ${err}`);
+                if (!res.headersSent) {
+                    res.status(500).json({message: err.message});
+                }
+            });
 
-      yt.on('error', (error) => {
-        if (!res.headersSent) {
-          if (error.code === 'ENOENT') {
-            return res.status(500).json({ error: missingMessage })
-          }
-          return res.status(500).json({ error: error.message })
+            return; // We stop execution here so it doesn't run the standard stream below
         }
-      })
 
-      yt.on('close', (code) => {
-        if (code === 0 && fs.existsSync(finalFilePath)) {
-          res.setHeader('Content-Disposition', `attachment; filename="${asciiTitle}.mp3"; filename*=UTF-8''${encodedTitle}.mp3`)
-          res.setHeader('Content-Type', 'audio/mpeg')
+        // --- Standard Streaming for MP4 and native audio (m4a, webm) ---
+        // Use the specific format_id so yt-dlp doesn't try to merge to stdout (which causes it to fail)
+        const args = format_id ? ['-f', format_id, '-o', '-', url] : ['-o', '-', url];
+        const ytDlp = spawn('yt-dlp', args);
 
-          const fileStream = fs.createReadStream(finalFilePath)
-          fileStream.pipe(res)
-          fileStream.on('close', () => {
-            try {
-              fs.unlinkSync(finalFilePath)
-            } catch {
-              // ignore cleanup errors
+        const currentExt = ext || 'mp4';
+        res.setHeader("Content-Disposition", `attachment; filename="${asciiTitle}.${currentExt}"; filename*=UTF-8''${encodedTitle}.${currentExt}`);
+        res.setHeader("Content-Type", "application/octet-stream");
+        
+        ytDlp.stdout.pipe(res);
+
+        ytDlp.stderr.on('data', (data) => {
+            // yt-dlp outputs progress to stderr, so we can log it if we want
+            console.log(`yt-dlp: ${data}`);
+        });
+
+        ytDlp.on('error', (err) => {
+            console.error(`Subprocess error: ${err}`);
+            if (!res.headersSent) {
+                res.status(500).json({message: err.message});
             }
-          })
-        } else if (!res.headersSent) {
-          res.status(500).json({ error: 'Failed to convert to MP3' })
+        });
+
+    }catch(err){
+        console.error(err.message);
+        if (!res.headersSent) {
+            res.status(500).json({message: err.message});
         }
-      })
-
-      return
     }
-
-    const args = format_id ? ['-f', format_id, '-o', '-', url] : ['-o', '-', url]
-    const yt = spawn(ytDlpBin, args)
-
-    yt.on('error', (error) => {
-      if (!res.headersSent) {
-        if (error.code === 'ENOENT') {
-          return res.status(500).json({ error: missingMessage })
-        }
-        return res.status(500).json({ error: error.message })
-      }
-    })
-
-    res.setHeader('Content-Disposition', `attachment; filename="${asciiTitle}.${ext}"; filename*=UTF-8''${encodedTitle}.${ext}`)
-    res.setHeader('Content-Type', 'application/octet-stream')
-    yt.stdout.pipe(res)
-  } catch (err) {
-    if (!res.headersSent) {
-      res.status(500).json({ message: err.message })
-    }
-  }
 }
