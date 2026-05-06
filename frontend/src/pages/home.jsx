@@ -149,6 +149,16 @@ export default function Home(){
                 </div>
 
             </div>
+
+            {/* Copyright Footer */}
+            <div className="absolute bottom-4 text-center w-full z-10 text-gray-500 text-xs sm:text-sm px-4">
+                <p>
+                    © {new Date().getFullYear()} Created by{' '}
+                    <a href="https://github.com/TharushaAkash" target="_blank" rel="noopener noreferrer" className="text-indigo-400 hover:text-indigo-300 transition-colors font-medium">TharushaAkash</a>
+                    {' '}&&{' '}
+                    <a href="https://github.com/naadesh369x" target="_blank" rel="noopener noreferrer" className="text-purple-400 hover:text-purple-300 transition-colors font-medium">naadesh369x</a>
+                </p>
+            </div>
         </div>
     )
 }
