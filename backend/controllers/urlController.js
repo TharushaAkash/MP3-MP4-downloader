@@ -8,8 +8,12 @@ export default async function getInfo(req, res){
         const { url } = req.body;
         console.log("BODY RECEIVED:", req.body);
 
+        // If a cookies.txt file exists in the backend folder, automatically use it to bypass YouTube bot protection
+        const cookiesPath = path.join(process.cwd(), 'cookies.txt');
+        const baseArgs = fs.existsSync(cookiesPath) ? ['--cookies', cookiesPath] : [];
+
         // Using spawn prevents command injection vulnerabilities
-        const ytDlp = spawn('yt-dlp', ['-J', url]);
+        const ytDlp = spawn('yt-dlp', [...baseArgs, '-J', url]);
         let stdoutData = '';
         let stderrData = '';
 
@@ -98,8 +102,12 @@ export async function download(req, res) {
             const tempFilePathTemplate = path.join(os.tmpdir(), tempFileName + '.%(ext)s');
             const finalFilePath = path.join(os.tmpdir(), tempFileName + '.mp3');
 
+            // If a cookies.txt file exists, use it
+            const cookiesPath = path.join(process.cwd(), 'cookies.txt');
+            const baseArgs = fs.existsSync(cookiesPath) ? ['--cookies', cookiesPath] : [];
+
             // The relevant yt-dlp command to download and convert to mp3
-            const args = ['-x', '--audio-format', 'mp3', '--audio-quality', '0', '-o', tempFilePathTemplate, url];
+            const args = [...baseArgs, '-x', '--audio-format', 'mp3', '--audio-quality', '0', '-o', tempFilePathTemplate, url];
             const ytDlp = spawn('yt-dlp', args);
 
             ytDlp.stderr.on('data', (data) => console.log(`yt-dlp: ${data}`));
@@ -132,9 +140,12 @@ export async function download(req, res) {
             return; // We stop execution here so it doesn't run the standard stream below
         }
 
-        // --- Standard Streaming for MP4 and native audio (m4a, webm) ---
+        // If a cookies.txt file exists, use it
+        const cookiesPath = path.join(process.cwd(), 'cookies.txt');
+        const baseArgs = fs.existsSync(cookiesPath) ? ['--cookies', cookiesPath] : [];
+
         // Use the specific format_id so yt-dlp doesn't try to merge to stdout (which causes it to fail)
-        const args = format_id ? ['-f', format_id, '-o', '-', url] : ['-o', '-', url];
+        const args = format_id ? [...baseArgs, '-f', format_id, '-o', '-', url] : [...baseArgs, '-o', '-', url];
         const ytDlp = spawn('yt-dlp', args);
 
         const currentExt = ext || 'mp4';
