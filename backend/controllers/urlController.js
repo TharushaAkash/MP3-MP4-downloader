@@ -15,6 +15,8 @@ export default async function getInfo(req, res){
         
         // Explicitly enable Node.js runtime for YouTube's new JS challenge
         baseArgs.push('--js-runtimes', 'node');
+        // Enable downloading remote component for challenge solver
+        baseArgs.push('--remote-components', 'ejs:github');
         
         if (!hasCookies) {
             // Pretend to be a mobile device to bypass YouTube's strict web-player bot protections (only works WITHOUT cookies)
@@ -119,6 +121,7 @@ export async function download(req, res) {
             const hasCookies = fs.existsSync(cookiesPath);
             const baseArgs = hasCookies ? ['--cookies', cookiesPath] : [];
             baseArgs.push('--js-runtimes', 'node');
+            baseArgs.push('--remote-components', 'ejs:github');
             
             if (!hasCookies) {
                 baseArgs.push('--extractor-args', 'youtube:player_client=android,ios');
@@ -165,6 +168,7 @@ export async function download(req, res) {
         const hasCookies = fs.existsSync(cookiesPath);
         const baseArgs = hasCookies ? ['--cookies', cookiesPath] : [];
         baseArgs.push('--js-runtimes', 'node');
+        baseArgs.push('--remote-components', 'ejs:github');
         
         if (!hasCookies) {
             baseArgs.push('--extractor-args', 'youtube:player_client=android,ios');
