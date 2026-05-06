@@ -2,6 +2,7 @@ import express from 'express'
 import cors from 'cors'
 import dotenv from 'dotenv'
 import router from './routers/urlRouter.js';
+import exec from 'child_process'
 
 dotenv.config()
 
