@@ -1,0 +1,31 @@
+{
+  "expo": {
+    "name": "MP3-MP4 Downloader",
+    "slug": "video-downloader",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "automatic",
+    "icon": "./assets/icon.png",
+    "splash": {
+      "image": "./assets/icon.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#0f172a"
+    },
+    "android": {
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/icon.png",
+        "backgroundColor": "#0f172a"
+      },
+      "package": "com.nadeesh_x.mp3mp4downloader"
+    },
+    "assetBundlePatterns": [
+      "**/*"
+    ],
+    "extra": {
+      "eas": {
+        "projectId": "d030b0de-ef52-4ea6-b827-e4d5156ffcee"
+      }
+    },
+    "owner": "nadeesh369_x"
+  }
+}
