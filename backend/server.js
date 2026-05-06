@@ -11,6 +11,10 @@ const PORT = process.env.PORT || 5000
 app.use(cors())
 app.use(express.json())
 
+app.get('/api/health', (_req, res) => {
+  res.status(200).json({ ok: true, service: 'mp3-mp4-downloader-backend' })
+})
+
 app.use('/api/url', router)
 
 app.listen(PORT, () => {
