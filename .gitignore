@@ -1,0 +1,6 @@
+.expo/
+mobile-app/.expo/
+node_modules/
+mobile-app/node_modules/
+frontend/node_modules/
+backend/node_modules/
