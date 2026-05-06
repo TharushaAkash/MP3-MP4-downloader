@@ -9,10 +9,9 @@ const app = express()
 const PORT = process.env.PORT || 5000
 
 app.use(cors({
-    origin: ['https://online-vc.vercel.app', 'http://localhost:5173', 'http://localhost:3000'],
+    origin: '*', 
     methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
-    credentials: true,
-    allowedHeaders: ['Content-Type', 'Authorization']
+    allowedHeaders: ['Content-Type', 'Authorization', 'Origin', 'X-Requested-With', 'Accept']
 }))
 app.use(express.json())
 
