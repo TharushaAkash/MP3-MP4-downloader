@@ -38,6 +38,9 @@ export default function Home(){
             }
         }catch(err){
             console.error(err);
+            const errorMsg = err.response?.data?.error || err.message;
+            const details = err.response?.data?.details || '';
+            alert(`Oops! Something went wrong:\n\n${errorMsg}\n\n${details}`);
         } finally {
             setIsLoading(false);
         }

@@ -16,7 +16,7 @@ export default async function getInfo(req, res){
         ytDlp.on('error', (err) => {
             console.error(`Subprocess error: ${err}`);
             if (!res.headersSent) {
-                res.status(500).json({ error: "Failed to start yt-dlp. Is it installed on the server?" });
+                res.status(500).json({ error: "Failed to start yt-dlp. Is it installed on the server?", details: String(err) });
             }
         });
 
@@ -31,7 +31,7 @@ export default async function getInfo(req, res){
         ytDlp.on('close', (code) => {
             if (code !== 0) {
                 console.error("yt-dlp error:", stderrData);
-                return res.status(500).json({ error: "Failed to fetch info" });
+                return res.status(500).json({ error: "yt-dlp failed to fetch video info", details: stderrData });
             }
 
             try {
