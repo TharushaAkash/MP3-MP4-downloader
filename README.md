@@ -181,3 +181,6 @@ For support, open an issue on the [GitHub Issues](https://github.com/TharushaAka
 
 **Author:** TharushaAkash  
 **GitHub:** [@TharushaAkash](https://github.com/TharushaAkash)
+
+**Contributor:** nadeesh-d  
+**GitHub:** [@nadeesh-d](https://github.com/nadeesh-d)
