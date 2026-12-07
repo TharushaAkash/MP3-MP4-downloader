@@ -1,4 +1,7 @@
-FROM node:20-bookworm
+FROM node:22-bookworm
+
+# Copy official Deno binary (yt-dlp's primary JS runtime for YouTube EJS challenges)
+COPY --from=denoland/deno:bin /deno /usr/local/bin/deno
 
 # Install ffmpeg and python3 venv support
 RUN apt-get update && \

@@ -63,7 +63,8 @@ function prepareTempCookiesFile() {
 function buildYtDlpArgs(cookiesPath) {
     const args = [
         '--no-update',
-        // Explicitly enable Node.js runtime for YouTube's JS challenge
+        // Enable Deno (primary) and Node.js (fallback) runtimes for YouTube's EJS challenge solver
+        '--js-runtimes', 'deno',
         '--js-runtimes', 'node',
         // Fallback to remote challenge solver scripts if bundled ones need updating
         '--remote-components', 'ejs:github',
