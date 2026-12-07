@@ -1,164 +1,643 @@
-import { useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import axios from "axios";
 
-export default function Home(){
-    const [link, setLink] = useState("");
-    const [showDetail, setShowDetail] = useState(false);
-    const [title, setTitle] = useState("");
-    const [formats, setFormats] = useState([]);
-    const [selectedFormat, setSelectedFormat] = useState(null);
-    const [isLoading, setIsLoading] = useState(false);
+const API_URI = import.meta.env.VITE_API_URI;
+const HEALTH_URI = API_URI ? API_URI.replace(/\/api\/url\/?$/, "/api/health") : "";
+const RECENT_KEY = "media_downloader_recent_v1";
 
-    const handleLink = (e) => {
-        setLink(e.target.value);
+function formatFileSize(bytes) {
+    const num = Number(bytes);
+    if (!num || Number.isNaN(num) || num <= 0) return "Auto size";
+    const units = ["B", "KB", "MB", "GB"];
+    let size = num;
+    let idx = 0;
+    while (size >= 1024 && idx < units.length - 1) {
+        size /= 1024;
+        idx += 1;
+    }
+    return `~${size.toFixed(idx >= 2 ? 1 : 0)} ${units[idx]}`;
+}
+
+function formatViews(count) {
+    const num = Number(count);
+    if (!num || Number.isNaN(num) || num <= 0) return null;
+    if (num >= 1_000_000_000) return `${(num / 1_000_000_000).toFixed(1)}B views`;
+    if (num >= 1_000_000) return `${(num / 1_000_000).toFixed(1)}M views`;
+    if (num >= 1_000) return `${(num / 1_000).toFixed(1)}K views`;
+    return `${num.toLocaleString()} views`;
+}
+
+function formatUploadDate(yyyymmdd) {
+    if (!yyyymmdd || String(yyyymmdd).length !== 8) return null;
+    const str = String(yyyymmdd);
+    const year = Number(str.slice(0, 4));
+    const month = Number(str.slice(4, 6)) - 1;
+    const day = Number(str.slice(6, 8));
+    const date = new Date(year, month, day);
+    if (Number.isNaN(date.getTime())) return null;
+    return date.toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" });
+}
+
+function badgeClasses(badge) {
+    switch (badge) {
+        case "4K":
+        case "2K":
+            return "bg-amber-500/15 text-amber-300 border-amber-400/30";
+        case "Full HD":
+        case "Best MP3":
+            return "bg-indigo-500/20 text-indigo-300 border-indigo-400/30";
+        case "Recommended":
+        case "Fastest":
+            return "bg-emerald-500/15 text-emerald-300 border-emerald-400/30";
+        case "HD":
+            return "bg-sky-500/15 text-sky-300 border-sky-400/30";
+        default:
+            return "bg-white/10 text-gray-300 border-white/15";
+    }
+}
+
+export default function Home() {
+    const [link, setLink] = useState("");
+    const [media, setMedia] = useState(null);
+    const [activeTab, setActiveTab] = useState("Video");
+    const [isLoading, setIsLoading] = useState(false);
+    const [errorState, setErrorState] = useState(null);
+    const [showErrorDetails, setShowErrorDetails] = useState(false);
+    const [downloadingId, setDownloadingId] = useState(null);
+    const [downloadNotice, setDownloadNotice] = useState("");
+    const [serverStatus, setServerStatus] = useState(HEALTH_URI ? "waking" : "ready"); // waking | ready | offline
+    const [recentItems, setRecentItems] = useState(() => {
+        try {
+            const raw = localStorage.getItem(RECENT_KEY);
+            return raw ? JSON.parse(raw) : [];
+        } catch {
+            return [];
+        }
+    });
+
+    // Silently wake up the backend server on page open so Render cold starts happen before clicking Extract
+    useEffect(() => {
+        if (!HEALTH_URI) return;
+        let cancelled = false;
+        axios
+            .get(HEALTH_URI, { timeout: 45000 })
+            .then(() => {
+                if (!cancelled) setServerStatus("ready");
+            })
+            .catch(() => {
+                if (!cancelled) setServerStatus("offline");
+            });
+        return () => {
+            cancelled = true;
+        };
+    }, []);
+
+    const videoFormats = useMemo(() => {
+        if (!media) return [];
+        if (Array.isArray(media.videoFormats)) return media.videoFormats;
+        return (media.formats || []).filter((f) => f.type === "Video");
+    }, [media]);
+
+    const audioFormats = useMemo(() => {
+        if (!media) return [];
+        if (Array.isArray(media.audioFormats)) return media.audioFormats;
+        return (media.formats || []).filter((f) => f.type === "Audio");
+    }, [media]);
+
+    const visibleFormats = activeTab === "Video" ? videoFormats : audioFormats;
+
+    function saveToRecent(item) {
+        setRecentItems((prev) => {
+            const filtered = prev.filter((r) => r.url !== item.url);
+            const updated = [item, ...filtered].slice(0, 4);
+            try {
+                localStorage.setItem(RECENT_KEY, JSON.stringify(updated));
+            } catch {
+                // Ignore storage quota errors
+            }
+            return updated;
+        });
     }
 
-    async function handleSubmit () {
-        if (!link) return;
+    async function extractMedia(targetUrl = link, forceRefresh = false) {
+        const trimmed = targetUrl.trim();
+        if (!trimmed) return;
+
+        setLink(trimmed);
+        setIsLoading(true);
+        setErrorState(null);
+        setShowErrorDetails(false);
+        setDownloadNotice("");
+
         try {
-            setIsLoading(true);
-            setShowDetail(false);
-            const response = await axios.post(import.meta.env.VITE_API_URI,{
-                url: link
+            const response = await axios.post(
+                API_URI,
+                { url: trimmed, forceRefresh },
+                { timeout: 60000 }
+            );
+            const data = response.data;
+            setMedia(data);
+            setServerStatus("ready");
+
+            const vids = data.videoFormats || (data.formats || []).filter((f) => f.type === "Video");
+            const auds = data.audioFormats || (data.formats || []).filter((f) => f.type === "Audio");
+            setActiveTab(vids.length > 0 ? "Video" : auds.length > 0 ? "Audio" : "Video");
+
+            saveToRecent({
+                url: trimmed,
+                title: data.title || "Untitled",
+                thumbnail: data.thumbnail || null,
+                platform: data.platform || "Web",
             });
-
-            if(response){
-                setTitle(response.data.title);
-                
-                // Group or format the options clearly for the user
-                const receivedFormats = response.data.formats || [];
-                // Sort by type (Video first) then by format_id just to be safe
-                receivedFormats.sort((a, b) => a.type.localeCompare(b.type));
-
-                setFormats(receivedFormats);
-                if(receivedFormats.length > 0){
-                    setSelectedFormat(receivedFormats[0]);
-                }
-                setShowDetail(true);
-            }
-        }catch(err){
+        } catch (err) {
             console.error(err);
-            const errorMsg = err.response?.data?.error || err.message;
-            const details = err.response?.data?.details || '';
-            alert(`Oops! Something went wrong:\n\n${errorMsg}\n\n${details}`);
+            const errorMsg =
+                err.response?.data?.error ||
+                err.response?.data?.message ||
+                (err.code === "ECONNABORTED"
+                    ? "The server took too long to respond. Please try again."
+                    : err.message);
+            const details = err.response?.data?.details || "";
+            setErrorState({ message: errorMsg, details });
         } finally {
             setIsLoading(false);
         }
     }
 
-    function handleDownload() {
-        if (!selectedFormat) return;
-        // Trigger a native browser download by using a GET request
-        const downloadUrl = `${import.meta.env.VITE_API_URI}/download?url=${encodeURIComponent(link)}&format_id=${selectedFormat.format_id}&ext=${selectedFormat.ext}&title=${encodeURIComponent(title)}`;
-        
-        // This will open the download manager in the browser natively
-        window.location.href = downloadUrl;
+    function handleSubmit(e) {
+        e.preventDefault();
+        extractMedia(link, false);
     }
 
+    async function handlePaste() {
+        try {
+            const text = await navigator.clipboard.readText();
+            if (text?.trim()) {
+                setLink(text.trim());
+                if (/^https?:\/\//i.test(text.trim())) {
+                    extractMedia(text.trim(), false);
+                }
+            }
+        } catch {
+            setErrorState({
+                message: "Clipboard access was blocked by the browser. Please paste manually with Ctrl+V.",
+                details: "",
+            });
+        }
+    }
+
+    function handleDownload(format) {
+        if (!media || !format) return;
+
+        const targetUrl = media.url || link.trim();
+        const params = new URLSearchParams({
+            url: targetUrl,
+            format_id: format.format_id,
+            ext: format.ext || "mp4",
+            title: media.title || "download",
+        });
+        const downloadUrl = `${API_URI}/download?${params.toString()}`;
+
+        setDownloadingId(format.format_id);
+        setDownloadNotice(
+            format.needsMerge
+                ? `Preparing ${format.label || format.quality} (merging HD video + audio). Your browser download will begin shortly...`
+                : `Starting instant download for ${format.label || format.quality}...`
+        );
+
+        // Trigger native browser download without navigating away from the page
+        const a = document.createElement("a");
+        a.href = downloadUrl;
+        a.rel = "noopener noreferrer";
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+
+        setTimeout(() => {
+            setDownloadingId((curr) => (curr === format.format_id ? null : curr));
+        }, format.needsMerge ? 6000 : 2500);
+    }
+
+    const formattedViews = formatViews(media?.view_count);
+    const formattedDate = formatUploadDate(media?.upload_date);
+
     return (
-        <div className="min-h-screen bg-gray-950 flex justify-center items-center relative overflow-hidden font-sans">
-            {/* Background Gradients */}
-            <div className="absolute top-[-10%] left-[-10%] w-96 h-96 bg-purple-600 rounded-full mix-blend-multiply filter blur-[128px] opacity-40 animate-blob"></div>
-            <div className="absolute top-[20%] right-[-10%] w-96 h-96 bg-indigo-600 rounded-full mix-blend-multiply filter blur-[128px] opacity-40 animate-blob animation-delay-2000"></div>
-            <div className="absolute bottom-[-20%] left-[20%] w-96 h-96 bg-blue-600 rounded-full mix-blend-multiply filter blur-[128px] opacity-40 animate-blob animation-delay-4000"></div>
+        <div className="min-h-screen bg-slate-950 text-slate-100 relative overflow-x-hidden font-sans flex flex-col">
+            {/* Subtle ambient background gradients */}
+            <div className="pointer-events-none fixed inset-0 overflow-hidden">
+                <div className="absolute -top-24 -left-24 w-96 h-96 bg-indigo-600/25 rounded-full blur-[130px]" />
+                <div className="absolute top-1/3 -right-24 w-96 h-96 bg-purple-600/20 rounded-full blur-[130px]" />
+                <div className="absolute -bottom-24 left-1/3 w-96 h-96 bg-sky-600/15 rounded-full blur-[130px]" />
+            </div>
 
-            {/* Main Glass Card */}
-            <div className="relative z-10 w-full max-w-lg p-8 mx-4 bg-white/5 backdrop-blur-2xl border border-white/10 rounded-3xl shadow-[0_8px_32px_0_rgba(0,0,0,0.37)]">
-                
-                <div className="flex flex-col items-center mb-8">
-                    <div className="p-3 bg-gradient-to-br from-indigo-500 to-purple-600 rounded-2xl shadow-lg mb-4">
-                        <svg className="w-8 h-8 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M7 4v16M17 4v16M3 8h4m10 0h4M3 12h18M3 16h4m10 0h4M4 20h16a1 1 0 001-1V5a1 1 0 00-1-1H4a1 1 0 00-1 1v14a1 1 0 001 1z"></path></svg>
-                    </div>
-                    <h1 className="text-2xl sm:text-3xl font-extrabold text-transparent bg-clip-text bg-gradient-to-r from-indigo-300 to-purple-300 tracking-tight">
-                        Media Downloader
-                    </h1>
-                    <p className="text-gray-400 text-sm mt-2 text-center">Download any video or audio in seconds</p>
-                </div>
-
-                <div className="space-y-4">
-                    <div className="relative">
-                        <input
-                            type="text"
-                            placeholder="Paste your link here..."
-                            onChange={handleLink}
-                            value={link}
-                            className="w-full px-5 py-4 bg-black/20 border border-white/10 rounded-xl text-white placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-indigo-500 transition-all duration-300"
-                        />
-                    </div>
-
-                    <button 
-                        onClick={handleSubmit}
-                        disabled={isLoading || !link}
-                        className={`w-full py-4 rounded-xl font-semibold text-white tracking-wide transition-all duration-300 transform active:scale-[0.98]
-                            ${isLoading || !link 
-                                ? 'bg-gray-800/50 cursor-not-allowed text-gray-500 border border-white/5' 
-                                : 'bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-500 hover:to-purple-500 shadow-lg shadow-indigo-500/25'
+            <main className="relative z-10 flex-1 w-full max-w-3xl mx-auto px-4 sm:px-6 py-8 sm:py-12">
+                {/* Header */}
+                <header className="flex flex-col items-center text-center mb-8">
+                    <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white/5 border border-white/10 text-xs text-slate-300 mb-4">
+                        <span
+                            className={`h-2 w-2 rounded-full ${
+                                serverStatus === "ready"
+                                    ? "bg-emerald-400"
+                                    : serverStatus === "waking"
+                                    ? "bg-amber-400 animate-pulse"
+                                    : "bg-rose-400"
                             }`}
-                    >
-                        {isLoading ? (
-                            <span className="flex items-center justify-center gap-2">
-                                <svg className="animate-spin h-5 w-5 text-white" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24"><circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle><path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path></svg>
-                                Processing...
-                            </span>
-                        ) : 'Extract Formats'}
-                    </button>
-                </div>
+                        />
+                        {serverStatus === "ready"
+                            ? "Server ready"
+                            : serverStatus === "waking"
+                            ? "Waking up server..."
+                            : "Server connection slow"}
+                    </div>
 
-                {/* Details Section with Animation */}
-                <div className={`mt-6 transition-all duration-500 overflow-hidden ${showDetail ? 'max-h-[500px] opacity-100' : 'max-h-0 opacity-0'}`}>
-                    <div className="p-5 bg-black/20 border border-white/10 rounded-2xl space-y-4">
-                        
-                        <div className="space-y-1">
-                            <p className="text-xs text-indigo-400 font-semibold uppercase tracking-wider">Video Title</p>
-                            <p className="text-white text-sm sm:text-base font-medium line-clamp-2" title={title}>{title}</p>
+                    <h1 className="text-3xl sm:text-4xl font-extrabold tracking-tight bg-gradient-to-r from-white via-indigo-200 to-purple-300 bg-clip-text text-transparent">
+                        MP3 &amp; MP4 Downloader
+                    </h1>
+                    <p className="text-slate-400 text-sm sm:text-base mt-2 max-w-md">
+                        Paste a YouTube, Facebook, or social video link to preview details and download in HD MP4 or high-bitrate MP3.
+                    </p>
+                </header>
+
+                {/* URL Input Card */}
+                <section className="bg-white/[0.04] backdrop-blur-xl border border-white/10 rounded-2xl p-4 sm:p-5 shadow-2xl">
+                    <form onSubmit={handleSubmit} className="flex flex-col sm:flex-row gap-3">
+                        <div className="relative flex-1 flex items-center">
+                            <input
+                                type="url"
+                                inputMode="url"
+                                placeholder="Paste video link here (https://...)"
+                                value={link}
+                                onChange={(e) => setLink(e.target.value)}
+                                className="w-full pl-4 pr-20 py-3.5 bg-slate-900/80 border border-white/10 rounded-xl text-sm sm:text-base text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/80 focus:border-indigo-500 transition"
+                            />
+                            <div className="absolute right-2 flex items-center gap-1">
+                                {link ? (
+                                    <button
+                                        type="button"
+                                        onClick={() => {
+                                            setLink("");
+                                            setErrorState(null);
+                                        }}
+                                        title="Clear link"
+                                        className="px-2.5 py-1.5 text-xs font-medium text-slate-400 hover:text-white bg-white/5 hover:bg-white/10 rounded-lg transition cursor-pointer"
+                                    >
+                                        Clear
+                                    </button>
+                                ) : (
+                                    <button
+                                        type="button"
+                                        onClick={handlePaste}
+                                        title="Paste from clipboard"
+                                        className="px-2.5 py-1.5 text-xs font-medium text-indigo-300 hover:text-white bg-indigo-500/15 hover:bg-indigo-500/30 border border-indigo-400/20 rounded-lg transition cursor-pointer"
+                                    >
+                                        Paste
+                                    </button>
+                                )}
+                            </div>
                         </div>
 
-                        {formats.length > 0 ? (
-                            <div className="space-y-2">
-                                <p className="text-xs text-purple-400 font-semibold uppercase tracking-wider">Select Format</p>
-                                <div className="relative">
-                                    <select 
-                                        className="w-full appearance-none bg-black/40 border border-white/10 text-white p-3 pr-10 rounded-xl outline-none focus:ring-2 focus:ring-purple-500 transition-all cursor-pointer"
-                                        onChange={(e) => setSelectedFormat(formats.find(f => f.format_id === e.target.value))}
-                                    >
-                                        {formats.map((f, i) => (
-                                            <option key={i} value={f.format_id} className="bg-gray-900 text-white">
-                                                {f.type} - {f.quality} ({f.ext})
-                                            </option>
-                                        ))}
-                                    </select>
-                                    <div className="pointer-events-none absolute inset-y-0 right-0 flex items-center px-4 text-gray-400">
-                                        <svg className="fill-current h-4 w-4" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20"><path d="M9.293 12.95l.707.707L15.657 8l-1.414-1.414L10 10.828 5.757 6.586 4.343 8z"/></svg>
-                                    </div>
+                        <button
+                            type="submit"
+                            disabled={isLoading || !link.trim()}
+                            className={`sm:w-40 py-3.5 px-5 rounded-xl font-semibold text-sm sm:text-base transition flex items-center justify-center gap-2 cursor-pointer ${
+                                isLoading || !link.trim()
+                                    ? "bg-slate-800 text-slate-500 border border-white/5 cursor-not-allowed"
+                                    : "bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-500 hover:to-purple-500 text-white shadow-lg shadow-indigo-500/25 active:scale-[0.98]"
+                            }`}
+                        >
+                            {isLoading ? (
+                                <>
+                                    <svg className="animate-spin h-4 w-4" viewBox="0 0 24 24" fill="none">
+                                        <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
+                                        <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
+                                    </svg>
+                                    Extracting
+                                </>
+                            ) : (
+                                "Extract"
+                            )}
+                        </button>
+                    </form>
+
+                    {/* Recent links quick-bar */}
+                    {recentItems.length > 0 && !isLoading && (
+                        <div className="mt-3 pt-3 border-t border-white/5 flex items-center gap-2 overflow-x-auto pb-1">
+                            <span className="text-[11px] uppercase tracking-wider text-slate-500 shrink-0 font-semibold">
+                                Recent:
+                            </span>
+                            {recentItems.map((item) => (
+                                <button
+                                    key={item.url}
+                                    type="button"
+                                    onClick={() => extractMedia(item.url, false)}
+                                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white/5 hover:bg-white/10 border border-white/5 text-xs text-slate-300 max-w-[200px] shrink-0 transition cursor-pointer"
+                                    title={item.title}
+                                >
+                                    <span className="truncate">{item.title}</span>
+                                </button>
+                            ))}
+                        </div>
+                    )}
+                </section>
+
+                {/* Inline Error Card */}
+                {errorState && (
+                    <section className="mt-5 p-4 rounded-2xl bg-rose-500/10 border border-rose-500/30 text-rose-200">
+                        <div className="flex items-start justify-between gap-3">
+                            <div className="space-y-1">
+                                <p className="font-semibold text-sm text-rose-100">Could not extract video</p>
+                                <p className="text-sm text-rose-200/90">{errorState.message}</p>
+                            </div>
+                            <button
+                                type="button"
+                                onClick={() => extractMedia(link, true)}
+                                className="px-3 py-1.5 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 text-xs font-semibold text-rose-100 shrink-0 transition cursor-pointer"
+                            >
+                                Retry
+                            </button>
+                        </div>
+                        {errorState.details && (
+                            <div className="mt-3">
+                                <button
+                                    type="button"
+                                    onClick={() => setShowErrorDetails((v) => !v)}
+                                    className="text-xs text-rose-300 underline underline-offset-2 cursor-pointer"
+                                >
+                                    {showErrorDetails ? "Hide technical details" : "Show technical details"}
+                                </button>
+                                {showErrorDetails && (
+                                    <pre className="mt-2 p-3 rounded-xl bg-black/40 text-[11px] text-rose-200/80 overflow-x-auto whitespace-pre-wrap max-h-48">
+                                        {errorState.details}
+                                    </pre>
+                                )}
+                            </div>
+                        )}
+                    </section>
+                )}
+
+                {/* Loading Skeleton */}
+                {isLoading && (
+                    <section className="mt-6 bg-white/[0.04] border border-white/10 rounded-2xl p-5 animate-pulse space-y-5">
+                        <div className="flex flex-col sm:flex-row gap-4">
+                            <div className="w-full sm:w-56 aspect-video rounded-xl bg-white/10 shrink-0" />
+                            <div className="flex-1 space-y-3 py-1">
+                                <div className="h-5 bg-white/10 rounded w-4/5" />
+                                <div className="h-4 bg-white/10 rounded w-2/5" />
+                                <div className="flex gap-2 pt-2">
+                                    <div className="h-6 bg-white/10 rounded-full w-20" />
+                                    <div className="h-6 bg-white/10 rounded-full w-24" />
+                                </div>
+                            </div>
+                        </div>
+                        <div className="space-y-2.5 pt-2">
+                            <div className="h-14 bg-white/5 rounded-xl" />
+                            <div className="h-14 bg-white/5 rounded-xl" />
+                            <div className="h-14 bg-white/5 rounded-xl" />
+                        </div>
+                    </section>
+                )}
+
+                {/* Extracted Video Preview + Qualities */}
+                {!isLoading && media && (
+                    <section className="mt-6 space-y-5">
+                        {/* Video Preview Card */}
+                        <div className="bg-white/[0.04] backdrop-blur-xl border border-white/10 rounded-2xl p-4 sm:p-5 shadow-xl">
+                            <div className="flex flex-col sm:flex-row gap-4 sm:gap-5">
+                                {/* Thumbnail */}
+                                <div className="relative w-full sm:w-64 aspect-video rounded-xl overflow-hidden bg-slate-900 border border-white/10 shrink-0">
+                                    {media.thumbnail ? (
+                                        <img
+                                            src={media.thumbnail}
+                                            alt={media.title}
+                                            className="w-full h-full object-cover"
+                                            referrerPolicy="no-referrer"
+                                        />
+                                    ) : (
+                                        <div className="w-full h-full flex items-center justify-center text-slate-600 text-xs">
+                                            No Thumbnail
+                                        </div>
+                                    )}
+                                    {media.platform && (
+                                        <span className="absolute top-2 left-2 px-2 py-0.5 rounded-md bg-black/75 backdrop-blur text-[11px] font-semibold text-white border border-white/15">
+                                            {media.platform}
+                                        </span>
+                                    )}
+                                    {media.duration_string && (
+                                        <span className="absolute bottom-2 right-2 px-2 py-0.5 rounded-md bg-black/80 text-xs font-mono font-semibold text-white">
+                                            {media.duration_string}
+                                        </span>
+                                    )}
                                 </div>
 
-                                <button 
-                                    onClick={handleDownload}
-                                    className="w-full mt-4 py-3 bg-white text-gray-900 rounded-xl font-bold hover:bg-gray-100 transition-all active:scale-[0.98] shadow-[0_0_20px_rgba(255,255,255,0.2)] flex items-center justify-center gap-2"
+                                {/* Metadata */}
+                                <div className="flex-1 min-w-0 flex flex-col justify-between">
+                                    <div>
+                                        <h2 className="text-base sm:text-lg font-bold text-white leading-snug line-clamp-2" title={media.title}>
+                                            {media.title}
+                                        </h2>
+
+                                        <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs sm:text-sm text-slate-400">
+                                            {media.uploader && (
+                                                <span className="font-medium text-indigo-300 truncate max-w-[220px]">
+                                                    {media.uploader}
+                                                </span>
+                                            )}
+                                            {formattedViews && <span>• {formattedViews}</span>}
+                                            {formattedDate && <span>• {formattedDate}</span>}
+                                        </div>
+                                    </div>
+
+                                    <div className="mt-4 flex flex-wrap items-center gap-2">
+                                        {media.cached && (
+                                            <span className="px-2.5 py-1 rounded-lg bg-emerald-500/15 border border-emerald-400/20 text-[11px] font-medium text-emerald-300">
+                                                ⚡ Instant cache
+                                            </span>
+                                        )}
+                                        <button
+                                            type="button"
+                                            onClick={() => extractMedia(media.url || link, true)}
+                                            className="px-2.5 py-1 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-xs text-slate-300 transition cursor-pointer"
+                                        >
+                                            Refresh formats
+                                        </button>
+                                        <a
+                                            href={media.url || link}
+                                            target="_blank"
+                                            rel="noopener noreferrer"
+                                            className="px-2.5 py-1 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-xs text-slate-300 transition"
+                                        >
+                                            Open source ↗
+                                        </a>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+
+                        {/* Download Status Banner */}
+                        {downloadNotice && (
+                            <div className="px-4 py-3 rounded-xl bg-indigo-500/15 border border-indigo-400/30 text-indigo-200 text-xs sm:text-sm flex items-center justify-between gap-3">
+                                <span>{downloadNotice}</span>
+                                <button
+                                    type="button"
+                                    onClick={() => setDownloadNotice("")}
+                                    className="text-indigo-300 hover:text-white text-xs shrink-0 cursor-pointer"
                                 >
-                                    <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"></path></svg>
-                                    Download Now
+                                    Dismiss
                                 </button>
                             </div>
-                        ) : (
-                            <p className="text-red-400 text-sm text-center py-2 bg-red-400/10 rounded-lg border border-red-400/20">
-                                No downloadable formats found.
-                            </p>
                         )}
-                    </div>
-                </div>
 
-            </div>
+                        {/* Quality Selector Panel */}
+                        <div className="bg-white/[0.04] backdrop-blur-xl border border-white/10 rounded-2xl overflow-hidden shadow-xl">
+                            {/* Tabs */}
+                            <div className="grid grid-cols-2 p-2 bg-slate-900/70 border-b border-white/10 gap-2">
+                                <button
+                                    type="button"
+                                    onClick={() => setActiveTab("Video")}
+                                    className={`py-2.5 px-4 rounded-xl text-sm font-semibold transition flex items-center justify-center gap-2 cursor-pointer ${
+                                        activeTab === "Video"
+                                            ? "bg-indigo-600 text-white shadow-md shadow-indigo-600/25"
+                                            : "text-slate-400 hover:text-white hover:bg-white/5"
+                                    }`}
+                                >
+                                    <span>🎬 Video (MP4)</span>
+                                    <span className="px-2 py-0.5 rounded-full text-xs bg-black/25">
+                                        {videoFormats.length}
+                                    </span>
+                                </button>
 
-            {/* Copyright Footer */}
-            <div className="absolute bottom-4 text-center w-full z-10 text-gray-500 text-xs sm:text-sm px-4">
+                                <button
+                                    type="button"
+                                    onClick={() => setActiveTab("Audio")}
+                                    className={`py-2.5 px-4 rounded-xl text-sm font-semibold transition flex items-center justify-center gap-2 cursor-pointer ${
+                                        activeTab === "Audio"
+                                            ? "bg-purple-600 text-white shadow-md shadow-purple-600/25"
+                                            : "text-slate-400 hover:text-white hover:bg-white/5"
+                                    }`}
+                                >
+                                    <span>🎵 Audio (MP3 / M4A)</span>
+                                    <span className="px-2 py-0.5 rounded-full text-xs bg-black/25">
+                                        {audioFormats.length}
+                                    </span>
+                                </button>
+                            </div>
+
+                            {/* Format Rows */}
+                            <div className="divide-y divide-white/5">
+                                {visibleFormats.length > 0 ? (
+                                    visibleFormats.map((f) => {
+                                        const isDownloading = downloadingId === f.format_id;
+                                        return (
+                                            <div
+                                                key={f.format_id}
+                                                className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-white/[0.03] transition"
+                                            >
+                                                <div className="min-w-0 space-y-1.5">
+                                                    <div className="flex flex-wrap items-center gap-2">
+                                                        <span className="font-semibold text-sm sm:text-base text-white">
+                                                            {f.label || f.quality}
+                                                        </span>
+                                                        {f.badge && (
+                                                            <span
+                                                                className={`px-2 py-0.5 text-[11px] font-semibold rounded-md border ${badgeClasses(
+                                                                    f.badge
+                                                                )}`}
+                                                            >
+                                                                {f.badge}
+                                                            </span>
+                                                        )}
+                                                    </div>
+
+                                                    <div className="flex flex-wrap items-center gap-2 text-xs text-slate-400">
+                                                        <span className="px-2 py-0.5 rounded bg-white/5 border border-white/10 uppercase font-mono text-[11px] text-slate-300">
+                                                            {f.ext}
+                                                        </span>
+                                                        {f.resolution && (
+                                                            <span>{f.resolution}</span>
+                                                        )}
+                                                        {f.fps && f.fps >= 50 && (
+                                                            <span className="text-amber-300 font-medium">{f.fps} fps</span>
+                                                        )}
+                                                        {f.vcodec && <span>• {f.vcodec}</span>}
+                                                        {f.acodec && (
+                                                            <span>• {f.type === "Video" ? `Audio: ${f.acodec}` : f.acodec}</span>
+                                                        )}
+                                                        <span className={f.instant ? "text-emerald-400" : "text-sky-300"}>
+                                                            • {f.instant ? "⚡ Instant stream" : "HD Merge"}
+                                                        </span>
+                                                    </div>
+                                                </div>
+
+                                                <div className="flex items-center justify-between sm:justify-end gap-4 shrink-0">
+                                                    <span className="text-xs sm:text-sm font-mono text-slate-300">
+                                                        {formatFileSize(f.filesize)}
+                                                    </span>
+
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => handleDownload(f)}
+                                                        disabled={isDownloading}
+                                                        className={`px-4 py-2 rounded-xl text-xs sm:text-sm font-bold transition flex items-center gap-1.5 cursor-pointer ${
+                                                            isDownloading
+                                                                ? "bg-indigo-500/30 text-indigo-200 border border-indigo-400/30"
+                                                                : "bg-white text-slate-950 hover:bg-indigo-100 active:scale-[0.97] shadow"
+                                                        }`}
+                                                    >
+                                                        {isDownloading ? (
+                                                            <>
+                                                                <svg className="animate-spin h-3.5 w-3.5" viewBox="0 0 24 24" fill="none">
+                                                                    <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
+                                                                    <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
+                                                                </svg>
+                                                                Starting...
+                                                            </>
+                                                        ) : (
+                                                            <>
+                                                                <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
+                                                                </svg>
+                                                                Download
+                                                            </>
+                                                        )}
+                                                    </button>
+                                                </div>
+                                            </div>
+                                        );
+                                    })
+                                ) : (
+                                    <div className="p-8 text-center text-sm text-slate-400">
+                                        No {activeTab.toLowerCase()} formats available for this link.
+                                    </div>
+                                )}
+                            </div>
+                        </div>
+                    </section>
+                )}
+            </main>
+
+            {/* Footer */}
+            <footer className="relative z-10 py-5 text-center text-slate-500 text-xs sm:text-sm px-4">
                 <p>
-                    © {new Date().getFullYear()} Created by{' '}
-                    <a href="https://github.com/TharushaAkash" target="_blank" rel="noopener noreferrer" className="text-indigo-400 hover:text-indigo-300 transition-colors font-medium">TharushaAkash</a>
-                    {' '}&&{' '}
-                    <a href="https://github.com/naadesh369x" target="_blank" rel="noopener noreferrer" className="text-purple-400 hover:text-purple-300 transition-colors font-medium">naadesh369x</a>
+                    © {new Date().getFullYear()} Created by{" "}
+                    <a
+                        href="https://github.com/TharushaAkash"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="text-indigo-400 hover:text-indigo-300 transition-colors font-medium"
+                    >
+                        TharushaAkash
+                    </a>{" "}
+                    &amp;&amp;{" "}
+                    <a
+                        href="https://github.com/naadesh369x"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="text-purple-400 hover:text-purple-300 transition-colors font-medium"
+                    >
+                        naadesh369x
+                    </a>
                 </p>
-            </div>
+            </footer>
         </div>
-    )
+    );
 }
