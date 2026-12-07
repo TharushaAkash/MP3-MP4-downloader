@@ -5,7 +5,7 @@ const API_URI = import.meta.env.VITE_API_URI;
 const HEALTH_URI = API_URI ? API_URI.replace(/\/api\/url\/?$/, "/api/health") : "";
 const RECENT_KEY = "media_downloader_recent_v1";
 
-function formatFileSize(bytes) {
+function formatFileSize(bytes, estimated = false) {
     const num = Number(bytes);
     if (!num || Number.isNaN(num) || num <= 0) return "Auto size";
     const units = ["B", "KB", "MB", "GB"];
@@ -15,16 +15,26 @@ function formatFileSize(bytes) {
         size /= 1024;
         idx += 1;
     }
-    return `~${size.toFixed(idx >= 2 ? 1 : 0)} ${units[idx]}`;
+    const prefix = estimated ? "~" : "";
+    return `${prefix}${size.toFixed(idx >= 2 ? 1 : 0)} ${units[idx]}`;
 }
 
-function formatViews(count) {
+function formatCompactCount(count, suffix) {
     const num = Number(count);
     if (!num || Number.isNaN(num) || num <= 0) return null;
-    if (num >= 1_000_000_000) return `${(num / 1_000_000_000).toFixed(1)}B views`;
-    if (num >= 1_000_000) return `${(num / 1_000_000).toFixed(1)}M views`;
-    if (num >= 1_000) return `${(num / 1_000).toFixed(1)}K views`;
-    return `${num.toLocaleString()} views`;
+    let formatted;
+    if (num >= 1_000_000_000) formatted = `${(num / 1_000_000_000).toFixed(1)}B`;
+    else if (num >= 1_000_000) formatted = `${(num / 1_000_000).toFixed(1)}M`;
+    else if (num >= 1_000) formatted = `${(num / 1_000).toFixed(1)}K`;
+    else formatted = num.toLocaleString();
+    return suffix ? `${formatted} ${suffix}` : formatted;
+}
+
+function formatBitrate(kbps) {
+    const num = Number(kbps);
+    if (!num || Number.isNaN(num) || num <= 0) return null;
+    if (num >= 1000) return `${(num / 1000).toFixed(1)} Mbps`;
+    return `${Math.round(num)} kbps`;
 }
 
 function formatUploadDate(yyyymmdd) {
@@ -40,6 +50,7 @@ function formatUploadDate(yyyymmdd) {
 
 function badgeClasses(badge) {
     switch (badge) {
+        case "8K":
         case "4K":
         case "2K":
             return "bg-amber-500/15 text-amber-300 border-amber-400/30";
@@ -50,6 +61,7 @@ function badgeClasses(badge) {
         case "Fastest":
             return "bg-emerald-500/15 text-emerald-300 border-emerald-400/30";
         case "HD":
+        case "High":
             return "bg-sky-500/15 text-sky-300 border-sky-400/30";
         default:
             return "bg-white/10 text-gray-300 border-white/15";
@@ -63,9 +75,11 @@ export default function Home() {
     const [isLoading, setIsLoading] = useState(false);
     const [errorState, setErrorState] = useState(null);
     const [showErrorDetails, setShowErrorDetails] = useState(false);
+    const [showDescription, setShowDescription] = useState(false);
+    const [thumbFallbackStage, setThumbFallbackStage] = useState(0); // 0=direct, 1=proxy, 2=failed
     const [downloadingId, setDownloadingId] = useState(null);
     const [downloadNotice, setDownloadNotice] = useState("");
-    const [serverStatus, setServerStatus] = useState(HEALTH_URI ? "waking" : "ready"); // waking | ready | offline
+    const [serverStatus, setServerStatus] = useState(HEALTH_URI ? "waking" : "ready");
     const [recentItems, setRecentItems] = useState(() => {
         try {
             const raw = localStorage.getItem(RECENT_KEY);
@@ -75,7 +89,7 @@ export default function Home() {
         }
     });
 
-    // Silently wake up the backend server on page open so Render cold starts happen before clicking Extract
+    // Silently wake up the backend server on page open so Render cold starts finish before clicking Extract
     useEffect(() => {
         if (!HEALTH_URI) return;
         let cancelled = false;
@@ -106,6 +120,15 @@ export default function Home() {
 
     const visibleFormats = activeTab === "Video" ? videoFormats : audioFormats;
 
+    const thumbnailSrc = useMemo(() => {
+        if (!media?.thumbnail) return null;
+        if (thumbFallbackStage === 0) return media.thumbnail;
+        if (thumbFallbackStage === 1 && API_URI) {
+            return `${API_URI}/thumbnail?src=${encodeURIComponent(media.thumbnail)}`;
+        }
+        return null;
+    }, [media, thumbFallbackStage]);
+
     function saveToRecent(item) {
         setRecentItems((prev) => {
             const filtered = prev.filter((r) => r.url !== item.url);
@@ -127,6 +150,8 @@ export default function Home() {
         setIsLoading(true);
         setErrorState(null);
         setShowErrorDetails(false);
+        setShowDescription(false);
+        setThumbFallbackStage(0);
         setDownloadNotice("");
 
         try {
@@ -205,7 +230,6 @@ export default function Home() {
                 : `Starting instant download for ${format.label || format.quality}...`
         );
 
-        // Trigger native browser download without navigating away from the page
         const a = document.createElement("a");
         a.href = downloadUrl;
         a.rel = "noopener noreferrer";
@@ -218,7 +242,9 @@ export default function Home() {
         }, format.needsMerge ? 6000 : 2500);
     }
 
-    const formattedViews = formatViews(media?.view_count);
+    const formattedViews = formatCompactCount(media?.view_count, "views");
+    const formattedLikes = formatCompactCount(media?.like_count, "likes");
+    const formattedComments = formatCompactCount(media?.comment_count, "comments");
     const formattedDate = formatUploadDate(media?.upload_date);
 
     return (
@@ -253,8 +279,8 @@ export default function Home() {
                     <h1 className="text-3xl sm:text-4xl font-extrabold tracking-tight bg-gradient-to-r from-white via-indigo-200 to-purple-300 bg-clip-text text-transparent">
                         MP3 &amp; MP4 Downloader
                     </h1>
-                    <p className="text-slate-400 text-sm sm:text-base mt-2 max-w-md">
-                        Paste a YouTube, Facebook, or social video link to preview details and download in HD MP4 or high-bitrate MP3.
+                    <p className="text-slate-400 text-sm sm:text-base mt-2 max-w-lg">
+                        Download videos &amp; audio from YouTube, Facebook, Instagram, TikTok, X, Vimeo, Reddit, SoundCloud &amp; 1,000+ sites with full quality details.
                     </p>
                 </header>
 
@@ -265,7 +291,7 @@ export default function Home() {
                             <input
                                 type="url"
                                 inputMode="url"
-                                placeholder="Paste video link here (https://...)"
+                                placeholder="Paste any video or audio link (https://...)"
                                 value={link}
                                 onChange={(e) => setLink(e.target.value)}
                                 className="w-full pl-4 pr-20 py-3.5 bg-slate-900/80 border border-white/10 rounded-xl text-sm sm:text-base text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/80 focus:border-indigo-500 transition"
@@ -345,7 +371,7 @@ export default function Home() {
                     <section className="mt-5 p-4 rounded-2xl bg-rose-500/10 border border-rose-500/30 text-rose-200">
                         <div className="flex items-start justify-between gap-3">
                             <div className="space-y-1">
-                                <p className="font-semibold text-sm text-rose-100">Could not extract video</p>
+                                <p className="font-semibold text-sm text-rose-100">Could not extract media</p>
                                 <p className="text-sm text-rose-200/90">{errorState.message}</p>
                             </div>
                             <button
@@ -379,13 +405,14 @@ export default function Home() {
                 {isLoading && (
                     <section className="mt-6 bg-white/[0.04] border border-white/10 rounded-2xl p-5 animate-pulse space-y-5">
                         <div className="flex flex-col sm:flex-row gap-4">
-                            <div className="w-full sm:w-56 aspect-video rounded-xl bg-white/10 shrink-0" />
+                            <div className="w-full sm:w-64 aspect-video rounded-xl bg-white/10 shrink-0" />
                             <div className="flex-1 space-y-3 py-1">
                                 <div className="h-5 bg-white/10 rounded w-4/5" />
                                 <div className="h-4 bg-white/10 rounded w-2/5" />
                                 <div className="flex gap-2 pt-2">
                                     <div className="h-6 bg-white/10 rounded-full w-20" />
                                     <div className="h-6 bg-white/10 rounded-full w-24" />
+                                    <div className="h-6 bg-white/10 rounded-full w-20" />
                                 </div>
                             </div>
                         </div>
@@ -400,21 +427,25 @@ export default function Home() {
                 {/* Extracted Video Preview + Qualities */}
                 {!isLoading && media && (
                     <section className="mt-6 space-y-5">
-                        {/* Video Preview Card */}
-                        <div className="bg-white/[0.04] backdrop-blur-xl border border-white/10 rounded-2xl p-4 sm:p-5 shadow-xl">
+                        {/* Rich Media Details Card */}
+                        <div className="bg-white/[0.04] backdrop-blur-xl border border-white/10 rounded-2xl p-4 sm:p-5 shadow-xl space-y-4">
                             <div className="flex flex-col sm:flex-row gap-4 sm:gap-5">
-                                {/* Thumbnail */}
+                                {/* Thumbnail with automatic backend proxy fallback for FB/IG/TikTok */}
                                 <div className="relative w-full sm:w-64 aspect-video rounded-xl overflow-hidden bg-slate-900 border border-white/10 shrink-0">
-                                    {media.thumbnail ? (
+                                    {thumbnailSrc ? (
                                         <img
-                                            src={media.thumbnail}
+                                            src={thumbnailSrc}
                                             alt={media.title}
                                             className="w-full h-full object-cover"
                                             referrerPolicy="no-referrer"
+                                            onError={() => setThumbFallbackStage((stage) => Math.min(stage + 1, 2))}
                                         />
                                     ) : (
-                                        <div className="w-full h-full flex items-center justify-center text-slate-600 text-xs">
-                                            No Thumbnail
+                                        <div className="w-full h-full flex flex-col items-center justify-center text-slate-500 text-xs gap-1.5">
+                                            <svg className="w-8 h-8 opacity-40" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.5" d="M15 10l4.553-2.276A1 1 0 0121 8.618v6.764a1 1 0 01-1.447.894L15 14M5 18h8a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v8a2 2 0 002 2z" />
+                                            </svg>
+                                            <span>Preview unavailable</span>
                                         </div>
                                     )}
                                     {media.platform && (
@@ -422,28 +453,69 @@ export default function Home() {
                                             {media.platform}
                                         </span>
                                     )}
+                                    {media.max_resolution && (
+                                        <span className="absolute top-2 right-2 px-2 py-0.5 rounded-md bg-indigo-600/90 text-[11px] font-bold text-white shadow">
+                                            {media.max_resolution}
+                                        </span>
+                                    )}
                                     {media.duration_string && (
-                                        <span className="absolute bottom-2 right-2 px-2 py-0.5 rounded-md bg-black/80 text-xs font-mono font-semibold text-white">
+                                        <span className="absolute bottom-2 right-2 px-2 py-0.5 rounded-md bg-black/85 text-xs font-mono font-semibold text-white">
                                             {media.duration_string}
                                         </span>
                                     )}
                                 </div>
 
-                                {/* Metadata */}
+                                {/* Metadata Details */}
                                 <div className="flex-1 min-w-0 flex flex-col justify-between">
                                     <div>
                                         <h2 className="text-base sm:text-lg font-bold text-white leading-snug line-clamp-2" title={media.title}>
                                             {media.title}
                                         </h2>
 
-                                        <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs sm:text-sm text-slate-400">
-                                            {media.uploader && (
-                                                <span className="font-medium text-indigo-300 truncate max-w-[220px]">
-                                                    {media.uploader}
+                                        {media.uploader && (
+                                            <div className="mt-1.5 text-xs sm:text-sm">
+                                                {media.channel_url ? (
+                                                    <a
+                                                        href={media.channel_url}
+                                                        target="_blank"
+                                                        rel="noopener noreferrer"
+                                                        className="font-medium text-indigo-300 hover:text-indigo-200 transition"
+                                                    >
+                                                        {media.uploader} ↗
+                                                    </a>
+                                                ) : (
+                                                    <span className="font-medium text-indigo-300">{media.uploader}</span>
+                                                )}
+                                            </div>
+                                        )}
+
+                                        {/* Stats grid */}
+                                        <div className="mt-3 flex flex-wrap items-center gap-2 text-xs text-slate-300">
+                                            {formattedViews && (
+                                                <span className="px-2.5 py-1 rounded-lg bg-white/5 border border-white/10">
+                                                    👁 {formattedViews}
                                                 </span>
                                             )}
-                                            {formattedViews && <span>• {formattedViews}</span>}
-                                            {formattedDate && <span>• {formattedDate}</span>}
+                                            {formattedLikes && (
+                                                <span className="px-2.5 py-1 rounded-lg bg-white/5 border border-white/10">
+                                                    👍 {formattedLikes}
+                                                </span>
+                                            )}
+                                            {formattedComments && (
+                                                <span className="px-2.5 py-1 rounded-lg bg-white/5 border border-white/10">
+                                                    💬 {formattedComments}
+                                                </span>
+                                            )}
+                                            {media.duration_string && (
+                                                <span className="px-2.5 py-1 rounded-lg bg-white/5 border border-white/10">
+                                                    ⏱ {media.duration_string}
+                                                </span>
+                                            )}
+                                            {formattedDate && (
+                                                <span className="px-2.5 py-1 rounded-lg bg-white/5 border border-white/10">
+                                                    📅 {formattedDate}
+                                                </span>
+                                            )}
                                         </div>
                                     </div>
 
@@ -461,16 +533,31 @@ export default function Home() {
                                             Refresh formats
                                         </button>
                                         <a
-                                            href={media.url || link}
+                                            href={media.webpage_url || media.url || link}
                                             target="_blank"
                                             rel="noopener noreferrer"
                                             className="px-2.5 py-1 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-xs text-slate-300 transition"
                                         >
                                             Open source ↗
                                         </a>
+                                        {media.description && (
+                                            <button
+                                                type="button"
+                                                onClick={() => setShowDescription((v) => !v)}
+                                                className="px-2.5 py-1 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-xs text-slate-300 transition cursor-pointer"
+                                            >
+                                                {showDescription ? "Hide description" : "Description"}
+                                            </button>
+                                        )}
                                     </div>
                                 </div>
                             </div>
+
+                            {showDescription && media.description && (
+                                <div className="pt-3 border-t border-white/10 text-xs sm:text-sm text-slate-300/90 whitespace-pre-line leading-relaxed">
+                                    {media.description}
+                                </div>
+                            )}
                         </div>
 
                         {/* Download Status Banner */}
@@ -500,7 +587,7 @@ export default function Home() {
                                             : "text-slate-400 hover:text-white hover:bg-white/5"
                                     }`}
                                 >
-                                    <span>🎬 Video (MP4)</span>
+                                    <span>🎬 Video</span>
                                     <span className="px-2 py-0.5 rounded-full text-xs bg-black/25">
                                         {videoFormats.length}
                                     </span>
@@ -515,7 +602,7 @@ export default function Home() {
                                             : "text-slate-400 hover:text-white hover:bg-white/5"
                                     }`}
                                 >
-                                    <span>🎵 Audio (MP3 / M4A)</span>
+                                    <span>🎵 Audio</span>
                                     <span className="px-2 py-0.5 rounded-full text-xs bg-black/25">
                                         {audioFormats.length}
                                     </span>
@@ -527,6 +614,7 @@ export default function Home() {
                                 {visibleFormats.length > 0 ? (
                                     visibleFormats.map((f) => {
                                         const isDownloading = downloadingId === f.format_id;
+                                        const bitrateText = formatBitrate(f.bitrate || f.abr);
                                         return (
                                             <div
                                                 key={f.format_id}
@@ -549,29 +637,32 @@ export default function Home() {
                                                     </div>
 
                                                     <div className="flex flex-wrap items-center gap-2 text-xs text-slate-400">
-                                                        <span className="px-2 py-0.5 rounded bg-white/5 border border-white/10 uppercase font-mono text-[11px] text-slate-300">
+                                                        <span className="px-2 py-0.5 rounded bg-white/5 border border-white/10 uppercase font-mono text-[11px] text-slate-200">
                                                             {f.ext}
                                                         </span>
-                                                        {f.resolution && (
-                                                            <span>{f.resolution}</span>
+                                                        {f.resolution && <span>{f.resolution}</span>}
+                                                        {f.fps && f.fps > 0 && (
+                                                            <span className={f.fps >= 50 ? "text-amber-300 font-medium" : ""}>
+                                                                • {f.fps} fps
+                                                            </span>
                                                         )}
-                                                        {f.fps && f.fps >= 50 && (
-                                                            <span className="text-amber-300 font-medium">{f.fps} fps</span>
-                                                        )}
+                                                        {bitrateText && <span>• {bitrateText}</span>}
                                                         {f.vcodec && <span>• {f.vcodec}</span>}
                                                         {f.acodec && (
                                                             <span>• {f.type === "Video" ? `Audio: ${f.acodec}` : f.acodec}</span>
                                                         )}
                                                         <span className={f.instant ? "text-emerald-400" : "text-sky-300"}>
-                                                            • {f.instant ? "⚡ Instant stream" : "HD Merge"}
+                                                            • {f.instant ? "⚡ Instant" : "HD Merge"}
                                                         </span>
                                                     </div>
                                                 </div>
 
-                                                <div className="flex items-center justify-between sm:justify-end gap-4 shrink-0">
-                                                    <span className="text-xs sm:text-sm font-mono text-slate-300">
-                                                        {formatFileSize(f.filesize)}
-                                                    </span>
+                                                <div className="flex items-center justify-between sm:justify-end gap-3 shrink-0">
+                                                    <div className="text-right">
+                                                        <span className="inline-block px-2.5 py-1 rounded-lg bg-slate-900/90 border border-white/10 text-xs sm:text-sm font-mono font-semibold text-slate-200">
+                                                            {formatFileSize(f.filesize, f.filesizeEstimated)}
+                                                        </span>
+                                                    </div>
 
                                                     <button
                                                         type="button"
