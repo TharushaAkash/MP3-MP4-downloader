@@ -1,9 +1,8 @@
 FROM node:20-bookworm
 
-# Install ffmpeg and pip, then install yt-dlp properly via pip
+# Install ffmpeg and python3 venv support
 RUN apt-get update && \
-    apt-get install -y ffmpeg python3-pip && \
-    pip3 install -U yt-dlp --break-system-packages && \
+    apt-get install -y --no-install-recommends ffmpeg python3-venv python3-pip && \
     apt-get clean && \
     rm -rf /var/lib/apt/lists/*
 
@@ -11,6 +10,14 @@ WORKDIR /app
 
 COPY package*.json ./
 RUN npm install
+
+# Install the latest yt-dlp (with default extras like yt-dlp-ejs) in an isolated venv.
+# Bump YTDLP_CACHE_BUST or use "Clear build cache & deploy" on Render to force a fresh yt-dlp upgrade.
+ARG YTDLP_CACHE_BUST=2026-12-07
+RUN python3 -m venv /opt/venv && \
+    /opt/venv/bin/pip install --no-cache-dir --upgrade pip "yt-dlp[default]"
+
+ENV PATH="/opt/venv/bin:$PATH"
 
 COPY . .
 
