@@ -30,7 +30,7 @@ ARG YTDLP_CACHE_BUST=2026-12-07-v2
 RUN git clone --depth 1 https://github.com/Brainicism/bgutil-ytdlp-pot-provider.git /opt/bgutil && \
     cd /opt/bgutil/server && npm ci && npx tsc && \
     python3 -m venv /opt/venv && \
-    /opt/venv/bin/pip install --no-cache-dir --upgrade pip "yt-dlp[default]" /opt/bgutil/plugin
+    /opt/venv/bin/pip install --no-cache-dir --upgrade pip "yt-dlp[default]" bgutil-ytdlp-pot-provider
 
 ENV PATH="/opt/venv/bin:$PATH"
 
