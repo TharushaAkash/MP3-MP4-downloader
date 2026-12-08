@@ -292,8 +292,14 @@ class AppController extends ChangeNotifier {
     }
   }
 
-  Future<void> startDownload(MediaInfo media, MediaFormat format) async {
-    final dir = effectiveDownloadDir;
+  Future<void> startDownload(
+    MediaInfo media,
+    MediaFormat format, {
+    String? overrideOutputDir,
+  }) async {
+    final dir = (overrideOutputDir != null && overrideOutputDir.trim().isNotEmpty)
+        ? overrideOutputDir.trim()
+        : effectiveDownloadDir;
     final processId = 'dl_${DateTime.now().millisecondsSinceEpoch}_${format.formatId}';
     final safeName = sanitizeFileName(media.title);
     final downloadUrl = (format.directUrl != null && format.directUrl!.isNotEmpty)
@@ -331,14 +337,19 @@ class AppController extends ChangeNotifier {
   }
 
   /// Queues all currently selected playlist entries with the chosen quality preset.
-  Future<int> startPlaylistDownloads(MediaFormat presetFormat) async {
+  Future<int> startPlaylistDownloads(
+    MediaFormat presetFormat, {
+    String? overrideOutputDir,
+  }) async {
     final pl = currentPlaylist;
     if (pl == null) return 0;
 
     final chosen = pl.entries.where((e) => selectedPlaylistIds.contains(e.id)).toList();
     if (chosen.isEmpty) return 0;
 
-    final dir = effectiveDownloadDir;
+    final dir = (overrideOutputDir != null && overrideOutputDir.trim().isNotEmpty)
+        ? overrideOutputDir.trim()
+        : effectiveDownloadDir;
     final baseTs = DateTime.now().millisecondsSinceEpoch;
 
     // Insert in reverse so entry #1 appears at the top of Downloads and starts first

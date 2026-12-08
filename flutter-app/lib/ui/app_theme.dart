@@ -1,6 +1,15 @@
 import 'dart:ui';
 import 'package:flutter/material.dart';
 
+class AppMeta {
+  static const appName = 'VeloGrab';
+  static const appVersion = '1.0.0';
+  static const developerName = 'Tharusha Akash';
+  static const githubHandle = '@TharushaAkash';
+  static const githubProfileUrl = 'https://github.com/TharushaAkash';
+  static const githubRepoUrl = 'https://github.com/TharushaAkash/MP3-MP4-downloader';
+}
+
 class AppTheme {
   static const bg = Color(0xFF050814);
   static const surface = Color(0xFF0C1224);

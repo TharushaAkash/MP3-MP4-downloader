@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import '../models/media_info.dart';
 import '../services/format_parser.dart';
 import '../state/app_controller.dart';
+import 'about_view.dart';
 import 'app_theme.dart';
 import 'downloader_view.dart';
 import 'downloads_view.dart';
@@ -115,6 +116,7 @@ class _HomeShellState extends State<HomeShell> {
           ),
           DownloadsView(controller: widget.controller),
           SettingsView(controller: widget.controller),
+          const AboutView(),
         ];
 
         final pageBody = AnimatedSwitcher(
@@ -215,38 +217,42 @@ class _HomeShellState extends State<HomeShell> {
                               selected: _selectedIndex == 2,
                               onTap: () => setState(() => _selectedIndex = 2),
                             ),
+                            const SizedBox(height: 6),
+                            _SidebarNavItem(
+                              icon: Icons.info_outline_rounded,
+                              label: 'About',
+                              selected: _selectedIndex == 3,
+                              onTap: () => setState(() => _selectedIndex = 3),
+                            ),
                             const Spacer(),
-                            Container(
-                              padding: const EdgeInsets.all(12),
-                              decoration: BoxDecoration(
-                                color: Colors.white.withValues(alpha: 0.04),
-                                borderRadius: BorderRadius.circular(14),
-                                border: Border.all(color: Colors.white.withValues(alpha: 0.07)),
-                              ),
-                              child: Row(
-                                children: [
-                                  Container(
-                                    width: 8,
-                                    height: 8,
-                                    decoration: BoxDecoration(
-                                      color: widget.controller.engineStatus?.ready == true
-                                          ? AppTheme.emerald
-                                          : AppTheme.amber,
-                                      shape: BoxShape.circle,
+                            InkWell(
+                              onTap: () => setState(() => _selectedIndex = 3),
+                              borderRadius: BorderRadius.circular(14),
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
+                                decoration: BoxDecoration(
+                                  color: Colors.white.withValues(alpha: 0.04),
+                                  borderRadius: BorderRadius.circular(14),
+                                  border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
+                                ),
+                                child: const Row(
+                                  children: [
+                                    Icon(Icons.verified_rounded, size: 16, color: AppTheme.cyan),
+                                    SizedBox(width: 8),
+                                    Expanded(
+                                      child: Text(
+                                        '${AppMeta.appName} v${AppMeta.appVersion}',
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          fontSize: 12,
+                                          fontWeight: FontWeight.w700,
+                                          color: AppTheme.textSecondary,
+                                        ),
+                                      ),
                                     ),
-                                  ),
-                                  const SizedBox(width: 8),
-                                  Expanded(
-                                    child: Text(
-                                      widget.controller.engineStatus?.ready == true
-                                          ? 'yt-dlp ${widget.controller.engineStatus!.ytDlpVersion}'
-                                          : 'Engine setup',
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: const TextStyle(fontSize: 11.5, color: AppTheme.textSecondary),
-                                    ),
-                                  ),
-                                ],
+                                  ],
+                                ),
                               ),
                             ),
                           ],
@@ -320,6 +326,14 @@ class _HomeShellState extends State<HomeShell> {
                             label: 'Settings',
                             selected: _selectedIndex == 2,
                             onTap: () => setState(() => _selectedIndex = 2),
+                          ),
+                        ),
+                        Expanded(
+                          child: _FloatingNavPill(
+                            icon: Icons.info_outline_rounded,
+                            label: 'About',
+                            selected: _selectedIndex == 3,
+                            onTap: () => setState(() => _selectedIndex = 3),
                           ),
                         ),
                       ],

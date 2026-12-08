@@ -1,3 +1,4 @@
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -28,6 +29,7 @@ class _DownloaderViewState extends State<DownloaderView> {
   bool _showDescription = false;
   int _lastSyncedSharedVersion = -1;
   int _selectedPlaylistPresetIndex = 0;
+  String? _customVideoSaveDir;
 
   static const List<MediaFormat> _playlistPresets = [
     MediaFormat(
@@ -188,6 +190,7 @@ class _DownloaderViewState extends State<DownloaderView> {
       _lastSyncedSharedVersion = c.sharedUrlVersion;
       if (_urlController.text != c.currentInputUrl) {
         _urlController.text = c.currentInputUrl;
+        _customVideoSaveDir = null;
       }
       if (mounted) setState(() {});
     }
@@ -226,6 +229,7 @@ class _DownloaderViewState extends State<DownloaderView> {
     setState(() {
       _showErrorDetails = false;
       _showDescription = false;
+      _customVideoSaveDir = null;
     });
     await widget.controller.extract(
       url,
@@ -257,9 +261,21 @@ class _DownloaderViewState extends State<DownloaderView> {
     }
   }
 
+  Future<void> _pickCustomSaveFolder() async {
+    final selected = await FilePicker.platform.getDirectoryPath(
+      dialogTitle: 'Choose Download Folder (This Video Only)',
+    );
+    if (selected != null && selected.trim().isNotEmpty && mounted) {
+      setState(() => _customVideoSaveDir = selected.trim());
+    }
+  }
+
   Future<void> _startPlaylistBatchDownload() async {
     final preset = _playlistPresets[_selectedPlaylistPresetIndex];
-    final count = await widget.controller.startPlaylistDownloads(preset);
+    final count = await widget.controller.startPlaylistDownloads(
+      preset,
+      overrideOutputDir: _customVideoSaveDir,
+    );
     if (!mounted || count == 0) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
@@ -292,7 +308,11 @@ class _DownloaderViewState extends State<DownloaderView> {
   }
 
   Future<void> _startDownload(MediaInfo media, MediaFormat format) async {
-    widget.controller.startDownload(media, format);
+    widget.controller.startDownload(
+      media,
+      format,
+      overrideOutputDir: _customVideoSaveDir,
+    );
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
@@ -493,6 +513,7 @@ class _DownloaderViewState extends State<DownloaderView> {
                                     tooltip: 'Clear',
                                     onPressed: () {
                                       _urlController.clear();
+                                      _customVideoSaveDir = null;
                                       c.clearExtractResult();
                                       setState(() {});
                                     },
@@ -953,7 +974,9 @@ class _DownloaderViewState extends State<DownloaderView> {
                   );
                 }),
               ),
-              const SizedBox(height: 16),
+              const SizedBox(height: 14),
+              _buildSaveLocationStrip(isPlaylist: true),
+              const SizedBox(height: 14),
 
               // Select All / Untick All + Download Selected Action Bar
               Wrap(
@@ -1490,6 +1513,129 @@ class _DownloaderViewState extends State<DownloaderView> {
     );
   }
 
+  Widget _buildSaveLocationStrip({required bool isPlaylist}) {
+    final c = widget.controller;
+    final hasCustom = _customVideoSaveDir != null && _customVideoSaveDir!.isNotEmpty;
+    final displayDir = hasCustom
+        ? _customVideoSaveDir!
+        : (c.effectiveDownloadDir.isNotEmpty ? c.effectiveDownloadDir : 'Default Downloads folder');
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      decoration: BoxDecoration(
+        color: hasCustom
+            ? AppTheme.cyan.withValues(alpha: 0.09)
+            : Colors.white.withValues(alpha: 0.03),
+        borderRadius: isPlaylist ? BorderRadius.circular(14) : BorderRadius.zero,
+        border: isPlaylist
+            ? Border.all(
+                color: hasCustom
+                    ? AppTheme.cyan.withValues(alpha: 0.35)
+                    : Colors.white.withValues(alpha: 0.08),
+              )
+            : Border(
+                bottom: BorderSide(
+                  color: hasCustom
+                      ? AppTheme.cyan.withValues(alpha: 0.30)
+                      : Colors.white.withValues(alpha: 0.07),
+                ),
+              ),
+      ),
+      child: Row(
+        children: [
+          Icon(
+            Icons.folder_outlined,
+            size: 17,
+            color: hasCustom ? AppTheme.cyan : AppTheme.textSecondary,
+          ),
+          const SizedBox(width: 9),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    const Text(
+                      'Save to',
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700,
+                        color: AppTheme.textSecondary,
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 6.5, vertical: 1.5),
+                      decoration: BoxDecoration(
+                        color: (hasCustom ? AppTheme.cyan : Colors.white).withValues(alpha: hasCustom ? 0.16 : 0.07),
+                        borderRadius: BorderRadius.circular(99),
+                      ),
+                      child: Text(
+                        hasCustom
+                            ? (isPlaylist ? 'Custom (this playlist)' : 'Custom (this video)')
+                            : 'Settings default',
+                        style: TextStyle(
+                          fontSize: 10,
+                          fontWeight: FontWeight.w800,
+                          color: hasCustom ? AppTheme.cyan : AppTheme.textSecondary,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  displayDir,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 12,
+                    fontFamily: 'monospace',
+                    color: AppTheme.textPrimary,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          if (hasCustom)
+            IconButton(
+              tooltip: 'Reset to Settings folder',
+              constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+              padding: const EdgeInsets.all(4),
+              onPressed: () => setState(() => _customVideoSaveDir = null),
+              icon: const Icon(Icons.close_rounded, size: 17, color: AppTheme.textSecondary),
+            ),
+          OutlinedButton.icon(
+            onPressed: _pickCustomSaveFolder,
+            style: OutlinedButton.styleFrom(
+              padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
+              side: BorderSide(
+                color: hasCustom
+                    ? AppTheme.cyan.withValues(alpha: 0.45)
+                    : Colors.white.withValues(alpha: 0.14),
+              ),
+            ),
+            icon: Icon(
+              Icons.drive_file_move_outlined,
+              size: 15,
+              color: hasCustom ? AppTheme.cyan : AppTheme.textPrimary,
+            ),
+            label: Text(
+              hasCustom ? 'Change' : 'Select Folder',
+              style: TextStyle(
+                fontSize: 11.5,
+                fontWeight: FontWeight.w700,
+                color: hasCustom ? AppTheme.cyan : AppTheme.textPrimary,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildFormatsCard(MediaInfo media) {
     final formats = _activeTab == 'Video' ? media.videoFormats : media.audioFormats;
     final looksGenericLowRes = _activeTab == 'Video' &&
@@ -1529,6 +1675,7 @@ class _DownloaderViewState extends State<DownloaderView> {
               ],
             ),
           ),
+          _buildSaveLocationStrip(isPlaylist: false),
           if (looksGenericLowRes)
             Container(
               width: double.infinity,
