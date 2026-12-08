@@ -45,6 +45,11 @@ abstract class MediaEngine {
 
   Future<void> openFileOrFolder(String path, {bool revealInFolder = false});
 
+  Future<void> showCompletionNotification({
+    required String title,
+    required String body,
+  });
+
   void dispose();
 }
 

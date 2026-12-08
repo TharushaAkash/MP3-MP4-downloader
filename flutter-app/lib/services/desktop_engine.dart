@@ -8,6 +8,7 @@ import 'package:path_provider/path_provider.dart';
 import '../models/media_info.dart';
 import 'format_parser.dart';
 import 'media_engine.dart';
+import 'smart_web_extractor.dart';
 
 class DesktopMediaEngine implements MediaEngine {
   final _progressController = StreamController<DownloadProgressEvent>.broadcast();
@@ -186,19 +187,39 @@ class DesktopMediaEngine implements MediaEngine {
     }
 
     if (exitCode != 0) {
+      if (referer == null) {
+        final smart = await SmartWebExtractor.extract(trimmed);
+        if (smart != null) {
+          _cache[trimmed] = (info: smart, expiresAt: DateTime.now().add(const Duration(minutes: 15)));
+          return smart;
+        }
+      }
       final err = stderrBuf.toString().trim();
       throw Exception(err.isNotEmpty ? err : 'yt-dlp failed (exit $exitCode)');
     }
 
     final rawJson = stdoutBuf.toString();
     if (rawJson.trim().isEmpty) {
+      if (referer == null) {
+        final smart = await SmartWebExtractor.extract(trimmed);
+        if (smart != null) {
+          _cache[trimmed] = (info: smart, expiresAt: DateTime.now().add(const Duration(minutes: 15)));
+          return smart;
+        }
+      }
       throw Exception('yt-dlp returned empty output.');
     }
 
-    final parsed = (await parseYtDlpJsonAsync(rawJson, trimmed)).copyWith(
+    MediaInfo parsed = (await parseYtDlpJsonAsync(rawJson, trimmed)).copyWith(
       referer: referer,
       userAgent: userAgent,
     );
+    if (referer == null && SmartWebExtractor.needsEnrichment(parsed)) {
+      final enriched = await SmartWebExtractor.extract(trimmed, fallbackMeta: parsed);
+      if (enriched != null && enriched.videoFormats.any((v) => v.height > 0)) {
+        parsed = enriched;
+      }
+    }
     _cache[trimmed] = (info: parsed, expiresAt: DateTime.now().add(const Duration(minutes: 15)));
     return parsed;
   }
@@ -348,7 +369,10 @@ class DesktopMediaEngine implements MediaEngine {
       }
     }
 
-    args.addAll(['-o', outputTemplate, '--print', 'after_move:filepath', media.url]);
+    final targetUrl = (format.directUrl != null && format.directUrl!.isNotEmpty)
+        ? format.directUrl!
+        : media.url;
+    args.addAll(['-o', outputTemplate, '--print', 'after_move:filepath', targetUrl]);
 
     final process = await Process.start(_ytDlpPath!, args);
     _activeProcesses[processId] = process;
@@ -600,6 +624,58 @@ class DesktopMediaEngine implements MediaEngine {
       final target = revealInFolder && File(path).existsSync() ? p.dirname(path) : path;
       await Process.start('xdg-open', [target]);
     }
+  }
+
+  String _escapeXml(String input) => input
+      .replaceAll('&', '&amp;')
+      .replaceAll('<', '&lt;')
+      .replaceAll('>', '&gt;')
+      .replaceAll('"', '&quot;')
+      .replaceAll("'", '&apos;');
+
+  String _encodeUtf16LeBase64(String script) {
+    final units = script.codeUnits;
+    final bytes = <int>[];
+    for (final u in units) {
+      bytes.add(u & 0xFF);
+      bytes.add((u >> 8) & 0xFF);
+    }
+    return base64Encode(bytes);
+  }
+
+  @override
+  Future<void> showCompletionNotification({
+    required String title,
+    required String body,
+  }) async {
+    try {
+      if (Platform.isWindows) {
+        final safeTitle = _escapeXml(title);
+        final safeBody = _escapeXml(body);
+        final psScript = '''
+[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null
+[Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType = WindowsRuntime] | Out-Null
+\$xml = New-Object Windows.Data.Xml.Dom.XmlDocument
+\$xml.LoadXml('<toast><visual><binding template="ToastGeneric"><text>$safeTitle</text><text>$safeBody</text></binding></visual></toast>')
+\$toast = [Windows.UI.Notifications.ToastNotification]::new(\$xml)
+[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\\WindowsPowerShell\\v1.0\\powershell.exe').Show(\$toast)
+''';
+        final encoded = _encodeUtf16LeBase64(psScript);
+        await Process.start(
+          'powershell',
+          ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-EncodedCommand', encoded],
+        );
+      } else if (Platform.isMacOS) {
+        final safeTitle = title.replaceAll('"', '\\"');
+        final safeBody = body.replaceAll('"', '\\"');
+        await Process.start('osascript', [
+          '-e',
+          'display notification "$safeBody" with title "$safeTitle"',
+        ]);
+      } else if (Platform.isLinux) {
+        await Process.start('notify-send', [title, body]);
+      }
+    } catch (_) {}
   }
 
   @override

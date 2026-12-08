@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:media_downloader/models/media_info.dart';
 import 'package:media_downloader/services/format_parser.dart';
+import 'package:media_downloader/services/smart_web_extractor.dart';
 
 void main() {
   test('parseYtDlpJson extracts video, audio, undefined codecs, and download sizes cleanly', () {
@@ -167,5 +168,27 @@ void main() {
     expect(restored.durationString, '04:20');
     expect(restored.resolution, '1920x1080');
     expect(restored.progress, 42.5);
+  });
+
+  test('SmartWebExtractor.parseMasterM3u8 expands 4K, 1080p, 720p, and 480p HLS variants', () {
+    const manifest = '''
+#EXTM3U
+#EXT-X-STREAM-INF:PROGRAM-ID=1,AVERAGE-BANDWIDTH=587711,BANDWIDTH=881567,RESOLUTION=854x480
+/key=abc/480p.av1.mp4.m3u8
+#EXT-X-STREAM-INF:PROGRAM-ID=1,AVERAGE-BANDWIDTH=988499,BANDWIDTH=1482749,RESOLUTION=1280x720
+/key=def/720p.av1.mp4.m3u8
+#EXT-X-STREAM-INF:PROGRAM-ID=1,AVERAGE-BANDWIDTH=2420048,BANDWIDTH=3410072,RESOLUTION=1920x1080
+/key=ghi/1080p.av1.mp4.m3u8
+#EXT-X-STREAM-INF:PROGRAM-ID=1,AVERAGE-BANDWIDTH=7091209,BANDWIDTH=10636814,RESOLUTION=3840x2160
+/key=jkl/2160p.av1.mp4.m3u8
+''';
+    final base = Uri.parse('https://video-a.xhcdn.com/master.m3u8');
+    final variants = SmartWebExtractor.parseMasterM3u8(manifest, base);
+
+    expect(variants.length, 4);
+    expect(variants.map((v) => v.height).toList(), [480, 720, 1080, 2160]);
+    expect(variants[2].url, 'https://video-a.xhcdn.com/key=ghi/1080p.av1.mp4.m3u8');
+    expect(variants[3].width, 3840);
+    expect(variants[3].bandwidthBps, 7091209);
   });
 }

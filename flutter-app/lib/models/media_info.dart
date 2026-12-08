@@ -71,6 +71,7 @@ class MediaFormat {
   final bool isHls;
   final bool isMp3;
   final int mp3Bitrate;
+  final String? directUrl;
 
   const MediaFormat({
     required this.formatId,
@@ -92,6 +93,7 @@ class MediaFormat {
     required this.isHls,
     required this.isMp3,
     this.mp3Bitrate = 192,
+    this.directUrl,
   });
 
   bool get instant => !needsMerge && !isHls;

@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import '../models/media_info.dart';
 import 'format_parser.dart';
 import 'media_engine.dart';
+import 'smart_web_extractor.dart';
 
 class AndroidMediaEngine implements MediaEngine {
   static const _methodChannel = MethodChannel('com.tharusha.mediadownloader/ytdlp');
@@ -105,6 +106,7 @@ class AndroidMediaEngine implements MediaEngine {
     _activeExtractId = processId;
 
     String? rawJson;
+    Object? extractErr;
     try {
       rawJson = await _methodChannel
           .invokeMethod<String>('extractInfo', {
@@ -117,18 +119,34 @@ class AndroidMediaEngine implements MediaEngine {
             await cancelExtract();
             throw TimeoutException('Extraction timed out after 45s. Try again or use Browser Sniff (HD).');
           });
+    } catch (e) {
+      extractErr = e;
     } finally {
       if (_activeExtractId == processId) _activeExtractId = null;
     }
 
-    if (rawJson == null || rawJson.trim().isEmpty) {
+    if (extractErr != null || rawJson == null || rawJson.trim().isEmpty) {
+      if (referer == null) {
+        final smart = await SmartWebExtractor.extract(trimmed);
+        if (smart != null) {
+          _cache[trimmed] = (info: smart, expiresAt: DateTime.now().add(const Duration(minutes: 15)));
+          return smart;
+        }
+      }
+      if (extractErr != null) throw extractErr;
       throw Exception('yt-dlp returned empty output.');
     }
 
-    final parsed = (await parseYtDlpJsonAsync(rawJson, trimmed)).copyWith(
+    MediaInfo parsed = (await parseYtDlpJsonAsync(rawJson, trimmed)).copyWith(
       referer: referer,
       userAgent: userAgent,
     );
+    if (referer == null && SmartWebExtractor.needsEnrichment(parsed)) {
+      final enriched = await SmartWebExtractor.extract(trimmed, fallbackMeta: parsed);
+      if (enriched != null && enriched.videoFormats.any((v) => v.height > 0)) {
+        parsed = enriched;
+      }
+    }
     _cache[trimmed] = (info: parsed, expiresAt: DateTime.now().add(const Duration(minutes: 15)));
     return parsed;
   }
@@ -199,9 +217,12 @@ class AndroidMediaEngine implements MediaEngine {
     final fileName = (customFileName != null && customFileName.trim().isNotEmpty)
         ? customFileName.trim()
         : sanitizeFileName(media.title);
+    final targetUrl = (format.directUrl != null && format.directUrl!.isNotEmpty)
+        ? format.directUrl!
+        : media.url;
     final res = await _methodChannel.invokeMapMethod<String, dynamic>('download', {
       'processId': processId,
-      'url': media.url,
+      'url': targetUrl,
       'outputDir': outputDir,
       'fileName': fileName,
       'formatSelector': format.formatSelector,
@@ -273,6 +294,19 @@ class AndroidMediaEngine implements MediaEngine {
 
   @override
   Future<void> openFileOrFolder(String path, {bool revealInFolder = false}) async {}
+
+  @override
+  Future<void> showCompletionNotification({
+    required String title,
+    required String body,
+  }) async {
+    try {
+      await _methodChannel.invokeMethod('showNotification', {
+        'title': title,
+        'body': body,
+      });
+    } catch (_) {}
+  }
 
   @override
   void dispose() {

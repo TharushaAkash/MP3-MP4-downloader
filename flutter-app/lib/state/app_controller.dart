@@ -13,9 +13,12 @@ class AppController extends ChangeNotifier {
   static const int _maxConcurrentDownloads = 2;
 
   final MediaEngine _engine = createMediaEngine();
+  final _completedController = StreamController<DownloadTask>.broadcast();
   StreamSubscription<DownloadProgressEvent>? _progressSub;
   StreamSubscription<String>? _sharedSub;
   final Set<String> _runningTaskIds = {};
+
+  Stream<DownloadTask> get completedStream => _completedController.stream;
 
   EngineStatus? engineStatus;
   bool initializing = true;
@@ -293,10 +296,13 @@ class AppController extends ChangeNotifier {
     final dir = effectiveDownloadDir;
     final processId = 'dl_${DateTime.now().millisecondsSinceEpoch}_${format.formatId}';
     final safeName = sanitizeFileName(media.title);
+    final downloadUrl = (format.directUrl != null && format.directUrl!.isNotEmpty)
+        ? format.directUrl!
+        : media.url;
 
     final task = DownloadTask(
       id: processId,
-      url: media.url,
+      url: downloadUrl,
       title: media.title,
       thumbnail: media.thumbnail,
       platform: media.platform,
@@ -457,6 +463,16 @@ class AppController extends ChangeNotifier {
       task.filePath = res.filePath;
       task.fileSize = res.fileSize;
       await _saveHistory();
+
+      // Trigger both OS-level notification and in-app completion banner
+      if (!_completedController.isClosed) {
+        _completedController.add(task);
+      }
+      final sizeLabel = res.fileSize > 0 ? ' • ${formatFileSize(res.fileSize)}' : '';
+      unawaited(_engine.showCompletionNotification(
+        title: 'Download Completed — VeloGrab',
+        body: '${task.title} (${task.ext.toUpperCase()}$sizeLabel)',
+      ));
     } catch (e) {
       if (task.status == DownloadStatus.cancelled || task.status == DownloadStatus.paused) {
         return;
@@ -607,6 +623,7 @@ class AppController extends ChangeNotifier {
   void dispose() {
     _progressSub?.cancel();
     _sharedSub?.cancel();
+    _completedController.close();
     _engine.dispose();
     super.dispose();
   }

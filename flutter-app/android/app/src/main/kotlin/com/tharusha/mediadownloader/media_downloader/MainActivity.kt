@@ -1,8 +1,16 @@
 package com.tharusha.mediadownloader.media_downloader
 
+import android.Manifest
 import android.app.Activity
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.media.MediaScannerConnection
+import android.os.Build
 import android.os.Environment
 import android.os.Handler
 import android.os.Looper
@@ -26,7 +34,9 @@ class MainActivity : FlutterActivity() {
     companion object {
         private const val METHOD_CHANNEL = "com.tharusha.mediadownloader/ytdlp"
         private const val PROGRESS_CHANNEL = "com.tharusha.mediadownloader/progress"
+        private const val NOTIF_CHANNEL_ID = "velograb_downloads"
         private const val REQ_SNIFFER = 9041
+        private const val REQ_POST_NOTIF = 9042
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -41,6 +51,63 @@ class MainActivity : FlutterActivity() {
     override fun onCreate(savedInstanceState: android.os.Bundle?) {
         super.onCreate(savedInstanceState)
         handleShareIntent(intent, deliverLive = false)
+        ensureNotificationChannel()
+        requestNotificationPermissionIfNeeded()
+    }
+
+    private fun ensureNotificationChannel() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+            val channel = NotificationChannel(
+                NOTIF_CHANNEL_ID,
+                "Download Notifications",
+                NotificationManager.IMPORTANCE_DEFAULT
+            ).apply {
+                description = "Alerts when VeloGrab finishes downloading a file"
+            }
+            nm.createNotificationChannel(channel)
+        }
+    }
+
+    private fun requestNotificationPermissionIfNeeded() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQ_POST_NOTIF)
+            }
+        }
+    }
+
+    private fun showDownloadCompletedNotification(title: String, body: String) {
+        try {
+            ensureNotificationChannel()
+            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+            val openIntent = Intent(this, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            }
+            val pendingFlags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            } else {
+                PendingIntent.FLAG_UPDATE_CURRENT
+            }
+            val pi = PendingIntent.getActivity(this, 0, openIntent, pendingFlags)
+
+            val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                Notification.Builder(this, NOTIF_CHANNEL_ID)
+            } else {
+                @Suppress("DEPRECATION")
+                Notification.Builder(this)
+            }
+
+            val notification = builder
+                .setSmallIcon(R.mipmap.ic_launcher)
+                .setContentTitle(title)
+                .setContentText(body)
+                .setAutoCancel(true)
+                .setContentIntent(pi)
+                .build()
+
+            nm.notify((System.currentTimeMillis() % 100000).toInt(), notification)
+        } catch (_: Throwable) {}
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -398,6 +465,13 @@ class MainActivity : FlutterActivity() {
                                 } catch (_: Throwable) {}
                             }
                         }
+                        result.success(true)
+                    }
+
+                    "showNotification" -> {
+                        val title = call.argument<String>("title") ?: "Download Completed"
+                        val body = call.argument<String>("body") ?: ""
+                        showDownloadCompletedNotification(title, body)
                         result.success(true)
                     }
 

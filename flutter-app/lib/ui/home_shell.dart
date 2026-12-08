@@ -1,5 +1,8 @@
+import 'dart:async';
 import 'dart:ui';
 import 'package:flutter/material.dart';
+import '../models/media_info.dart';
+import '../services/format_parser.dart';
 import '../state/app_controller.dart';
 import 'app_theme.dart';
 import 'downloader_view.dart';
@@ -18,12 +21,67 @@ class HomeShell extends StatefulWidget {
 class _HomeShellState extends State<HomeShell> {
   int _selectedIndex = 0;
   int _lastSeenSharedVersion = 0;
+  StreamSubscription<DownloadTask>? _completedSub;
 
   @override
   void initState() {
     super.initState();
     _lastSeenSharedVersion = widget.controller.sharedUrlVersion;
     widget.controller.addListener(_onControllerChanged);
+    _completedSub = widget.controller.completedStream.listen(_onDownloadCompleted);
+  }
+
+  void _onDownloadCompleted(DownloadTask task) {
+    if (!mounted) return;
+    final sizeText = task.fileSize > 0 ? ' • ${formatFileSize(task.fileSize)}' : '';
+    final messenger = ScaffoldMessenger.of(context);
+    messenger.hideCurrentSnackBar();
+    messenger.showSnackBar(
+      SnackBar(
+        behavior: SnackBarBehavior.floating,
+        backgroundColor: const Color(0xFF0B1F1C),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(16),
+          side: BorderSide(color: AppTheme.emerald.withValues(alpha: 0.45)),
+        ),
+        duration: const Duration(seconds: 5),
+        content: Row(
+          children: [
+            const Icon(Icons.check_circle_rounded, color: AppTheme.emerald, size: 22),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'Download Completed',
+                    style: TextStyle(
+                      fontWeight: FontWeight.w800,
+                      fontSize: 13,
+                      color: AppTheme.emerald,
+                    ),
+                  ),
+                  Text(
+                    '${task.title}$sizeText',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 12.5, color: Colors.white),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+        action: SnackBarAction(
+          label: 'Downloads',
+          textColor: AppTheme.cyan,
+          onPressed: () {
+            if (mounted) setState(() => _selectedIndex = 1);
+          },
+        ),
+      ),
+    );
   }
 
   void _onControllerChanged() {
@@ -37,6 +95,7 @@ class _HomeShellState extends State<HomeShell> {
 
   @override
   void dispose() {
+    _completedSub?.cancel();
     widget.controller.removeListener(_onControllerChanged);
     super.dispose();
   }
