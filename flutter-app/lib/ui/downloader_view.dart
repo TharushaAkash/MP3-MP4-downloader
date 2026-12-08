@@ -368,34 +368,6 @@ class _DownloaderViewState extends State<DownloaderView> {
                         ),
                       ],
                     ),
-                    if (c.recentLinks.isNotEmpty) ...[
-                      const Divider(height: 20, color: AppTheme.border),
-                      SizedBox(
-                        height: 32,
-                        child: ListView.separated(
-                          scrollDirection: Axis.horizontal,
-                          itemCount: c.recentLinks.length,
-                          separatorBuilder: (_, _) => const SizedBox(width: 8),
-                          itemBuilder: (_, i) {
-                            final item = c.recentLinks[i];
-                            return ActionChip(
-                              avatar: const Icon(Icons.history_rounded, size: 15, color: Color(0xFFA5B4FC)),
-                              label: ConstrainedBox(
-                                constraints: const BoxConstraints(maxWidth: 180),
-                                child: Text(
-                                  item.title,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(fontSize: 11.5),
-                                ),
-                              ),
-                              backgroundColor: const Color(0xFF0B1120),
-                              side: const BorderSide(color: AppTheme.border),
-                              onPressed: () => _triggerExtract(item.url),
-                            );
-                          },
-                        ),
-                      ),
-                    ],
                   ],
                 ),
               ),
@@ -857,6 +829,10 @@ class _DownloaderViewState extends State<DownloaderView> {
 
   Widget _buildFormatsCard(MediaInfo media) {
     final formats = _activeTab == 'Video' ? media.videoFormats : media.audioFormats;
+    final looksGenericLowRes = _activeTab == 'Video' &&
+        media.videoFormats.isNotEmpty &&
+        media.videoFormats.every((v) => v.height > 0 ? v.height <= 480 : true) &&
+        media.videoFormats.length <= 2;
 
     return Card(
       clipBehavior: Clip.antiAlias,
@@ -891,6 +867,37 @@ class _DownloaderViewState extends State<DownloaderView> {
               ],
             ),
           ),
+          if (looksGenericLowRes)
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+              decoration: BoxDecoration(
+                color: AppTheme.emerald.withValues(alpha: 0.10),
+                border: Border(bottom: BorderSide(color: AppTheme.emerald.withValues(alpha: 0.25))),
+              ),
+              child: Row(
+                children: [
+                  const Icon(Icons.radar_rounded, size: 18, color: AppTheme.emerald),
+                  const SizedBox(width: 10),
+                  const Expanded(
+                    child: Text(
+                      'Only basic format detected. Use Browser Sniff (HD) to unlock 720p / 1080p streams.',
+                      style: TextStyle(fontSize: 12, color: Color(0xFFA7F3D0)),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  FilledButton(
+                    onPressed: _launchBrowserSniffer,
+                    style: FilledButton.styleFrom(
+                      backgroundColor: AppTheme.emerald,
+                      foregroundColor: Colors.black,
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                    ),
+                    child: const Text('Sniff HD', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+                  ),
+                ],
+              ),
+            ),
           if (formats.isEmpty)
             Padding(
               padding: const EdgeInsets.all(28),
