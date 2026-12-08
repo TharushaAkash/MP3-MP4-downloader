@@ -4,18 +4,22 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../models/media_info.dart';
+import '../services/format_parser.dart';
 import '../services/media_engine.dart';
 
 class AppController extends ChangeNotifier {
   static const _historyKey = 'download_history_v1';
   static const _downloadDirKey = 'custom_download_dir_v1';
+  static const int _maxConcurrentDownloads = 2;
 
   final MediaEngine _engine = createMediaEngine();
   StreamSubscription<DownloadProgressEvent>? _progressSub;
   StreamSubscription<String>? _sharedSub;
+  final Set<String> _runningTaskIds = {};
 
   EngineStatus? engineStatus;
   bool initializing = true;
+  bool refreshingHome = false;
   bool installingTools = false;
   String installStatusText = '';
   double? installProgress;
@@ -30,6 +34,8 @@ class AppController extends ChangeNotifier {
   bool extracting = false;
   int _extractSeq = 0;
   MediaInfo? currentMedia;
+  PlaylistInfo? currentPlaylist;
+  final Set<String> selectedPlaylistIds = {};
   String? extractError;
   String? extractErrorDetails;
 
@@ -58,6 +64,12 @@ class AppController extends ChangeNotifier {
   List<DownloadTask> get activeDownloads => downloads.where((d) => d.isActive).toList();
   int get activeDownloadCount => activeDownloads.length;
 
+  int get selectedPlaylistCount => selectedPlaylistIds.length;
+  bool get allPlaylistSelected =>
+      currentPlaylist != null &&
+      currentPlaylist!.entries.isNotEmpty &&
+      selectedPlaylistIds.length == currentPlaylist!.entries.length;
+
   Future<void> init() async {
     initializing = true;
     notifyListeners();
@@ -71,6 +83,62 @@ class AppController extends ChangeNotifier {
     if (shared != null && shared.trim().isNotEmpty) {
       _handleIncomingSharedText(shared);
     }
+  }
+
+  /// Refreshes the Home / Extract tab:
+  /// - If a valid URL is entered, force-re-extracts fresh formats/playlist.
+  /// - Otherwise resets stale results/errors and refreshes local engine status.
+  Future<void> refreshHome(String urlText) async {
+    final trimmed = urlText.trim();
+    if (trimmed.isNotEmpty && RegExp(r'^https?://', caseSensitive: false).hasMatch(trimmed)) {
+      await extract(trimmed, forceRefresh: true);
+      return;
+    }
+
+    refreshingHome = true;
+    currentMedia = null;
+    currentPlaylist = null;
+    selectedPlaylistIds.clear();
+    extractError = null;
+    extractErrorDetails = null;
+    notifyListeners();
+
+    try {
+      engineStatus = await _engine.initialize();
+    } finally {
+      refreshingHome = false;
+      notifyListeners();
+    }
+  }
+
+  void clearExtractResult() {
+    currentMedia = null;
+    currentPlaylist = null;
+    selectedPlaylistIds.clear();
+    extractError = null;
+    extractErrorDetails = null;
+    notifyListeners();
+  }
+
+  void togglePlaylistItem(String entryId) {
+    if (!selectedPlaylistIds.remove(entryId)) {
+      selectedPlaylistIds.add(entryId);
+    }
+    notifyListeners();
+  }
+
+  void selectAllPlaylistItems() {
+    final pl = currentPlaylist;
+    if (pl == null) return;
+    selectedPlaylistIds
+      ..clear()
+      ..addAll(pl.entries.map((e) => e.id));
+    notifyListeners();
+  }
+
+  void deselectAllPlaylistItems() {
+    selectedPlaylistIds.clear();
+    notifyListeners();
   }
 
   Future<void> _loadPrefs() async {
@@ -93,7 +161,7 @@ class AppController extends ChangeNotifier {
   Future<void> _saveHistory() async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      final serialized = jsonEncode(downloads.take(50).map((d) => d.toJson()).toList());
+      final serialized = jsonEncode(downloads.take(80).map((d) => d.toJson()).toList());
       await prefs.setString(_historyKey, serialized);
     } catch (_) {}
   }
@@ -165,6 +233,7 @@ class AppController extends ChangeNotifier {
   Future<void> extract(
     String rawUrl, {
     bool forceRefresh = false,
+    bool forceSingleVideo = false,
     String? referer,
     String? userAgent,
   }) async {
@@ -182,19 +251,35 @@ class AppController extends ChangeNotifier {
     extractErrorDetails = null;
     notifyListeners();
 
+    final isPlaylist = !forceSingleVideo && referer == null && isYouTubePlaylistUrl(url);
+
     try {
-      final info = await _engine.extractInfo(
-        url,
-        forceRefresh: forceRefresh,
-        referer: referer,
-        userAgent: userAgent,
-      );
-      if (mySeq != _extractSeq) return;
-      currentMedia = info;
+      if (isPlaylist) {
+        final playlist = await _engine.extractPlaylist(url, forceRefresh: forceRefresh);
+        if (mySeq != _extractSeq) return;
+        currentMedia = null;
+        currentPlaylist = playlist;
+        selectedPlaylistIds
+          ..clear()
+          ..addAll(playlist.entries.map((e) => e.id));
+      } else {
+        final info = await _engine.extractInfo(
+          url,
+          forceRefresh: forceRefresh,
+          referer: referer,
+          userAgent: userAgent,
+        );
+        if (mySeq != _extractSeq) return;
+        currentPlaylist = null;
+        selectedPlaylistIds.clear();
+        currentMedia = info;
+      }
     } catch (e) {
       if (mySeq != _extractSeq) return;
       final raw = e.toString().replaceFirst('Exception: ', '');
-      extractError = 'Could not extract video details directly.';
+      extractError = isPlaylist
+          ? 'Could not load playlist details.'
+          : 'Could not extract video details directly.';
       extractErrorDetails = raw;
     } finally {
       if (mySeq == _extractSeq) {
@@ -207,6 +292,7 @@ class AppController extends ChangeNotifier {
   Future<void> startDownload(MediaInfo media, MediaFormat format) async {
     final dir = effectiveDownloadDir;
     final processId = 'dl_${DateTime.now().millisecondsSinceEpoch}_${format.formatId}';
+    final safeName = sanitizeFileName(media.title);
 
     final task = DownloadTask(
       id: processId,
@@ -216,40 +302,175 @@ class AppController extends ChangeNotifier {
       platform: media.platform,
       formatLabel: format.label,
       ext: format.ext,
-      status: DownloadStatus.downloading,
+      durationString: media.durationString,
+      resolution: format.resolution.isNotEmpty ? format.resolution : format.quality,
+      outputDir: dir,
+      fileName: safeName,
+      formatSelector: format.formatSelector,
+      isMp3: format.isMp3,
+      mp3Bitrate: format.mp3Bitrate,
+      needsMerge: format.needsMerge,
+      isHls: format.isHls,
+      referer: media.referer,
+      userAgent: media.userAgent,
+      status: DownloadStatus.queued,
       progress: 0,
-      statusLine: 'Connecting...',
+      statusLine: 'Queued...',
     );
 
     downloads.insert(0, task);
     notifyListeners();
+    unawaited(_saveHistory());
+    _pumpQueue();
+  }
+
+  /// Queues all currently selected playlist entries with the chosen quality preset.
+  Future<int> startPlaylistDownloads(MediaFormat presetFormat) async {
+    final pl = currentPlaylist;
+    if (pl == null) return 0;
+
+    final chosen = pl.entries.where((e) => selectedPlaylistIds.contains(e.id)).toList();
+    if (chosen.isEmpty) return 0;
+
+    final dir = effectiveDownloadDir;
+    final baseTs = DateTime.now().millisecondsSinceEpoch;
+
+    // Insert in reverse so entry #1 appears at the top of Downloads and starts first
+    for (int i = chosen.length - 1; i >= 0; i--) {
+      final entry = chosen[i];
+      final processId = 'pl_${baseTs}_${entry.index}_${entry.id}';
+      final safeName = sanitizeFileName(entry.title);
+      final task = DownloadTask(
+        id: processId,
+        url: entry.url,
+        title: entry.title,
+        thumbnail: entry.thumbnail,
+        platform: pl.platform,
+        formatLabel: presetFormat.label,
+        ext: presetFormat.ext,
+        durationString: entry.durationString,
+        resolution: presetFormat.resolution.isNotEmpty ? presetFormat.resolution : presetFormat.quality,
+        outputDir: dir,
+        fileName: safeName,
+        formatSelector: presetFormat.formatSelector,
+        isMp3: presetFormat.isMp3,
+        mp3Bitrate: presetFormat.mp3Bitrate,
+        needsMerge: presetFormat.needsMerge,
+        isHls: presetFormat.isHls,
+        status: DownloadStatus.queued,
+        progress: 0,
+        statusLine: 'Queued...',
+      );
+      downloads.insert(0, task);
+    }
+
+    notifyListeners();
+    unawaited(_saveHistory());
+    _pumpQueue();
+    return chosen.length;
+  }
+
+  void _pumpQueue() {
+    while (_runningTaskIds.length < _maxConcurrentDownloads) {
+      final nextIdx = downloads.indexWhere(
+        (t) => t.status == DownloadStatus.queued && !_runningTaskIds.contains(t.id),
+      );
+      if (nextIdx == -1) break;
+      final nextTask = downloads[nextIdx];
+      _runningTaskIds.add(nextTask.id);
+      unawaited(_executeTask(nextTask));
+    }
+  }
+
+  Future<void> _executeTask(DownloadTask task) async {
+    final dir = task.outputDir.isNotEmpty ? task.outputDir : effectiveDownloadDir;
+    task.status = DownloadStatus.downloading;
+    task.error = null;
+    task.speed = '';
+    task.eta = '';
+    task.statusLine = task.progress > 0 ? 'Resuming...' : 'Connecting...';
+    notifyListeners();
+
+    final media = MediaInfo(
+      url: task.url,
+      webpageUrl: task.url,
+      id: task.id,
+      title: task.title,
+      thumbnail: task.thumbnail,
+      duration: 0,
+      durationString: task.durationString,
+      uploader: '',
+      channelUrl: '',
+      viewCount: null,
+      likeCount: null,
+      commentCount: null,
+      uploadDate: null,
+      description: null,
+      maxResolution: task.resolution,
+      platform: task.platform,
+      videoFormats: const [],
+      audioFormats: const [],
+      referer: task.referer,
+      userAgent: task.userAgent,
+    );
+
+    final format = MediaFormat(
+      formatId: task.id,
+      formatSelector: task.formatSelector,
+      quality: task.resolution,
+      label: task.formatLabel,
+      badge: '',
+      resolution: task.resolution,
+      height: 0,
+      fps: null,
+      bitrate: task.isMp3 ? task.mp3Bitrate : null,
+      ext: task.ext,
+      type: task.isMp3 ? 'Audio' : 'Video',
+      vcodec: '',
+      acodec: '',
+      filesize: null,
+      filesizeEstimated: true,
+      needsMerge: task.needsMerge,
+      isHls: task.isHls,
+      isMp3: task.isMp3,
+      mp3Bitrate: task.mp3Bitrate,
+    );
 
     try {
       final res = await _engine.download(
-        processId: processId,
+        processId: task.id,
         media: media,
         format: format,
         outputDir: dir,
+        customFileName: task.fileName.isNotEmpty ? task.fileName : sanitizeFileName(task.title),
       );
 
-      if (task.status == DownloadStatus.cancelled) return;
+      if (task.status == DownloadStatus.cancelled || task.status == DownloadStatus.paused) {
+        return;
+      }
 
       task.status = DownloadStatus.completed;
       task.progress = 100.0;
       task.speed = '';
       task.eta = '';
-      task.statusLine = 'Saved to ${res.filePath}';
+      task.statusLine = 'Completed';
       task.filePath = res.filePath;
       task.fileSize = res.fileSize;
       await _saveHistory();
     } catch (e) {
-      if (task.status == DownloadStatus.cancelled) return;
+      if (task.status == DownloadStatus.cancelled || task.status == DownloadStatus.paused) {
+        return;
+      }
       task.status = DownloadStatus.failed;
+      task.speed = '';
+      task.eta = '';
       task.error = e.toString().replaceFirst('Exception: ', '');
       task.statusLine = 'Download failed';
       await _saveHistory();
     } finally {
+      _runningTaskIds.remove(task.id);
       notifyListeners();
+      _pumpQueue();
     }
   }
 
@@ -274,21 +495,90 @@ class AppController extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Pauses an active or queued download while keeping partial (.part) files intact for Resume.
+  Future<void> pauseDownload(String processId) async {
+    final idx = downloads.indexWhere((d) => d.id == processId);
+    if (idx == -1) return;
+    final task = downloads[idx];
+    if (!task.canPause) return;
+
+    final wasRunning = _runningTaskIds.contains(processId);
+    task.status = DownloadStatus.paused;
+    task.speed = '';
+    task.eta = '';
+    task.statusLine = 'Paused';
+    notifyListeners();
+
+    if (wasRunning) {
+      await _engine.cancelDownload(processId);
+    }
+    await _saveHistory();
+    _pumpQueue();
+  }
+
+  /// Resumes a paused download seamlessly using yt-dlp --continue on the same filename.
+  Future<void> resumeDownload(String processId) async {
+    final idx = downloads.indexWhere((d) => d.id == processId);
+    if (idx == -1) return;
+    final task = downloads[idx];
+    if (!task.canResume) return;
+
+    task.status = DownloadStatus.queued;
+    task.error = null;
+    task.statusLine = 'Resuming...';
+    notifyListeners();
+    await _saveHistory();
+    _pumpQueue();
+  }
+
+  /// Retries a cancelled or failed download from the beginning.
+  Future<void> retryDownload(String processId) async {
+    final idx = downloads.indexWhere((d) => d.id == processId);
+    if (idx == -1) return;
+    final task = downloads[idx];
+    if (!task.canRetry) return;
+
+    task.status = DownloadStatus.queued;
+    task.progress = 0;
+    task.speed = '';
+    task.eta = '';
+    task.downloadedText = '';
+    task.error = null;
+    task.statusLine = 'Queued...';
+    notifyListeners();
+    await _saveHistory();
+    _pumpQueue();
+  }
+
   Future<void> cancelDownload(String processId) async {
     final idx = downloads.indexWhere((d) => d.id == processId);
+    String dir = '';
+    String fName = '';
     if (idx != -1) {
-      downloads[idx].status = DownloadStatus.cancelled;
-      downloads[idx].statusLine = 'Cancelled';
+      final task = downloads[idx];
+      dir = task.outputDir.isNotEmpty ? task.outputDir : effectiveDownloadDir;
+      fName = task.fileName;
+      task.status = DownloadStatus.cancelled;
+      task.speed = '';
+      task.eta = '';
+      task.statusLine = 'Cancelled';
       notifyListeners();
     }
     await _engine.cancelDownload(processId);
+    if (fName.isNotEmpty) {
+      await _engine.cleanupPartialFiles(dir, fName);
+    }
     await _saveHistory();
+    _pumpQueue();
   }
 
   Future<void> removeDownloadRecord(String id, {bool deleteFile = false}) async {
     final idx = downloads.indexWhere((d) => d.id == id);
     if (idx == -1) return;
     final task = downloads[idx];
+    if (task.isActive) {
+      await _engine.cancelDownload(id);
+    }
     if (deleteFile && task.filePath != null && task.filePath!.isNotEmpty) {
       try {
         final f = File(task.filePath!);
@@ -301,7 +591,10 @@ class AppController extends ChangeNotifier {
   }
 
   Future<void> clearCompletedHistory() async {
-    downloads.removeWhere((d) => !d.isActive);
+    downloads.removeWhere((d) =>
+        d.status == DownloadStatus.completed ||
+        d.status == DownloadStatus.cancelled ||
+        d.status == DownloadStatus.failed);
     notifyListeners();
     await _saveHistory();
   }

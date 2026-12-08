@@ -15,6 +15,7 @@ class AndroidMediaEngine implements MediaEngine {
   String? _activeExtractId;
 
   final Map<String, ({MediaInfo info, DateTime expiresAt})> _cache = {};
+  final Map<String, ({PlaylistInfo info, DateTime expiresAt})> _playlistCache = {};
 
   AndroidMediaEngine() {
     _methodChannel.setMethodCallHandler((call) async {
@@ -133,6 +134,50 @@ class AndroidMediaEngine implements MediaEngine {
   }
 
   @override
+  Future<PlaylistInfo> extractPlaylist(
+    String url, {
+    bool forceRefresh = false,
+  }) async {
+    final trimmed = canonicalPlaylistUrl(url);
+    if (!forceRefresh) {
+      final cached = _playlistCache[trimmed];
+      if (cached != null && DateTime.now().isBefore(cached.expiresAt)) {
+        return cached.info.copyWith(cached: true);
+      }
+    }
+
+    await cancelExtract();
+    final processId = 'pl_${DateTime.now().millisecondsSinceEpoch}';
+    _activeExtractId = processId;
+
+    String? rawJson;
+    try {
+      rawJson = await _methodChannel
+          .invokeMethod<String>('extractPlaylist', {
+            'url': trimmed,
+            'processId': processId,
+          })
+          .timeout(const Duration(seconds: 60), onTimeout: () async {
+            await cancelExtract();
+            throw TimeoutException('Playlist extraction timed out after 60s. Please try again.');
+          });
+    } finally {
+      if (_activeExtractId == processId) _activeExtractId = null;
+    }
+
+    if (rawJson == null || rawJson.trim().isEmpty) {
+      throw Exception('yt-dlp returned empty playlist output.');
+    }
+
+    final parsed = await parsePlaylistJsonAsync(rawJson, url.trim());
+    if (parsed.entries.isEmpty) {
+      throw Exception('This playlist has no downloadable public videos.');
+    }
+    _playlistCache[trimmed] = (info: parsed, expiresAt: DateTime.now().add(const Duration(minutes: 15)));
+    return parsed;
+  }
+
+  @override
   Future<void> cancelExtract() async {
     final id = _activeExtractId;
     _activeExtractId = null;
@@ -149,8 +194,11 @@ class AndroidMediaEngine implements MediaEngine {
     required MediaInfo media,
     required MediaFormat format,
     required String outputDir,
+    String? customFileName,
   }) async {
-    final fileName = sanitizeFileName(media.title);
+    final fileName = (customFileName != null && customFileName.trim().isNotEmpty)
+        ? customFileName.trim()
+        : sanitizeFileName(media.title);
     final res = await _methodChannel.invokeMapMethod<String, dynamic>('download', {
       'processId': processId,
       'url': media.url,
@@ -174,6 +222,16 @@ class AndroidMediaEngine implements MediaEngine {
   @override
   Future<void> cancelDownload(String processId) async {
     await _methodChannel.invokeMethod('cancel', {'processId': processId});
+  }
+
+  @override
+  Future<void> cleanupPartialFiles(String outputDir, String fileName) async {
+    try {
+      await _methodChannel.invokeMethod('cleanupPartial', {
+        'outputDir': outputDir,
+        'fileName': fileName,
+      });
+    } catch (_) {}
   }
 
   @override

@@ -244,6 +244,37 @@ class MainActivity : FlutterActivity() {
                         }
                     }
 
+                    "extractPlaylist" -> {
+                        val url = call.argument<String>("url")
+                        val processId = call.argument<String>("processId") ?: "pl_${System.currentTimeMillis()}"
+                        if (url.isNullOrBlank()) {
+                            result.error("INVALID_URL", "URL is required", null)
+                            return@setMethodCallHandler
+                        }
+                        scope.launch {
+                            try {
+                                ensureInitialized()
+                                val request = YoutubeDLRequest(url).apply {
+                                    addOption("--flat-playlist")
+                                    addOption("--skip-download")
+                                    addOption("--no-warnings")
+                                    addOption("--socket-timeout", "15")
+                                    addOption("--retries", "1")
+                                    addOption("--extractor-retries", "1")
+                                    addOption("-J")
+                                }
+                                val response = YoutubeDL.getInstance().execute(request, processId, null)
+                                withContext(Dispatchers.Main) {
+                                    result.success(response.out)
+                                }
+                            } catch (e: Throwable) {
+                                withContext(Dispatchers.Main) {
+                                    result.error("PLAYLIST_FAILED", e.message ?: e.toString(), null)
+                                }
+                            }
+                        }
+                    }
+
                     "download" -> {
                         val processId = call.argument<String>("processId") ?: "dl_${System.currentTimeMillis()}"
                         val url = call.argument<String>("url") ?: ""
@@ -270,6 +301,7 @@ class MainActivity : FlutterActivity() {
 
                                 val request = YoutubeDLRequest(url).apply {
                                     addOption("--no-playlist")
+                                    addOption("--continue")
                                     addOption("--no-mtime")
                                     addOption("--newline")
                                     addOption("-N", "4")
@@ -345,6 +377,26 @@ class MainActivity : FlutterActivity() {
                         val processId = call.argument<String>("processId")
                         if (!processId.isNullOrBlank()) {
                             YoutubeDL.getInstance().destroyProcessById(processId)
+                        }
+                        result.success(true)
+                    }
+
+                    "cleanupPartial" -> {
+                        val outputDir = call.argument<String>("outputDir")
+                        val fileName = call.argument<String>("fileName")
+                        if (!fileName.isNullOrBlank()) {
+                            scope.launch {
+                                try {
+                                    val dir = resolveDownloadDir(outputDir)
+                                    dir.listFiles()?.forEach { f ->
+                                        if (f.isFile && f.name.startsWith(fileName) &&
+                                            (f.name.endsWith(".part") || f.name.endsWith(".ytdl") || f.name.contains(".part-"))
+                                        ) {
+                                            try { f.delete() } catch (_: Throwable) {}
+                                        }
+                                    }
+                                } catch (_: Throwable) {}
+                            }
                         }
                         result.success(true)
                     }

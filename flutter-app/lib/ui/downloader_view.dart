@@ -27,6 +27,153 @@ class _DownloaderViewState extends State<DownloaderView> {
   bool _showErrorDetails = false;
   bool _showDescription = false;
   int _lastSyncedSharedVersion = -1;
+  int _selectedPlaylistPresetIndex = 0;
+
+  static const List<MediaFormat> _playlistPresets = [
+    MediaFormat(
+      formatId: 'pl_best_mp4',
+      formatSelector: 'bestvideo[vcodec^=avc1]+bestaudio[ext=m4a]/bestvideo[ext=mp4]+bestaudio[ext=m4a]/bestvideo+bestaudio/best',
+      quality: 'Best MP4',
+      label: 'Best Quality MP4',
+      badge: 'Best',
+      resolution: 'Best HD',
+      height: 1080,
+      fps: null,
+      bitrate: null,
+      ext: 'mp4',
+      type: 'Video',
+      vcodec: 'H.264',
+      acodec: 'AAC',
+      filesize: null,
+      filesizeEstimated: true,
+      needsMerge: true,
+      isHls: false,
+      isMp3: false,
+    ),
+    MediaFormat(
+      formatId: 'pl_1080_mp4',
+      formatSelector: 'bestvideo[height<=1080][ext=mp4]+bestaudio[ext=m4a]/bestvideo[height<=1080]+bestaudio/best[height<=1080]/best',
+      quality: '1080p',
+      label: 'Full HD (1080p)',
+      badge: '1080p',
+      resolution: '1080p',
+      height: 1080,
+      fps: null,
+      bitrate: null,
+      ext: 'mp4',
+      type: 'Video',
+      vcodec: 'H.264',
+      acodec: 'AAC',
+      filesize: null,
+      filesizeEstimated: true,
+      needsMerge: true,
+      isHls: false,
+      isMp3: false,
+    ),
+    MediaFormat(
+      formatId: 'pl_720_mp4',
+      formatSelector: 'bestvideo[height<=720][ext=mp4]+bestaudio[ext=m4a]/bestvideo[height<=720]+bestaudio/best[height<=720]/best',
+      quality: '720p',
+      label: 'HD (720p)',
+      badge: '720p',
+      resolution: '720p',
+      height: 720,
+      fps: null,
+      bitrate: null,
+      ext: 'mp4',
+      type: 'Video',
+      vcodec: 'H.264',
+      acodec: 'AAC',
+      filesize: null,
+      filesizeEstimated: true,
+      needsMerge: true,
+      isHls: false,
+      isMp3: false,
+    ),
+    MediaFormat(
+      formatId: 'pl_480_mp4',
+      formatSelector: 'bestvideo[height<=480][ext=mp4]+bestaudio[ext=m4a]/bestvideo[height<=480]+bestaudio/best[height<=480]/best',
+      quality: '480p',
+      label: 'Standard (480p)',
+      badge: '480p',
+      resolution: '480p',
+      height: 480,
+      fps: null,
+      bitrate: null,
+      ext: 'mp4',
+      type: 'Video',
+      vcodec: 'H.264',
+      acodec: 'AAC',
+      filesize: null,
+      filesizeEstimated: true,
+      needsMerge: true,
+      isHls: false,
+      isMp3: false,
+    ),
+    MediaFormat(
+      formatId: 'pl_mp3_320',
+      formatSelector: 'bestaudio/best',
+      quality: '320 kbps',
+      label: 'MP3 320 kbps',
+      badge: 'MP3',
+      resolution: '320 kbps',
+      height: 0,
+      fps: null,
+      bitrate: 320,
+      ext: 'mp3',
+      type: 'Audio',
+      vcodec: '',
+      acodec: 'MP3',
+      filesize: null,
+      filesizeEstimated: true,
+      needsMerge: false,
+      isHls: false,
+      isMp3: true,
+      mp3Bitrate: 320,
+    ),
+    MediaFormat(
+      formatId: 'pl_mp3_192',
+      formatSelector: 'bestaudio/best',
+      quality: '192 kbps',
+      label: 'MP3 192 kbps',
+      badge: 'MP3',
+      resolution: '192 kbps',
+      height: 0,
+      fps: null,
+      bitrate: 192,
+      ext: 'mp3',
+      type: 'Audio',
+      vcodec: '',
+      acodec: 'MP3',
+      filesize: null,
+      filesizeEstimated: true,
+      needsMerge: false,
+      isHls: false,
+      isMp3: true,
+      mp3Bitrate: 192,
+    ),
+    MediaFormat(
+      formatId: 'pl_mp3_128',
+      formatSelector: 'bestaudio/best',
+      quality: '128 kbps',
+      label: 'MP3 128 kbps',
+      badge: 'MP3',
+      resolution: '128 kbps',
+      height: 0,
+      fps: null,
+      bitrate: 128,
+      ext: 'mp3',
+      type: 'Audio',
+      vcodec: '',
+      acodec: 'MP3',
+      filesize: null,
+      filesizeEstimated: true,
+      needsMerge: false,
+      isHls: false,
+      isMp3: true,
+      mp3Bitrate: 128,
+    ),
+  ];
 
   @override
   void initState() {
@@ -69,6 +216,7 @@ class _DownloaderViewState extends State<DownloaderView> {
     bool forceRefresh = false,
     String? referer,
     String? userAgent,
+    bool forceSingleVideo = false,
   ]) async {
     final url = (overrideUrl ?? _urlController.text).trim();
     if (url.isEmpty) return;
@@ -82,6 +230,7 @@ class _DownloaderViewState extends State<DownloaderView> {
     await widget.controller.extract(
       url,
       forceRefresh: forceRefresh,
+      forceSingleVideo: forceSingleVideo,
       referer: referer,
       userAgent: userAgent,
     );
@@ -91,6 +240,37 @@ class _DownloaderViewState extends State<DownloaderView> {
         _activeTab = media.videoFormats.isNotEmpty ? 'Video' : 'Audio';
       });
     }
+  }
+
+  Future<void> _handleRefreshHome() async {
+    final url = _urlController.text.trim();
+    await widget.controller.refreshHome(url);
+    if (!mounted) return;
+    if (url.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Home & engine status refreshed'),
+          behavior: SnackBarBehavior.floating,
+          duration: Duration(seconds: 2),
+        ),
+      );
+    }
+  }
+
+  Future<void> _startPlaylistBatchDownload() async {
+    final preset = _playlistPresets[_selectedPlaylistPresetIndex];
+    final count = await widget.controller.startPlaylistDownloads(preset);
+    if (!mounted || count == 0) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text('Queued $count video${count > 1 ? 's' : ''} (${preset.label})'),
+        behavior: SnackBarBehavior.floating,
+        action: SnackBarAction(
+          label: 'Downloads',
+          onPressed: widget.onNavigateToDownloads,
+        ),
+      ),
+    );
   }
 
   Future<void> _launchBrowserSniffer() async {
@@ -151,17 +331,19 @@ class _DownloaderViewState extends State<DownloaderView> {
     final c = widget.controller;
     final status = c.engineStatus;
     final media = c.currentMedia;
+    final playlist = c.currentPlaylist;
     final activeDownloads = c.activeDownloads;
     final isWide = MediaQuery.of(context).size.width >= 760;
+    final typedIsPlaylist = isYouTubePlaylistUrl(_urlController.text);
 
     return Align(
       alignment: Alignment.topCenter,
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 960),
         child: ListView(
-          padding: const EdgeInsets.fromLTRB(18, 22, 18, 36),
+          padding: const EdgeInsets.fromLTRB(18, 22, 18, 108),
           children: [
-            // Modern Hero Header
+            // Modern Hero Header with Refresh Button
             Row(
               children: [
                 if (!isWide) ...[
@@ -199,13 +381,36 @@ class _DownloaderViewState extends State<DownloaderView> {
                       ),
                       const SizedBox(height: 2),
                       const Text(
-                        '4K Video & 320 kbps MP3 • Direct on-device engine',
+                        '4K Video, Playlists & 320 kbps MP3 • On-device engine',
                         style: TextStyle(fontSize: 12.5, color: AppTheme.textSecondary),
                       ),
                     ],
                   ),
                 ),
-                const SizedBox(width: 10),
+                const SizedBox(width: 8),
+                Tooltip(
+                  message: _urlController.text.trim().isNotEmpty ? 'Re-extract link' : 'Refresh Home & Engine',
+                  child: InkWell(
+                    onTap: (c.extracting || c.refreshingHome) ? null : _handleRefreshHome,
+                    borderRadius: BorderRadius.circular(99),
+                    child: Container(
+                      width: 38,
+                      height: 38,
+                      decoration: BoxDecoration(
+                        color: AppTheme.surface.withValues(alpha: 0.85),
+                        shape: BoxShape.circle,
+                        border: Border.all(color: Colors.white.withValues(alpha: 0.12)),
+                      ),
+                      child: (c.refreshingHome || c.extracting)
+                          ? const Padding(
+                              padding: EdgeInsets.all(10),
+                              child: CircularProgressIndicator(strokeWidth: 2, color: AppTheme.cyan),
+                            )
+                          : const Icon(Icons.refresh_rounded, size: 19, color: AppTheme.textPrimary),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
                 _EngineStatusPill(initializing: c.initializing, status: status),
               ],
             ),
@@ -288,6 +493,7 @@ class _DownloaderViewState extends State<DownloaderView> {
                                     tooltip: 'Clear',
                                     onPressed: () {
                                       _urlController.clear();
+                                      c.clearExtractResult();
                                       setState(() {});
                                     },
                                     icon: const Icon(Icons.close_rounded, size: 18, color: AppTheme.textSecondary),
@@ -334,9 +540,14 @@ class _DownloaderViewState extends State<DownloaderView> {
                                     height: 17,
                                     child: CircularProgressIndicator(strokeWidth: 2.2, color: Colors.white),
                                   )
-                                : const Icon(Icons.auto_awesome_rounded, size: 18),
+                                : Icon(
+                                    typedIsPlaylist ? Icons.playlist_play_rounded : Icons.auto_awesome_rounded,
+                                    size: 19,
+                                  ),
                             label: Text(
-                              c.extracting ? 'Extracting...' : 'Extract',
+                              c.extracting
+                                  ? 'Extracting...'
+                                  : (typedIsPlaylist ? 'Load Playlist' : 'Extract'),
                               style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14.5),
                             ),
                           ),
@@ -532,9 +743,15 @@ class _DownloaderViewState extends State<DownloaderView> {
             ],
 
             // Modern Bento Welcome Showcase when idle
-            if (!c.extracting && media == null && c.extractError == null) ...[
+            if (!c.extracting && media == null && playlist == null && c.extractError == null) ...[
               const SizedBox(height: 18),
               _buildWelcomeShowcase(),
+            ],
+
+            // Extracted YouTube Playlist Panel with Tick/Untick Selection
+            if (!c.extracting && playlist != null) ...[
+              const SizedBox(height: 18),
+              _buildPlaylistPanel(playlist),
             ],
 
             // Extracted Media Preview + Qualities
@@ -547,6 +764,426 @@ class _DownloaderViewState extends State<DownloaderView> {
           ],
         ),
       ),
+    );
+  }
+
+  Widget _buildPlaylistPanel(PlaylistInfo playlist) {
+    final c = widget.controller;
+    final selectedCount = c.selectedPlaylistCount;
+    final totalCount = playlist.entries.length;
+    final allSelected = c.allPlaylistSelected;
+    final singleVideoUrl = extractSingleVideoUrlFromPlaylistLink(playlist.url);
+    final selectedPreset = _playlistPresets[_selectedPlaylistPresetIndex];
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        // Playlist Header & Batch Controls
+        GlassCard(
+          padding: const EdgeInsets.all(18),
+          borderColor: AppTheme.primary.withValues(alpha: 0.35),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  if (playlist.thumbnail != null)
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(14),
+                      child: SizedBox(
+                        width: 112,
+                        height: 68,
+                        child: Stack(
+                          fit: StackFit.expand,
+                          children: [
+                            Image.network(
+                              playlist.thumbnail!,
+                              fit: BoxFit.cover,
+                              errorBuilder: (_, _, _) => Container(
+                                color: AppTheme.surfaceLight,
+                                child: const Icon(Icons.playlist_play_rounded, color: AppTheme.cyan, size: 32),
+                              ),
+                            ),
+                            Positioned(
+                              right: 5,
+                              bottom: 5,
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                decoration: BoxDecoration(
+                                  color: Colors.black.withValues(alpha: 0.78),
+                                  borderRadius: BorderRadius.circular(6),
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    const Icon(Icons.playlist_play_rounded, size: 13, color: AppTheme.cyan),
+                                    const SizedBox(width: 2),
+                                    Text(
+                                      '$totalCount',
+                                      style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w800),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  if (playlist.thumbnail != null) const SizedBox(width: 14),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 6,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
+                              decoration: BoxDecoration(
+                                gradient: AppTheme.primaryGradient,
+                                borderRadius: BorderRadius.circular(99),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  const Icon(Icons.playlist_add_check_rounded, size: 14, color: Colors.white),
+                                  const SizedBox(width: 5),
+                                  Text(
+                                    'PLAYLIST • $totalCount videos',
+                                    style: const TextStyle(
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w800,
+                                      color: Colors.white,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            if (singleVideoUrl != null)
+                              InkWell(
+                                onTap: () => _triggerExtract(singleVideoUrl, false, null, null, true),
+                                borderRadius: BorderRadius.circular(99),
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
+                                  decoration: BoxDecoration(
+                                    color: Colors.white.withValues(alpha: 0.06),
+                                    borderRadius: BorderRadius.circular(99),
+                                    border: Border.all(color: Colors.white.withValues(alpha: 0.14)),
+                                  ),
+                                  child: const Text(
+                                    'Extract Single Video Instead',
+                                    style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: AppTheme.cyan),
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
+                        const SizedBox(height: 8),
+                        Text(
+                          playlist.title,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w900, height: 1.25),
+                        ),
+                        if (playlist.uploader.isNotEmpty) ...[
+                          const SizedBox(height: 4),
+                          Text(
+                            playlist.uploader,
+                            style: const TextStyle(fontSize: 12.5, color: AppTheme.textSecondary),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 16),
+
+              // Quality Preset Picker
+              const Text(
+                'Download Quality for Selected Videos',
+                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: AppTheme.textSecondary),
+              ),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: List.generate(_playlistPresets.length, (idx) {
+                  final preset = _playlistPresets[idx];
+                  final selected = idx == _selectedPlaylistPresetIndex;
+                  final accent = preset.isMp3 ? AppTheme.secondary : AppTheme.primary;
+                  return InkWell(
+                    onTap: () => setState(() => _selectedPlaylistPresetIndex = idx),
+                    borderRadius: BorderRadius.circular(11),
+                    child: AnimatedContainer(
+                      duration: const Duration(milliseconds: 160),
+                      padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
+                      decoration: BoxDecoration(
+                        color: selected ? accent.withValues(alpha: 0.24) : Colors.white.withValues(alpha: 0.04),
+                        borderRadius: BorderRadius.circular(11),
+                        border: Border.all(
+                          color: selected ? accent : Colors.white.withValues(alpha: 0.1),
+                          width: selected ? 1.4 : 1,
+                        ),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            preset.isMp3 ? Icons.headphones_rounded : Icons.videocam_rounded,
+                            size: 14,
+                            color: selected ? Colors.white : AppTheme.textSecondary,
+                          ),
+                          const SizedBox(width: 6),
+                          Text(
+                            preset.label,
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w700,
+                              color: selected ? Colors.white : AppTheme.textSecondary,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  );
+                }),
+              ),
+              const SizedBox(height: 16),
+
+              // Select All / Untick All + Download Selected Action Bar
+              Wrap(
+                spacing: 10,
+                runSpacing: 10,
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      OutlinedButton.icon(
+                        onPressed: allSelected ? c.deselectAllPlaylistItems : c.selectAllPlaylistItems,
+                        style: OutlinedButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+                        ),
+                        icon: Icon(
+                          allSelected ? Icons.deselect_rounded : Icons.done_all_rounded,
+                          size: 17,
+                          color: AppTheme.cyan,
+                        ),
+                        label: Text(
+                          allSelected ? 'Untick All' : 'Select All',
+                          style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Text(
+                        '$selectedCount / $totalCount ticked',
+                        style: const TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w700,
+                          color: AppTheme.textSecondary,
+                        ),
+                      ),
+                    ],
+                  ),
+                  DecoratedBox(
+                    decoration: BoxDecoration(
+                      gradient: selectedCount > 0 ? AppTheme.primaryGradient : null,
+                      color: selectedCount > 0 ? null : AppTheme.surfaceLight,
+                      borderRadius: BorderRadius.circular(14),
+                      boxShadow: selectedCount > 0
+                          ? [
+                              BoxShadow(
+                                color: AppTheme.primary.withValues(alpha: 0.35),
+                                blurRadius: 16,
+                                offset: const Offset(0, 4),
+                              ),
+                            ]
+                          : null,
+                    ),
+                    child: ElevatedButton.icon(
+                      onPressed: selectedCount > 0 ? _startPlaylistBatchDownload : null,
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: Colors.transparent,
+                        shadowColor: Colors.transparent,
+                        foregroundColor: Colors.white,
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                        padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+                      ),
+                      icon: const Icon(Icons.download_rounded, size: 18),
+                      label: Text(
+                        selectedCount > 0
+                            ? 'Download Selected ($selectedCount) • ${selectedPreset.quality}'
+                            : 'Select videos to download',
+                        style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13.5),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
+
+        // Tick / Untick Playlist Video Items
+        ...playlist.entries.map((entry) {
+          final isChecked = c.selectedPlaylistIds.contains(entry.id);
+          return Padding(
+            padding: const EdgeInsets.only(bottom: 9),
+            child: InkWell(
+              onTap: () => c.togglePlaylistItem(entry.id),
+              borderRadius: BorderRadius.circular(18),
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 160),
+                padding: const EdgeInsets.all(11),
+                decoration: BoxDecoration(
+                  color: isChecked
+                      ? AppTheme.surface.withValues(alpha: 0.88)
+                      : AppTheme.surface.withValues(alpha: 0.45),
+                  borderRadius: BorderRadius.circular(18),
+                  border: Border.all(
+                    color: isChecked
+                        ? AppTheme.primary.withValues(alpha: 0.42)
+                        : Colors.white.withValues(alpha: 0.06),
+                    width: 1,
+                  ),
+                ),
+                child: Row(
+                  children: [
+                    // Tick / Untick Checkbox
+                    AnimatedContainer(
+                      duration: const Duration(milliseconds: 150),
+                      width: 24,
+                      height: 24,
+                      decoration: BoxDecoration(
+                        gradient: isChecked ? AppTheme.primaryGradient : null,
+                        color: isChecked ? null : Colors.white.withValues(alpha: 0.05),
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(
+                          color: isChecked
+                              ? Colors.transparent
+                              : Colors.white.withValues(alpha: 0.25),
+                          width: 1.5,
+                        ),
+                      ),
+                      child: isChecked
+                          ? const Icon(Icons.check_rounded, size: 16, color: Colors.white)
+                          : null,
+                    ),
+                    const SizedBox(width: 10),
+                    SizedBox(
+                      width: 24,
+                      child: Text(
+                        entry.index.toString().padLeft(2, '0'),
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w800,
+                          color: isChecked ? AppTheme.cyan : AppTheme.textSecondary.withValues(alpha: 0.55),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    // Thumbnail + Duration
+                    Opacity(
+                      opacity: isChecked ? 1.0 : 0.45,
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(10),
+                        child: SizedBox(
+                          width: 96,
+                          height: 56,
+                          child: Stack(
+                            fit: StackFit.expand,
+                            children: [
+                              if (entry.thumbnail != null)
+                                Image.network(
+                                  entry.thumbnail!,
+                                  fit: BoxFit.cover,
+                                  errorBuilder: (_, _, _) => Container(
+                                    color: AppTheme.surfaceLight,
+                                    child: const Icon(Icons.movie_outlined, color: AppTheme.textSecondary, size: 20),
+                                  ),
+                                )
+                              else
+                                Container(
+                                  color: AppTheme.surfaceLight,
+                                  child: const Icon(Icons.movie_outlined, color: AppTheme.textSecondary, size: 20),
+                                ),
+                              if (entry.durationString.isNotEmpty)
+                                Positioned(
+                                  right: 4,
+                                  bottom: 4,
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1.5),
+                                    decoration: BoxDecoration(
+                                      color: Colors.black.withValues(alpha: 0.78),
+                                      borderRadius: BorderRadius.circular(5),
+                                    ),
+                                    child: Text(
+                                      entry.durationString,
+                                      style: const TextStyle(
+                                        fontSize: 10,
+                                        fontWeight: FontWeight.w700,
+                                        color: Colors.white,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    // Video Title + Uploader
+                    Expanded(
+                      child: Opacity(
+                        opacity: isChecked ? 1.0 : 0.5,
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              entry.title,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 13.5,
+                                fontWeight: FontWeight.w700,
+                                height: 1.25,
+                              ),
+                            ),
+                            if (entry.uploader.isNotEmpty) ...[
+                              const SizedBox(height: 3),
+                              Text(
+                                entry.uploader,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(fontSize: 11.5, color: AppTheme.textSecondary),
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    // Optional single-video format inspector
+                    IconButton(
+                      tooltip: 'Inspect all formats for this video',
+                      onPressed: () => _triggerExtract(entry.url, false, null, null, true),
+                      icon: const Icon(Icons.tune_rounded, size: 18, color: AppTheme.textSecondary),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          );
+        }),
+      ],
     );
   }
 

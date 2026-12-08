@@ -16,6 +16,11 @@ abstract class MediaEngine {
     String? userAgent,
   });
 
+  Future<PlaylistInfo> extractPlaylist(
+    String url, {
+    bool forceRefresh = false,
+  });
+
   Future<void> cancelExtract();
 
   Future<DownloadResult> download({
@@ -23,9 +28,12 @@ abstract class MediaEngine {
     required MediaInfo media,
     required MediaFormat format,
     required String outputDir,
+    String? customFileName,
   });
 
   Future<void> cancelDownload(String processId);
+
+  Future<void> cleanupPartialFiles(String outputDir, String fileName);
 
   Future<String> updateYtDlp({bool nightly = false});
 

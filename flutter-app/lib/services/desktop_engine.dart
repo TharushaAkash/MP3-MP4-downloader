@@ -13,6 +13,7 @@ class DesktopMediaEngine implements MediaEngine {
   final _progressController = StreamController<DownloadProgressEvent>.broadcast();
   final Map<String, Process> _activeProcesses = {};
   final Map<String, ({MediaInfo info, DateTime expiresAt})> _cache = {};
+  final Map<String, ({PlaylistInfo info, DateTime expiresAt})> _playlistCache = {};
   Process? _activeExtractProc;
 
   String? _binDir;
@@ -109,10 +110,10 @@ class DesktopMediaEngine implements MediaEngine {
     );
   }
 
-  List<String> _commonArgs({String? referer, String? userAgent}) {
+  List<String> _commonArgs({String? referer, String? userAgent, bool noPlaylist = true}) {
     final args = <String>[
       '--no-update',
-      '--no-playlist',
+      if (noPlaylist) '--no-playlist',
       '--encoding',
       'utf-8',
       '--socket-timeout',
@@ -203,6 +204,76 @@ class DesktopMediaEngine implements MediaEngine {
   }
 
   @override
+  Future<PlaylistInfo> extractPlaylist(
+    String url, {
+    bool forceRefresh = false,
+  }) async {
+    final trimmed = canonicalPlaylistUrl(url);
+    if (!forceRefresh) {
+      final cached = _playlistCache[trimmed];
+      if (cached != null && DateTime.now().isBefore(cached.expiresAt)) {
+        return cached.info.copyWith(cached: true);
+      }
+    }
+
+    _ytDlpPath ??= await _findExecutable('yt-dlp');
+    if (_ytDlpPath == null) {
+      throw Exception('yt-dlp is not installed yet. Click "Auto-Install" in Settings or the top banner.');
+    }
+
+    await cancelExtract();
+
+    final proc = await Process.start(
+      _ytDlpPath!,
+      [
+        ..._commonArgs(noPlaylist: false),
+        '--flat-playlist',
+        '--skip-download',
+        '--no-warnings',
+        '-J',
+        trimmed,
+      ],
+    );
+    _activeExtractProc = proc;
+
+    final stdoutBuf = StringBuffer();
+    final stderrBuf = StringBuffer();
+    final outDone = proc.stdout.transform(const Utf8Decoder(allowMalformed: true)).listen(stdoutBuf.write).asFuture<void>();
+    final errDone = proc.stderr.transform(const Utf8Decoder(allowMalformed: true)).listen(stderrBuf.write).asFuture<void>();
+
+    int exitCode;
+    try {
+      exitCode = await proc.exitCode.timeout(
+        const Duration(seconds: 60),
+        onTimeout: () {
+          proc.kill(ProcessSignal.sigkill);
+          throw TimeoutException('Playlist extraction timed out after 60s. Please try again.');
+        },
+      );
+      await Future.wait([outDone, errDone]).timeout(const Duration(seconds: 3), onTimeout: () => []);
+    } finally {
+      if (_activeExtractProc == proc) _activeExtractProc = null;
+    }
+
+    if (exitCode != 0) {
+      final err = stderrBuf.toString().trim();
+      throw Exception(err.isNotEmpty ? err : 'yt-dlp playlist extract failed (exit $exitCode)');
+    }
+
+    final rawJson = stdoutBuf.toString();
+    if (rawJson.trim().isEmpty) {
+      throw Exception('yt-dlp returned empty playlist output.');
+    }
+
+    final parsed = await parsePlaylistJsonAsync(rawJson, url.trim());
+    if (parsed.entries.isEmpty) {
+      throw Exception('This playlist has no downloadable public videos.');
+    }
+    _playlistCache[trimmed] = (info: parsed, expiresAt: DateTime.now().add(const Duration(minutes: 15)));
+    return parsed;
+  }
+
+  @override
   Future<void> cancelExtract() async {
     final proc = _activeExtractProc;
     _activeExtractProc = null;
@@ -219,6 +290,7 @@ class DesktopMediaEngine implements MediaEngine {
     required MediaInfo media,
     required MediaFormat format,
     required String outputDir,
+    String? customFileName,
   }) async {
     _ytDlpPath ??= await _findExecutable('yt-dlp');
     _ffmpegPath ??= await _findExecutable('ffmpeg');
@@ -235,11 +307,14 @@ class DesktopMediaEngine implements MediaEngine {
       await targetDir.create(recursive: true);
     }
 
-    final safeName = sanitizeFileName(media.title);
+    final safeName = (customFileName != null && customFileName.trim().isNotEmpty)
+        ? customFileName.trim()
+        : sanitizeFileName(media.title);
     final outputTemplate = p.join(outputDir, '$safeName.%(ext)s');
 
     final args = <String>[
       ..._commonArgs(referer: media.referer, userAgent: media.userAgent),
+      '--continue',
       '--no-mtime',
       '--newline',
       '--progress',
@@ -368,6 +443,26 @@ class DesktopMediaEngine implements MediaEngine {
   Future<void> cancelDownload(String processId) async {
     final proc = _activeProcesses.remove(processId);
     proc?.kill(ProcessSignal.sigterm);
+  }
+
+  @override
+  Future<void> cleanupPartialFiles(String outputDir, String fileName) async {
+    if (outputDir.isEmpty || fileName.isEmpty) return;
+    try {
+      final dir = Directory(outputDir);
+      if (!await dir.exists()) return;
+      await for (final entity in dir.list()) {
+        if (entity is File) {
+          final base = p.basename(entity.path);
+          if (base.startsWith(fileName) &&
+              (base.endsWith('.part') || base.endsWith('.ytdl') || base.contains('.part-'))) {
+            try {
+              await entity.delete();
+            } catch (_) {}
+          }
+        }
+      }
+    } catch (_) {}
   }
 
   @override

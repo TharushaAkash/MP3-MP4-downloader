@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:media_downloader/models/media_info.dart';
 import 'package:media_downloader/services/format_parser.dart';
 
 void main() {
@@ -85,5 +86,86 @@ void main() {
     final info = await parseYtDlpJsonAsync(sample, 'https://www.youtube.com/watch?v=iso123');
     expect(info.title, 'Isolate Test Video');
     expect(info.videoFormats.length, 1);
+  });
+
+  test('isYouTubePlaylistUrl detects YouTube playlists and extracts single video fallback', () {
+    expect(isYouTubePlaylistUrl('https://www.youtube.com/playlist?list=PL12345'), isTrue);
+    expect(isYouTubePlaylistUrl('https://www.youtube.com/watch?v=abc123&list=PL12345'), isTrue);
+    expect(isYouTubePlaylistUrl('https://music.youtube.com/playlist?list=OLAK5uy_abc'), isTrue);
+    expect(isYouTubePlaylistUrl('https://www.youtube.com/watch?v=abc123'), isFalse);
+    expect(isYouTubePlaylistUrl('https://www.youtube.com/watch?v=abc123&list=RDabc123'), isFalse);
+
+    expect(
+      extractSingleVideoUrlFromPlaylistLink('https://www.youtube.com/watch?v=abc123&list=PL12345'),
+      'https://www.youtube.com/watch?v=abc123',
+    );
+    expect(
+      extractSingleVideoUrlFromPlaylistLink('https://www.youtube.com/playlist?list=PL12345'),
+      isNull,
+    );
+  });
+
+  test('parsePlaylistJsonAsync parses playlist entries and skips deleted placeholders', () async {
+    final raw = jsonEncode({
+      'id': 'PL999',
+      'title': 'Coding Beats',
+      'uploader': 'LoFi Channel',
+      'extractor_key': 'YoutubeTab',
+      'entries': [
+        {
+          'id': 'vid1',
+          'title': 'Track One',
+          'duration': 185,
+          'uploader': 'Artist A',
+        },
+        {
+          'id': 'vid_del',
+          'title': '[Deleted video]',
+        },
+        {
+          'id': 'vid2',
+          'title': 'Track Two',
+          'url': 'https://www.youtube.com/watch?v=vid2',
+          'duration': 240,
+        },
+      ],
+    });
+
+    final pl = await parsePlaylistJsonAsync(raw, 'https://www.youtube.com/playlist?list=PL999');
+    expect(pl.title, 'Coding Beats');
+    expect(pl.entries.length, 2);
+    expect(pl.entries.first.url, 'https://www.youtube.com/watch?v=vid1');
+    expect(pl.entries.first.thumbnail, 'https://i.ytimg.com/vi/vid1/hqdefault.jpg');
+    expect(pl.entries.last.index, 2);
+  });
+
+  test('DownloadTask preserves paused state and resume metadata across JSON roundtrip', () {
+    final task = DownloadTask(
+      id: 't1',
+      url: 'https://www.youtube.com/watch?v=abc',
+      title: 'Demo',
+      thumbnail: null,
+      platform: 'YouTube',
+      formatLabel: 'Full HD (1080p)',
+      ext: 'mp4',
+      durationString: '04:20',
+      resolution: '1920x1080',
+      outputDir: 'D:/Downloads',
+      fileName: 'Demo',
+      formatSelector: '137+bestaudio',
+      needsMerge: true,
+      status: DownloadStatus.paused,
+      progress: 42.5,
+      downloadedText: '20 MB',
+      totalSizeText: '48 MB',
+    );
+
+    final restored = DownloadTask.fromJson(task.toJson());
+    expect(restored.status, DownloadStatus.paused);
+    expect(restored.canResume, isTrue);
+    expect(restored.fileName, 'Demo');
+    expect(restored.durationString, '04:20');
+    expect(restored.resolution, '1920x1080');
+    expect(restored.progress, 42.5);
   });
 }

@@ -174,7 +174,62 @@ class MediaInfo {
       );
 }
 
-enum DownloadStatus { queued, downloading, processing, completed, failed, cancelled }
+class PlaylistEntry {
+  final int index;
+  final String id;
+  final String title;
+  final String url;
+  final String? thumbnail;
+  final int duration;
+  final String durationString;
+  final String uploader;
+
+  const PlaylistEntry({
+    required this.index,
+    required this.id,
+    required this.title,
+    required this.url,
+    required this.thumbnail,
+    required this.duration,
+    required this.durationString,
+    required this.uploader,
+  });
+}
+
+class PlaylistInfo {
+  final String url;
+  final String id;
+  final String title;
+  final String uploader;
+  final String platform;
+  final String? thumbnail;
+  final List<PlaylistEntry> entries;
+  final bool cached;
+
+  const PlaylistInfo({
+    required this.url,
+    required this.id,
+    required this.title,
+    required this.uploader,
+    required this.platform,
+    required this.thumbnail,
+    required this.entries,
+    this.cached = false,
+  });
+
+  PlaylistInfo copyWith({bool? cached}) => PlaylistInfo(
+        url: url,
+        id: id,
+        title: title,
+        uploader: uploader,
+        platform: platform,
+        thumbnail: thumbnail,
+        entries: entries,
+        cached: cached ?? this.cached,
+      );
+}
+
+enum DownloadStatus { queued, downloading, processing, paused, completed, failed, cancelled }
 
 class DownloadTask {
   final String id;
@@ -184,6 +239,18 @@ class DownloadTask {
   final String platform;
   final String formatLabel;
   final String ext;
+  final String durationString;
+  final String resolution;
+  final String outputDir;
+  final String fileName;
+  final String formatSelector;
+  final bool isMp3;
+  final int mp3Bitrate;
+  final bool needsMerge;
+  final bool isHls;
+  final String? referer;
+  final String? userAgent;
+
   DownloadStatus status;
   double progress; // 0.0 to 100.0
   String speed;
@@ -204,6 +271,17 @@ class DownloadTask {
     required this.platform,
     required this.formatLabel,
     required this.ext,
+    this.durationString = '',
+    this.resolution = '',
+    this.outputDir = '',
+    this.fileName = '',
+    this.formatSelector = 'best',
+    this.isMp3 = false,
+    this.mp3Bitrate = 192,
+    this.needsMerge = false,
+    this.isHls = false,
+    this.referer,
+    this.userAgent,
     this.status = DownloadStatus.downloading,
     this.progress = 0,
     this.speed = '',
@@ -222,6 +300,17 @@ class DownloadTask {
       status == DownloadStatus.downloading ||
       status == DownloadStatus.processing;
 
+  bool get isPaused => status == DownloadStatus.paused;
+
+  bool get canPause =>
+      status == DownloadStatus.downloading || status == DownloadStatus.queued;
+
+  bool get canResume => status == DownloadStatus.paused && url.isNotEmpty;
+
+  bool get canRetry =>
+      (status == DownloadStatus.failed || status == DownloadStatus.cancelled) &&
+      url.isNotEmpty;
+
   Map<String, dynamic> toJson() => {
         'id': id,
         'url': url,
@@ -230,8 +319,21 @@ class DownloadTask {
         'platform': platform,
         'formatLabel': formatLabel,
         'ext': ext,
+        'durationString': durationString,
+        'resolution': resolution,
+        'outputDir': outputDir,
+        'fileName': fileName,
+        'formatSelector': formatSelector,
+        'isMp3': isMp3,
+        'mp3Bitrate': mp3Bitrate,
+        'needsMerge': needsMerge,
+        'isHls': isHls,
+        'referer': referer,
+        'userAgent': userAgent,
         'status': status.name,
         'progress': progress,
+        'downloadedText': downloadedText,
+        'totalSizeText': totalSizeText,
         'filePath': filePath,
         'fileSize': fileSize,
         'error': error,
@@ -244,6 +346,13 @@ class DownloadTask {
       (s) => s.name == rawStatus,
       orElse: () => DownloadStatus.completed,
     );
+    final selector = json['formatSelector'] as String? ?? 'best';
+    final restoredStatus = (parsedStatus == DownloadStatus.downloading ||
+            parsedStatus == DownloadStatus.processing ||
+            parsedStatus == DownloadStatus.queued)
+        ? (selector.isNotEmpty ? DownloadStatus.paused : DownloadStatus.failed)
+        : parsedStatus;
+
     return DownloadTask(
       id: json['id'] as String? ?? '',
       url: json['url'] as String? ?? '',
@@ -252,10 +361,22 @@ class DownloadTask {
       platform: json['platform'] as String? ?? 'Web',
       formatLabel: json['formatLabel'] as String? ?? '',
       ext: json['ext'] as String? ?? 'mp4',
-      status: parsedStatus == DownloadStatus.downloading || parsedStatus == DownloadStatus.processing
-          ? DownloadStatus.failed
-          : parsedStatus,
-      progress: (json['progress'] as num?)?.toDouble() ?? 100.0,
+      durationString: json['durationString'] as String? ?? '',
+      resolution: json['resolution'] as String? ?? '',
+      outputDir: json['outputDir'] as String? ?? '',
+      fileName: json['fileName'] as String? ?? '',
+      formatSelector: selector,
+      isMp3: json['isMp3'] == true,
+      mp3Bitrate: (json['mp3Bitrate'] as num?)?.toInt() ?? 192,
+      needsMerge: json['needsMerge'] == true,
+      isHls: json['isHls'] == true,
+      referer: json['referer'] as String?,
+      userAgent: json['userAgent'] as String?,
+      status: restoredStatus,
+      progress: (json['progress'] as num?)?.toDouble() ??
+          (restoredStatus == DownloadStatus.completed ? 100.0 : 0.0),
+      downloadedText: json['downloadedText'] as String? ?? '',
+      totalSizeText: json['totalSizeText'] as String? ?? '',
       filePath: json['filePath'] as String?,
       fileSize: (json['fileSize'] as num?)?.toInt() ?? 0,
       error: json['error'] as String?,

@@ -8,6 +8,68 @@ Future<MediaInfo> parseYtDlpJsonAsync(String rawJson, String originalUrl) {
   return Isolate.run(() => parseYtDlpJson(rawJson, originalUrl));
 }
 
+Future<PlaylistInfo> parsePlaylistJsonAsync(String rawJson, String originalUrl) {
+  return Isolate.run(() => parsePlaylistJson(rawJson, originalUrl));
+}
+
+/// Detects whether a pasted URL is a YouTube / YouTube Music playlist link.
+bool isYouTubePlaylistUrl(String rawUrl) {
+  final uri = Uri.tryParse(rawUrl.trim());
+  if (uri == null) return false;
+  final host = uri.host.toLowerCase();
+  final isYt = host.contains('youtube.com') || host == 'youtu.be';
+  if (!isYt) return false;
+
+  final listId = uri.queryParameters['list']?.trim() ?? '';
+  if (listId.isEmpty) return false;
+
+  final path = uri.path.toLowerCase();
+  if (path.contains('/playlist')) return true;
+
+  // For watch?v=...&list=... links, treat real playlists/albums as playlists
+  // while avoiding single-video radio mixes unless explicitly /playlist.
+  final upper = listId.toUpperCase();
+  if (upper.startsWith('PL') ||
+      upper.startsWith('OLAK') ||
+      upper.startsWith('UU') ||
+      upper.startsWith('FL') ||
+      upper.startsWith('LL') ||
+      upper.startsWith('RDCLAK')) {
+    return true;
+  }
+  return false;
+}
+
+/// If a playlist URL also points to a specific watch video (watch?v=ID&list=PL...),
+/// returns the clean single-video URL so the user can switch in one tap.
+String? extractSingleVideoUrlFromPlaylistLink(String rawUrl) {
+  final uri = Uri.tryParse(rawUrl.trim());
+  if (uri == null) return null;
+  final host = uri.host.toLowerCase();
+  if (host == 'youtu.be' && uri.pathSegments.isNotEmpty) {
+    final vid = uri.pathSegments.first.trim();
+    if (vid.isNotEmpty) return 'https://www.youtube.com/watch?v=$vid';
+  }
+  if (host.contains('youtube.com')) {
+    final vid = uri.queryParameters['v']?.trim() ?? '';
+    if (vid.isNotEmpty) return 'https://www.youtube.com/watch?v=$vid';
+  }
+  return null;
+}
+
+/// Builds a canonical YouTube playlist URL when watch?v=...&list=PL... is passed,
+/// ensuring yt-dlp always resolves the full playlist cleanly.
+String canonicalPlaylistUrl(String rawUrl) {
+  final uri = Uri.tryParse(rawUrl.trim());
+  if (uri == null) return rawUrl.trim();
+  final listId = uri.queryParameters['list']?.trim() ?? '';
+  if (listId.isNotEmpty && uri.host.toLowerCase().contains('youtube')) {
+    final isMusic = uri.host.toLowerCase().startsWith('music.');
+    return 'https://${isMusic ? 'music' : 'www'}.youtube.com/playlist?list=$listId';
+  }
+  return rawUrl.trim();
+}
+
 const _audioOnlyExts = {'mp3', 'm4a', 'aac', 'opus', 'ogg', 'wav', 'flac', 'weba'};
 
 String formatFileSize(int? bytes, {bool estimated = false}) {
@@ -585,5 +647,78 @@ MediaInfo parseYtDlpJson(String rawJson, String originalUrl) {
     platform: _normalizePlatform(data['extractor_key'] as String? ?? data['extractor'] as String?, originalUrl),
     videoFormats: videoFormats,
     audioFormats: audioFormats,
+  );
+}
+
+PlaylistInfo parsePlaylistJson(String rawJson, String originalUrl) {
+  final decoded = jsonDecode(rawJson);
+  if (decoded is! Map<String, dynamic>) {
+    throw const FormatException('Unexpected yt-dlp playlist JSON response');
+  }
+  final data = decoded;
+  final rawEntries = data['entries'];
+  final entries = <PlaylistEntry>[];
+
+  if (rawEntries is List) {
+    int displayIdx = 0;
+    for (final raw in rawEntries) {
+      if (raw is! Map) continue;
+      final item = Map<String, dynamic>.from(raw);
+      final title = (item['title'] as String? ?? '').trim();
+      final id = (item['id']?.toString() ?? '').trim();
+
+      // Skip unavailable / deleted placeholders
+      if (title == '[Deleted video]' || title == '[Private video]') continue;
+
+      String entryUrl = (item['webpage_url'] as String? ?? item['url'] as String? ?? '').trim();
+      if (entryUrl.isEmpty && id.isNotEmpty) {
+        entryUrl = 'https://www.youtube.com/watch?v=$id';
+      } else if (entryUrl.isNotEmpty && !entryUrl.startsWith('http')) {
+        entryUrl = 'https://www.youtube.com/watch?v=$entryUrl';
+      }
+      if (entryUrl.isEmpty) continue;
+
+      displayIdx++;
+      final duration = (item['duration'] as num?)?.toInt() ?? 0;
+      String? thumb = _pickBestThumbnail(item);
+      if ((thumb == null || thumb.isEmpty) && id.isNotEmpty) {
+        thumb = 'https://i.ytimg.com/vi/$id/hqdefault.jpg';
+      }
+
+      entries.add(PlaylistEntry(
+        index: displayIdx,
+        id: id.isNotEmpty ? id : 'item_$displayIdx',
+        title: title.isNotEmpty ? title : 'Video #$displayIdx',
+        url: entryUrl,
+        thumbnail: thumb,
+        duration: duration,
+        durationString: (item['duration_string'] as String?) ?? formatDuration(duration),
+        uploader: (item['uploader'] as String?) ??
+            (item['channel'] as String?) ??
+            (data['uploader'] as String?) ??
+            (data['channel'] as String?) ??
+            '',
+      ));
+    }
+  }
+
+  final playlistThumb = _pickBestThumbnail(data) ??
+      (entries.isNotEmpty ? entries.first.thumbnail : null);
+
+  return PlaylistInfo(
+    url: originalUrl,
+    id: (data['id']?.toString() ?? '').trim(),
+    title: (data['title'] as String?)?.trim().isNotEmpty == true
+        ? (data['title'] as String).trim()
+        : 'YouTube Playlist',
+    uploader: (data['uploader'] as String?) ??
+        (data['channel'] as String?) ??
+        '',
+    platform: _normalizePlatform(
+      data['extractor_key'] as String? ?? data['extractor'] as String?,
+      originalUrl,
+    ),
+    thumbnail: playlistThumb,
+    entries: entries,
   );
 }

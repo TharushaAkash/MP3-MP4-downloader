@@ -1,27 +1,81 @@
 import 'dart:io';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import '../models/media_info.dart';
 import '../services/format_parser.dart';
 import '../state/app_controller.dart';
 import 'app_theme.dart';
 
-class DownloadsView extends StatelessWidget {
+enum _DownloadFilter { all, downloading, paused, completed, cancelled, failed }
+
+class DownloadsView extends StatefulWidget {
   final AppController controller;
 
   const DownloadsView({super.key, required this.controller});
 
   @override
+  State<DownloadsView> createState() => _DownloadsViewState();
+}
+
+class _DownloadsViewState extends State<DownloadsView> {
+  _DownloadFilter _filter = _DownloadFilter.all;
+
+  bool _matchesFilter(DownloadTask task, _DownloadFilter filter) {
+    switch (filter) {
+      case _DownloadFilter.all:
+        return true;
+      case _DownloadFilter.downloading:
+        return task.isActive;
+      case _DownloadFilter.paused:
+        return task.status == DownloadStatus.paused;
+      case _DownloadFilter.completed:
+        return task.status == DownloadStatus.completed;
+      case _DownloadFilter.cancelled:
+        return task.status == DownloadStatus.cancelled;
+      case _DownloadFilter.failed:
+        return task.status == DownloadStatus.failed;
+    }
+  }
+
+  int _countFor(List<DownloadTask> items, _DownloadFilter filter) {
+    if (filter == _DownloadFilter.all) return items.length;
+    return items.where((t) => _matchesFilter(t, filter)).length;
+  }
+
+  String _filterLabel(_DownloadFilter filter) {
+    switch (filter) {
+      case _DownloadFilter.all:
+        return 'All';
+      case _DownloadFilter.downloading:
+        return 'Downloading';
+      case _DownloadFilter.paused:
+        return 'Paused';
+      case _DownloadFilter.completed:
+        return 'Completed';
+      case _DownloadFilter.cancelled:
+        return 'Cancelled';
+      case _DownloadFilter.failed:
+        return 'Failed';
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
-    final items = controller.downloads;
-    final hasCompleted = items.any((d) => !d.isActive);
-    final activeCount = items.where((d) => d.isActive).length;
+    final controller = widget.controller;
+    final allItems = controller.downloads;
+    final filtered = allItems.where((d) => _matchesFilter(d, _filter)).toList();
+    final hasFinished = allItems.any((d) =>
+        d.status == DownloadStatus.completed ||
+        d.status == DownloadStatus.cancelled ||
+        d.status == DownloadStatus.failed);
 
     return Align(
       alignment: Alignment.topCenter,
       child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 960),
+        constraints: const BoxConstraints(maxWidth: 980),
         child: Column(
           children: [
+            // Header
             Padding(
               padding: const EdgeInsets.fromLTRB(18, 22, 18, 14),
               child: Row(
@@ -30,43 +84,21 @@ class DownloadsView extends StatelessWidget {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Row(
-                          children: [
-                            ShaderMask(
-                              shaderCallback: (bounds) => AppTheme.brandTextGradient.createShader(bounds),
-                              child: const Text(
-                                'Downloads',
-                                style: TextStyle(
-                                  fontSize: 26,
-                                  fontWeight: FontWeight.w900,
-                                  letterSpacing: -0.6,
-                                  color: Colors.white,
-                                ),
-                              ),
+                        ShaderMask(
+                          shaderCallback: (bounds) => AppTheme.brandTextGradient.createShader(bounds),
+                          child: const Text(
+                            'Download Center',
+                            style: TextStyle(
+                              fontSize: 26,
+                              fontWeight: FontWeight.w900,
+                              letterSpacing: -0.6,
+                              color: Colors.white,
                             ),
-                            if (activeCount > 0) ...[
-                              const SizedBox(width: 10),
-                              Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
-                                decoration: BoxDecoration(
-                                  gradient: AppTheme.primaryGradient,
-                                  borderRadius: BorderRadius.circular(99),
-                                ),
-                                child: Text(
-                                  '$activeCount active',
-                                  style: const TextStyle(
-                                    fontSize: 11,
-                                    fontWeight: FontWeight.w800,
-                                    color: Colors.white,
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ],
+                          ),
                         ),
                         const SizedBox(height: 3),
                         const Text(
-                          'Live speed, remaining time, progress & saved files',
+                          'Manage active, paused, completed & cancelled downloads',
                           style: TextStyle(fontSize: 13, color: AppTheme.textSecondary),
                         ),
                       ],
@@ -75,22 +107,114 @@ class DownloadsView extends StatelessWidget {
                   if (!Platform.isAndroid && controller.effectiveDownloadDir.isNotEmpty)
                     OutlinedButton.icon(
                       onPressed: () => controller.openFile(controller.effectiveDownloadDir),
+                      style: OutlinedButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                      ),
                       icon: const Icon(Icons.folder_open_rounded, size: 17),
-                      label: const Text('Open Folder'),
+                      label: const Text('Folder', style: TextStyle(fontWeight: FontWeight.w700)),
                     ),
-                  if (hasCompleted) ...[
+                  if (hasFinished) ...[
                     const SizedBox(width: 8),
-                    TextButton.icon(
+                    OutlinedButton.icon(
                       onPressed: controller.clearCompletedHistory,
-                      icon: const Icon(Icons.cleaning_services_rounded, size: 16),
-                      label: const Text('Clear'),
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: AppTheme.textSecondary,
+                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                      ),
+                      icon: const Icon(Icons.delete_sweep_rounded, size: 17),
+                      label: const Text('Clear Finished', style: TextStyle(fontWeight: FontWeight.w700)),
                     ),
                   ],
                 ],
               ),
             ),
+
+            // Modern Segmented Filter Pill Bar
+            Padding(
+              padding: const EdgeInsets.fromLTRB(18, 0, 18, 14),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Container(
+                    padding: const EdgeInsets.all(5),
+                    decoration: BoxDecoration(
+                      color: AppTheme.surface.withValues(alpha: 0.85),
+                      borderRadius: BorderRadius.circular(18),
+                      border: Border.all(color: Colors.white.withValues(alpha: 0.09)),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: _DownloadFilter.values.map((f) {
+                        final selected = _filter == f;
+                        final count = _countFor(allItems, f);
+                        return Padding(
+                          padding: const EdgeInsets.only(right: 3),
+                          child: InkWell(
+                            onTap: () => setState(() => _filter = f),
+                            borderRadius: BorderRadius.circular(13),
+                            child: AnimatedContainer(
+                              duration: const Duration(milliseconds: 180),
+                              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                              decoration: BoxDecoration(
+                                gradient: selected ? AppTheme.primaryGradient : null,
+                                borderRadius: BorderRadius.circular(13),
+                                boxShadow: selected
+                                    ? [
+                                        BoxShadow(
+                                          color: AppTheme.primary.withValues(alpha: 0.35),
+                                          blurRadius: 12,
+                                          offset: const Offset(0, 3),
+                                        ),
+                                      ]
+                                    : null,
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Text(
+                                    _filterLabel(f),
+                                    style: TextStyle(
+                                      fontSize: 12.5,
+                                      fontWeight: selected ? FontWeight.w800 : FontWeight.w600,
+                                      color: selected ? Colors.white : AppTheme.textSecondary,
+                                    ),
+                                  ),
+                                  if (count > 0) ...[
+                                    const SizedBox(width: 6),
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
+                                      decoration: BoxDecoration(
+                                        color: selected
+                                            ? Colors.black.withValues(alpha: 0.25)
+                                            : Colors.white.withValues(alpha: 0.08),
+                                        borderRadius: BorderRadius.circular(99),
+                                      ),
+                                      child: Text(
+                                        '$count',
+                                        style: TextStyle(
+                                          fontSize: 10.5,
+                                          fontWeight: FontWeight.w800,
+                                          color: selected ? Colors.white : AppTheme.textSecondary,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ],
+                              ),
+                            ),
+                          ),
+                        );
+                      }).toList(),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+
+            // Task List / Empty State
             Expanded(
-              child: items.isEmpty
+              child: filtered.isEmpty
                   ? Center(
                       child: Padding(
                         padding: const EdgeInsets.symmetric(horizontal: 24),
@@ -113,22 +237,28 @@ class DownloadsView extends StatelessWidget {
                                   ),
                                   border: Border.all(color: AppTheme.primary.withValues(alpha: 0.35)),
                                 ),
-                                child: const Icon(
-                                  Icons.download_for_offline_rounded,
-                                  size: 32,
+                                child: Icon(
+                                  _filter == _DownloadFilter.all
+                                      ? Icons.download_for_offline_rounded
+                                      : Icons.filter_list_off_rounded,
+                                  size: 30,
                                   color: AppTheme.cyan,
                                 ),
                               ),
                               const SizedBox(height: 14),
-                              const Text(
-                                'No downloads yet',
-                                style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
+                              Text(
+                                _filter == _DownloadFilter.all
+                                    ? 'No downloads yet'
+                                    : 'No ${_filterLabel(_filter).toLowerCase()} downloads',
+                                style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
                               ),
                               const SizedBox(height: 6),
-                              const Text(
-                                'Extract a link or share from YouTube / Facebook\nand pick a quality to start downloading.',
+                              Text(
+                                _filter == _DownloadFilter.all
+                                    ? 'Paste a video or YouTube playlist link on Home\nto start downloading in HD or MP3.'
+                                    : 'Switch to another filter tab to view your other downloads.',
                                 textAlign: TextAlign.center,
-                                style: TextStyle(fontSize: 13, color: AppTheme.textSecondary, height: 1.45),
+                                style: const TextStyle(fontSize: 13, color: AppTheme.textSecondary, height: 1.45),
                               ),
                             ],
                           ),
@@ -136,11 +266,11 @@ class DownloadsView extends StatelessWidget {
                       ),
                     )
                   : ListView.separated(
-                      padding: const EdgeInsets.fromLTRB(18, 4, 18, 108),
-                      itemCount: items.length,
+                      padding: const EdgeInsets.fromLTRB(18, 2, 18, 108),
+                      itemCount: filtered.length,
                       separatorBuilder: (_, _) => const SizedBox(height: 12),
                       itemBuilder: (context, index) {
-                        final task = items[index];
+                        final task = filtered[index];
                         return _DownloadTaskCard(task: task, controller: controller);
                       },
                     ),
@@ -162,29 +292,122 @@ class _DownloadTaskCard extends StatelessWidget {
     switch (task.status) {
       case DownloadStatus.completed:
         return AppTheme.emerald;
+      case DownloadStatus.paused:
+        return AppTheme.amber;
       case DownloadStatus.failed:
         return AppTheme.rose;
       case DownloadStatus.cancelled:
         return AppTheme.textSecondary;
       case DownloadStatus.processing:
         return AppTheme.secondary;
-      case DownloadStatus.downloading:
       case DownloadStatus.queued:
+        return AppTheme.cyan;
+      case DownloadStatus.downloading:
         return AppTheme.primary;
     }
+  }
+
+  IconData _statusIcon() {
+    switch (task.status) {
+      case DownloadStatus.completed:
+        return Icons.check_rounded;
+      case DownloadStatus.paused:
+        return Icons.pause_rounded;
+      case DownloadStatus.failed:
+        return Icons.error_outline_rounded;
+      case DownloadStatus.cancelled:
+        return Icons.block_rounded;
+      case DownloadStatus.processing:
+        return Icons.auto_fix_high_rounded;
+      case DownloadStatus.queued:
+        return Icons.schedule_rounded;
+      case DownloadStatus.downloading:
+        return Icons.downloading_rounded;
+    }
+  }
+
+  String _statusLabel() {
+    switch (task.status) {
+      case DownloadStatus.completed:
+        return 'Completed';
+      case DownloadStatus.paused:
+        return 'Paused';
+      case DownloadStatus.failed:
+        return 'Failed';
+      case DownloadStatus.cancelled:
+        return 'Cancelled';
+      case DownloadStatus.processing:
+        return 'Merging';
+      case DownloadStatus.queued:
+        return 'Queued';
+      case DownloadStatus.downloading:
+        return 'Downloading';
+    }
+  }
+
+  String _telemetrySummary() {
+    final parts = <String>[];
+    if (task.status == DownloadStatus.completed) {
+      if (task.fileSize > 0) parts.add(formatFileSize(task.fileSize));
+      parts.add('Completed');
+      return parts.join(' • ');
+    }
+    if (task.status == DownloadStatus.paused) {
+      if (task.downloadedText.isNotEmpty && task.totalSizeText.isNotEmpty) {
+        parts.add('${task.downloadedText} / ${task.totalSizeText}');
+      } else if (task.totalSizeText.isNotEmpty) {
+        parts.add(task.totalSizeText);
+      }
+      parts.add('Paused — tap Resume to continue');
+      return parts.join(' • ');
+    }
+    if (task.status == DownloadStatus.cancelled) {
+      return 'Download cancelled';
+    }
+    if (task.status == DownloadStatus.failed) {
+      return task.error?.isNotEmpty == true ? task.error! : 'Download failed';
+    }
+    if (task.status == DownloadStatus.queued) {
+      return 'Waiting in download queue...';
+    }
+    if (task.status == DownloadStatus.processing) {
+      return task.statusLine.isNotEmpty ? task.statusLine : 'Finalizing media file...';
+    }
+
+    // Active downloading telemetry
+    if (task.downloadedText.isNotEmpty && task.totalSizeText.isNotEmpty) {
+      parts.add('${task.downloadedText} / ${task.totalSizeText}');
+    } else if (task.totalSizeText.isNotEmpty) {
+      parts.add(task.totalSizeText);
+    }
+    if (task.speed.isNotEmpty) parts.add(task.speed);
+    if (task.eta.isNotEmpty) parts.add('${task.eta} remaining');
+    return parts.isNotEmpty ? parts.join(' • ') : task.statusLine;
   }
 
   @override
   Widget build(BuildContext context) {
     final color = _statusColor();
     final isDesktop = !Platform.isAndroid && !Platform.isIOS;
+    final isWide = MediaQuery.of(context).size.width >= 640;
     final isProcessing = task.status == DownloadStatus.processing;
+    final progressValue = task.status == DownloadStatus.completed
+        ? 1.0
+        : (task.progress / 100.0).clamp(0.0, 1.0);
+    final pctLabel = task.status == DownloadStatus.completed
+        ? '100%'
+        : '${task.progress.round()}%';
+
+    final sizeDisplay = task.fileSize > 0
+        ? formatFileSize(task.fileSize)
+        : (task.totalSizeText.isNotEmpty ? task.totalSizeText : '');
+    final hostLabel = Uri.tryParse(task.url)?.host.replaceFirst(RegExp(r'^www\.'), '') ?? task.platform;
 
     return GlassCard(
       padding: const EdgeInsets.all(15),
       radius: 22,
-      borderColor: task.isActive
-          ? color.withValues(alpha: 0.38)
+      borderColor: task.isActive || task.isPaused
+          ? color.withValues(alpha: 0.32)
           : Colors.white.withValues(alpha: 0.08),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -192,11 +415,12 @@ class _DownloadTaskCard extends StatelessWidget {
           Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
+              // Thumbnail with duration pill
               ClipRRect(
-                borderRadius: BorderRadius.circular(12),
+                borderRadius: BorderRadius.circular(13),
                 child: SizedBox(
-                  width: 92,
-                  height: 56,
+                  width: isWide ? 142 : 102,
+                  height: isWide ? 82 : 64,
                   child: Stack(
                     fit: StackFit.expand,
                     children: [
@@ -214,16 +438,30 @@ class _DownloadTaskCard extends StatelessWidget {
                           color: AppTheme.surfaceLight,
                           child: const Icon(Icons.movie_outlined, color: AppTheme.textSecondary),
                         ),
-                      if (task.isActive)
-                        Container(
-                          color: Colors.black.withValues(alpha: 0.52),
-                          alignment: Alignment.center,
-                          child: Text(
-                            '${task.progress.round()}%',
-                            style: const TextStyle(
-                              color: Colors.white,
-                              fontSize: 13.5,
-                              fontWeight: FontWeight.w900,
+                      if (task.durationString.isNotEmpty)
+                        Positioned(
+                          left: 6,
+                          bottom: 6,
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                            decoration: BoxDecoration(
+                              color: Colors.black.withValues(alpha: 0.78),
+                              borderRadius: BorderRadius.circular(6),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const Icon(Icons.play_arrow_rounded, size: 11, color: Colors.white),
+                                const SizedBox(width: 2),
+                                Text(
+                                  task.durationString,
+                                  style: const TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 10.5,
+                                    fontWeight: FontWeight.w800,
+                                  ),
+                                ),
+                              ],
                             ),
                           ),
                         ),
@@ -231,184 +469,277 @@ class _DownloadTaskCard extends StatelessWidget {
                   ),
                 ),
               ),
-              const SizedBox(width: 13),
+              const SizedBox(width: 14),
+
+              // Title, source & metadata chips
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(
-                      task.title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14.5),
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Expanded(
+                          child: Text(
+                            task.title,
+                            maxLines: isWide ? 1 : 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontWeight: FontWeight.w800,
+                              fontSize: 14.5,
+                              height: 1.25,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        _StatusBadge(
+                          icon: _statusIcon(),
+                          label: _statusLabel(),
+                          color: color,
+                        ),
+                      ],
                     ),
                     const SizedBox(height: 5),
+                    Row(
+                      children: [
+                        const Icon(Icons.language_rounded, size: 13, color: AppTheme.textSecondary),
+                        const SizedBox(width: 5),
+                        Flexible(
+                          child: Text(
+                            hostLabel,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontSize: 12, color: AppTheme.textSecondary),
+                          ),
+                        ),
+                        const SizedBox(width: 4),
+                        InkWell(
+                          onTap: () {
+                            Clipboard.setData(ClipboardData(text: task.url));
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(
+                                content: Text('Media link copied'),
+                                behavior: SnackBarBehavior.floating,
+                                duration: Duration(seconds: 2),
+                              ),
+                            );
+                          },
+                          borderRadius: BorderRadius.circular(6),
+                          child: const Padding(
+                            padding: EdgeInsets.all(3),
+                            child: Icon(Icons.copy_rounded, size: 13, color: AppTheme.textSecondary),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
                     Wrap(
                       spacing: 6,
-                      runSpacing: 4,
+                      runSpacing: 5,
                       children: [
-                        if (task.platform.isNotEmpty)
-                          _MetaPill(label: task.platform, color: AppTheme.cyan),
-                        if (task.formatLabel.isNotEmpty)
-                          _MetaPill(label: task.formatLabel, color: AppTheme.primary),
-                        if (task.fileSize > 0)
-                          _MetaPill(label: formatFileSize(task.fileSize), color: AppTheme.textSecondary),
+                        if (sizeDisplay.isNotEmpty)
+                          _MetaTag(title: 'Size', value: sizeDisplay),
+                        if (task.durationString.isNotEmpty)
+                          _MetaTag(title: 'Duration', value: task.durationString),
+                        if (task.resolution.isNotEmpty)
+                          _MetaTag(title: 'Quality', value: task.resolution),
+                        _MetaTag(
+                          title: 'Format',
+                          value: task.ext.toUpperCase(),
+                          valueColor: task.isMp3 ? AppTheme.secondary : AppTheme.cyan,
+                        ),
                       ],
                     ),
                   ],
                 ),
               ),
-              const SizedBox(width: 6),
-              if (task.isActive)
-                IconButton(
-                  tooltip: 'Cancel download',
-                  onPressed: () => controller.cancelDownload(task.id),
-                  icon: const Icon(Icons.close_rounded, color: AppTheme.rose),
-                )
-              else
-                Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    if (isDesktop && task.status == DownloadStatus.completed && task.filePath != null) ...[
-                      IconButton(
-                        tooltip: 'Play / Open file',
-                        onPressed: () => controller.openFile(task.filePath!),
-                        icon: const Icon(Icons.play_circle_filled_rounded, color: AppTheme.emerald),
-                      ),
-                      IconButton(
-                        tooltip: 'Show in folder',
-                        onPressed: () => controller.openFile(task.filePath!, revealInFolder: true),
-                        icon: const Icon(Icons.folder_open_rounded, color: AppTheme.textSecondary),
-                      ),
-                    ],
-                    IconButton(
-                      tooltip: 'Remove from list',
-                      onPressed: () => controller.removeDownloadRecord(task.id),
-                      icon: const Icon(Icons.delete_outline_rounded, color: AppTheme.textSecondary),
-                    ),
-                  ],
-                ),
             ],
           ),
-          const SizedBox(height: 12),
-          if (task.isActive) ...[
-            ClipRRect(
-              borderRadius: BorderRadius.circular(99),
-              child: LinearProgressIndicator(
-                value: isProcessing ? null : (task.progress / 100.0).clamp(0.0, 1.0),
-                minHeight: 7,
-                backgroundColor: Colors.white.withValues(alpha: 0.08),
-                color: color,
-              ),
-            ),
-            const SizedBox(height: 10),
-            Wrap(
-              spacing: 8,
-              runSpacing: 6,
-              children: [
-                _TelemetryBadge(
-                  icon: isProcessing ? Icons.auto_fix_high_rounded : Icons.downloading_rounded,
-                  label: isProcessing ? task.statusLine : '${task.progress.toStringAsFixed(1)}%',
-                  color: color,
+          const SizedBox(height: 13),
+
+          // Progress Bar + Percentage
+          Row(
+            children: [
+              Expanded(
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(99),
+                  child: isProcessing
+                      ? LinearProgressIndicator(
+                          minHeight: 6.5,
+                          backgroundColor: Colors.white.withValues(alpha: 0.08),
+                          color: AppTheme.secondary,
+                        )
+                      : Container(
+                          height: 6.5,
+                          color: Colors.white.withValues(alpha: 0.08),
+                          alignment: Alignment.centerLeft,
+                          child: FractionallySizedBox(
+                            widthFactor: progressValue,
+                            child: Container(
+                              decoration: BoxDecoration(
+                                gradient: task.status == DownloadStatus.downloading
+                                    ? const LinearGradient(colors: [AppTheme.primary, AppTheme.cyan])
+                                    : task.status == DownloadStatus.completed
+                                        ? const LinearGradient(colors: [AppTheme.cyan, AppTheme.emerald])
+                                        : null,
+                                color: (task.status == DownloadStatus.downloading ||
+                                        task.status == DownloadStatus.completed)
+                                    ? null
+                                    : color,
+                                borderRadius: BorderRadius.circular(99),
+                              ),
+                            ),
+                          ),
+                        ),
                 ),
-                if (task.speed.isNotEmpty)
-                  _TelemetryBadge(
-                    icon: Icons.speed_rounded,
-                    label: task.speed,
-                    color: AppTheme.cyan,
-                  ),
-                if (task.eta.isNotEmpty)
-                  _TelemetryBadge(
-                    icon: Icons.timer_outlined,
-                    label: '${task.eta} remaining',
-                    color: AppTheme.amber,
-                  ),
-                if (task.totalSizeText.isNotEmpty)
-                  _TelemetryBadge(
-                    icon: Icons.storage_rounded,
-                    label: task.downloadedText.isNotEmpty
-                        ? '${task.downloadedText} / ${task.totalSizeText}'
-                        : task.totalSizeText,
-                    color: AppTheme.textSecondary,
-                  ),
-              ],
-            ),
-          ] else ...[
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
-              decoration: BoxDecoration(
-                color: color.withValues(alpha: 0.09),
-                borderRadius: BorderRadius.circular(11),
-                border: Border.all(color: color.withValues(alpha: 0.22)),
               ),
-              child: Row(
+              const SizedBox(width: 10),
+              SizedBox(
+                width: 40,
+                child: Text(
+                  pctLabel,
+                  textAlign: TextAlign.right,
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w800,
+                    color: task.status == DownloadStatus.completed
+                        ? AppTheme.emerald
+                        : AppTheme.textPrimary,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+
+          // Bottom Telemetry Text + Action Buttons
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              ConstrainedBox(
+                constraints: BoxConstraints(maxWidth: isWide ? 470 : double.infinity),
+                child: Text(
+                  _telemetrySummary(),
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: task.status == DownloadStatus.failed
+                        ? AppTheme.rose
+                        : AppTheme.textSecondary,
+                  ),
+                ),
+              ),
+              Row(
+                mainAxisSize: MainAxisSize.min,
                 children: [
-                  Icon(
-                    task.status == DownloadStatus.completed
-                        ? Icons.check_circle_rounded
-                        : (task.status == DownloadStatus.failed ? Icons.error_rounded : Icons.cancel_rounded),
-                    size: 16,
-                    color: color,
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      task.status == DownloadStatus.failed
-                          ? (task.error ?? 'Download failed')
-                          : (task.filePath ?? task.statusLine),
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(fontSize: 12, color: color, fontWeight: FontWeight.w600),
+                  // Active -> Pause + Cancel
+                  if (task.canPause) ...[
+                    _ActionChipButton(
+                      icon: Icons.pause_rounded,
+                      label: 'Pause',
+                      accent: AppTheme.amber,
+                      onTap: () => controller.pauseDownload(task.id),
                     ),
-                  ),
+                    const SizedBox(width: 7),
+                  ],
+                  if (task.isActive)
+                    _ActionChipButton(
+                      icon: Icons.close_rounded,
+                      label: 'Cancel',
+                      accent: AppTheme.rose,
+                      onTap: () => controller.cancelDownload(task.id),
+                    ),
+
+                  // Paused -> Resume + Cancel
+                  if (task.canResume) ...[
+                    _ActionChipButton(
+                      icon: Icons.play_arrow_rounded,
+                      label: 'Resume',
+                      accent: AppTheme.cyan,
+                      filled: true,
+                      onTap: () => controller.resumeDownload(task.id),
+                    ),
+                    const SizedBox(width: 7),
+                    _ActionChipButton(
+                      icon: Icons.close_rounded,
+                      label: 'Cancel',
+                      accent: AppTheme.rose,
+                      onTap: () => controller.cancelDownload(task.id),
+                    ),
+                  ],
+
+                  // Completed -> Play + Folder (desktop) + Remove
+                  if (task.status == DownloadStatus.completed) ...[
+                    if (isDesktop && task.filePath != null && task.filePath!.isNotEmpty) ...[
+                      _ActionChipButton(
+                        icon: Icons.play_arrow_rounded,
+                        label: 'Play',
+                        accent: AppTheme.emerald,
+                        onTap: () => controller.openFile(task.filePath!),
+                      ),
+                      const SizedBox(width: 7),
+                      _ActionChipButton(
+                        icon: Icons.folder_open_rounded,
+                        label: 'Folder',
+                        accent: AppTheme.textPrimary,
+                        onTap: () => controller.openFile(task.filePath!, revealInFolder: true),
+                      ),
+                      const SizedBox(width: 7),
+                    ],
+                    _ActionChipButton(
+                      icon: Icons.delete_outline_rounded,
+                      label: 'Remove',
+                      accent: AppTheme.textSecondary,
+                      onTap: () => controller.removeDownloadRecord(task.id),
+                    ),
+                  ],
+
+                  // Cancelled / Failed -> Retry + Remove
+                  if (task.canRetry) ...[
+                    _ActionChipButton(
+                      icon: Icons.refresh_rounded,
+                      label: 'Retry',
+                      accent: AppTheme.primary,
+                      onTap: () => controller.retryDownload(task.id),
+                    ),
+                    const SizedBox(width: 7),
+                    _ActionChipButton(
+                      icon: Icons.delete_outline_rounded,
+                      label: 'Remove',
+                      accent: AppTheme.textSecondary,
+                      onTap: () => controller.removeDownloadRecord(task.id),
+                    ),
+                  ],
                 ],
               ),
-            ),
-          ],
+            ],
+          ),
         ],
       ),
     );
   }
 }
 
-class _MetaPill extends StatelessWidget {
-  final String label;
-  final Color color;
-
-  const _MetaPill({required this.label, required this.color});
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2.5),
-      decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.12),
-        borderRadius: BorderRadius.circular(7),
-        border: Border.all(color: color.withValues(alpha: 0.24)),
-      ),
-      child: Text(
-        label,
-        style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: color),
-      ),
-    );
-  }
-}
-
-class _TelemetryBadge extends StatelessWidget {
+class _StatusBadge extends StatelessWidget {
   final IconData icon;
   final String label;
   final Color color;
 
-  const _TelemetryBadge({required this.icon, required this.label, required this.color});
+  const _StatusBadge({required this.icon, required this.label, required this.color});
 
   @override
   Widget build(BuildContext context) {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4.5),
+      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
       decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.13),
-        borderRadius: BorderRadius.circular(9),
-        border: Border.all(color: color.withValues(alpha: 0.28)),
+        color: color.withValues(alpha: 0.14),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: color.withValues(alpha: 0.34)),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
@@ -417,9 +748,95 @@ class _TelemetryBadge extends StatelessWidget {
           const SizedBox(width: 5),
           Text(
             label,
-            style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: color),
+            style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800, color: color),
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _MetaTag extends StatelessWidget {
+  final String title;
+  final String value;
+  final Color? valueColor;
+
+  const _MetaTag({required this.title, required this.value, this.valueColor});
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3.5),
+      decoration: BoxDecoration(
+        color: Colors.white.withValues(alpha: 0.04),
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            '$title ',
+            style: const TextStyle(fontSize: 11, color: AppTheme.textSecondary),
+          ),
+          Text(
+            value,
+            style: TextStyle(
+              fontSize: 11,
+              fontWeight: FontWeight.w800,
+              color: valueColor ?? AppTheme.textPrimary,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _ActionChipButton extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final Color accent;
+  final bool filled;
+  final VoidCallback onTap;
+
+  const _ActionChipButton({
+    required this.icon,
+    required this.label,
+    required this.accent,
+    this.filled = false,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(10),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6.5),
+        decoration: BoxDecoration(
+          color: filled ? accent.withValues(alpha: 0.22) : Colors.white.withValues(alpha: 0.04),
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(
+            color: filled ? accent.withValues(alpha: 0.6) : Colors.white.withValues(alpha: 0.12),
+          ),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 14.5, color: accent),
+            const SizedBox(width: 5),
+            Text(
+              label,
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w700,
+                color: filled ? Colors.white : AppTheme.textPrimary,
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
