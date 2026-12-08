@@ -119,14 +119,9 @@ class _HomeShellState extends State<HomeShell> {
           const AboutView(),
         ];
 
-        final pageBody = AnimatedSwitcher(
-          duration: const Duration(milliseconds: 240),
-          switchInCurve: Curves.easeOutCubic,
-          switchOutCurve: Curves.easeIn,
-          child: KeyedSubtree(
-            key: ValueKey(_selectedIndex),
-            child: pages[_selectedIndex],
-          ),
+        final pageBody = IndexedStack(
+          index: _selectedIndex,
+          children: pages,
         );
 
         if (isWide) {
@@ -435,31 +430,37 @@ class _FloatingNavPill extends StatelessWidget {
       borderRadius: BorderRadius.circular(20),
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 200),
+        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 5),
         decoration: BoxDecoration(
           gradient: selected ? AppTheme.primaryGradient : null,
           borderRadius: BorderRadius.circular(20),
         ),
         child: Center(
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              badgeCount > 0
-                  ? Badge.count(
-                      count: badgeCount,
-                      backgroundColor: AppTheme.emerald,
-                      child: Icon(icon, size: 20, color: selected ? Colors.white : AppTheme.textSecondary),
-                    )
-                  : Icon(icon, size: 20, color: selected ? Colors.white : AppTheme.textSecondary),
-              const SizedBox(width: 6),
-              Text(
-                label,
-                style: TextStyle(
-                  fontSize: 12.5,
-                  fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-                  color: selected ? Colors.white : AppTheme.textSecondary,
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                badgeCount > 0
+                    ? Badge.count(
+                        count: badgeCount,
+                        backgroundColor: AppTheme.emerald,
+                        child: Icon(icon, size: 20, color: selected ? Colors.white : AppTheme.textSecondary),
+                      )
+                    : Icon(icon, size: 20, color: selected ? Colors.white : AppTheme.textSecondary),
+                const SizedBox(height: 2),
+                Text(
+                  label,
+                  maxLines: 1,
+                  softWrap: false,
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: selected ? FontWeight.w800 : FontWeight.w600,
+                    color: selected ? Colors.white : AppTheme.textSecondary,
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       ),

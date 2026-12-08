@@ -51,17 +51,26 @@ class _SplashScreenState extends State<SplashScreen> with TickerProviderStateMix
       if (!mounted) return;
       Navigator.of(context).pushReplacement(
         PageRouteBuilder(
-          transitionDuration: const Duration(milliseconds: 480),
+          transitionDuration: const Duration(milliseconds: 420),
           pageBuilder: (_, _, _) => HomeShell(controller: widget.controller),
           transitionsBuilder: (_, animation, _, child) {
-            return FadeTransition(
-              opacity: CurvedAnimation(parent: animation, curve: Curves.easeOut),
-              child: ScaleTransition(
-                scale: Tween<double>(begin: 0.97, end: 1.0).animate(
-                  CurvedAnimation(parent: animation, curve: Curves.easeOutCubic),
+            final curved = CurvedAnimation(parent: animation, curve: Curves.easeOutCubic);
+            return Stack(
+              fit: StackFit.expand,
+              children: [
+                ScaleTransition(
+                  scale: Tween<double>(begin: 0.97, end: 1.0).animate(curved),
+                  child: child,
                 ),
-                child: child,
-              ),
+                IgnorePointer(
+                  child: AnimatedBuilder(
+                    animation: curved,
+                    builder: (_, _) => ColoredBox(
+                      color: AppTheme.bg.withValues(alpha: (1.0 - curved.value).clamp(0.0, 1.0)),
+                    ),
+                  ),
+                ),
+              ],
             );
           },
         ),
