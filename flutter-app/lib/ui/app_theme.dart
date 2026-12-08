@@ -8,6 +8,60 @@ class AppMeta {
   static const githubHandle = '@TharushaAkash';
   static const githubProfileUrl = 'https://github.com/TharushaAkash';
   static const githubRepoUrl = 'https://github.com/TharushaAkash/MP3-MP4-downloader';
+  static const githubLatestReleaseApi =
+      'https://api.github.com/repos/TharushaAkash/MP3-MP4-downloader/releases/latest';
+}
+
+enum AccentPreset {
+  indigo(
+    id: 'indigo',
+    label: 'Indigo Glow',
+    primary: Color(0xFF6366F1),
+    secondary: Color(0xFFA855F7),
+    highlight: Color(0xFF38BDF8),
+  ),
+  emerald(
+    id: 'emerald',
+    label: 'Emerald Pulse',
+    primary: Color(0xFF10B981),
+    secondary: Color(0xFF06B6D4),
+    highlight: Color(0xFF34D399),
+  ),
+  rose(
+    id: 'rose',
+    label: 'Crimson Neon',
+    primary: Color(0xFFF43F5E),
+    secondary: Color(0xFFEC4899),
+    highlight: Color(0xFFFB7185),
+  ),
+  amber(
+    id: 'amber',
+    label: 'Solar Gold',
+    primary: Color(0xFFF59E0B),
+    secondary: Color(0xFFEA580C),
+    highlight: Color(0xFFFBBF24),
+  );
+
+  final String id;
+  final String label;
+  final Color primary;
+  final Color secondary;
+  final Color highlight;
+
+  const AccentPreset({
+    required this.id,
+    required this.label,
+    required this.primary,
+    required this.secondary,
+    required this.highlight,
+  });
+
+  static AccentPreset fromId(String? id) {
+    return AccentPreset.values.firstWhere(
+      (p) => p.id == id,
+      orElse: () => AccentPreset.indigo,
+    );
+  }
 }
 
 class AppTheme {
@@ -24,23 +78,39 @@ class AppTheme {
   static const textPrimary = Color(0xFFF8FAFC);
   static const textSecondary = Color(0xFF94A3B8);
 
-  static const primaryGradient = LinearGradient(
-    begin: Alignment.topLeft,
-    end: Alignment.bottomRight,
-    colors: [primary, secondary],
-  );
+  static AccentPreset _activeAccent = AccentPreset.indigo;
 
-  static const brandTextGradient = LinearGradient(
-    colors: [Colors.white, Color(0xFFC7D2FE), cyan],
-  );
+  static AccentPreset get activeAccent => _activeAccent;
+  static void setAccent(AccentPreset preset) => _activeAccent = preset;
 
-  static ThemeData darkTheme() {
+  static Color get accentPrimary => _activeAccent.primary;
+  static Color get accentSecondary => _activeAccent.secondary;
+  static Color get accentHighlight => _activeAccent.highlight;
+
+  static LinearGradient get primaryGradient => LinearGradient(
+        begin: Alignment.topLeft,
+        end: Alignment.bottomRight,
+        colors: [_activeAccent.primary, _activeAccent.secondary],
+      );
+
+  static LinearGradient get brandTextGradient => LinearGradient(
+        colors: [
+          Colors.white,
+          Color.lerp(Colors.white, _activeAccent.primary, 0.35) ?? Colors.white,
+          _activeAccent.highlight,
+        ],
+      );
+
+  static ThemeData darkTheme([AccentPreset? preset]) {
+    if (preset != null) _activeAccent = preset;
+    final pColor = _activeAccent.primary;
+    final sColor = _activeAccent.secondary;
     final base = ThemeData.dark(useMaterial3: true);
     return base.copyWith(
       scaffoldBackgroundColor: bg,
-      colorScheme: const ColorScheme.dark(
-        primary: primary,
-        secondary: secondary,
+      colorScheme: ColorScheme.dark(
+        primary: pColor,
+        secondary: sColor,
         surface: surface,
         error: rose,
       ),
@@ -73,7 +143,7 @@ class AppTheme {
         ),
         focusedBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(16),
-          borderSide: const BorderSide(color: primary, width: 1.8),
+          borderSide: BorderSide(color: pColor, width: 1.8),
         ),
       ),
     );
@@ -151,7 +221,7 @@ class AmbientBackdrop extends StatelessWidget {
               shape: BoxShape.circle,
               gradient: RadialGradient(
                 colors: [
-                  AppTheme.primary.withValues(alpha: 0.22),
+                  AppTheme.accentPrimary.withValues(alpha: 0.23),
                   Colors.transparent,
                 ],
               ),
@@ -168,7 +238,7 @@ class AmbientBackdrop extends StatelessWidget {
               shape: BoxShape.circle,
               gradient: RadialGradient(
                 colors: [
-                  AppTheme.secondary.withValues(alpha: 0.16),
+                  AppTheme.accentSecondary.withValues(alpha: 0.17),
                   Colors.transparent,
                 ],
               ),
@@ -185,7 +255,7 @@ class AmbientBackdrop extends StatelessWidget {
               shape: BoxShape.circle,
               gradient: RadialGradient(
                 colors: [
-                  AppTheme.cyan.withValues(alpha: 0.12),
+                  AppTheme.accentHighlight.withValues(alpha: 0.13),
                   Colors.transparent,
                 ],
               ),

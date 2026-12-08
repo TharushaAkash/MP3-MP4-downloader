@@ -8,6 +8,15 @@ class SettingsView extends StatelessWidget {
 
   const SettingsView({super.key, required this.controller});
 
+  static const _speedOptions = <(String, String)>[
+    ('', 'Unlimited'),
+    ('1M', '1 MB/s'),
+    ('2M', '2 MB/s'),
+    ('5M', '5 MB/s'),
+    ('10M', '10 MB/s'),
+    ('20M', '20 MB/s'),
+  ];
+
   Future<void> _pickFolder(BuildContext context) async {
     final selected = await FilePicker.platform.getDirectoryPath(
       dialogTitle: 'Select Download Folder',
@@ -42,10 +51,200 @@ class SettingsView extends StatelessWidget {
             ),
             const SizedBox(height: 4),
             const Text(
-              'Manage local yt-dlp / FFmpeg binaries, updates & download folder',
+              'Customize accent theme, speed limits, download folder & local yt-dlp engine',
               style: TextStyle(fontSize: 13, color: AppTheme.textSecondary),
             ),
             const SizedBox(height: 18),
+
+            // Custom Glass Accent Theme Card
+            GlassCard(
+              padding: const EdgeInsets.all(18),
+              radius: 22,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Icon(Icons.palette_outlined, size: 19, color: AppTheme.accentHighlight),
+                      const SizedBox(width: 9),
+                      const Text(
+                        'Glass Accent Theme',
+                        style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w800),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  const Text(
+                    'Personalize VeloGrab ambient glow, buttons & navigation highlights',
+                    style: TextStyle(fontSize: 12, color: AppTheme.textSecondary),
+                  ),
+                  const SizedBox(height: 13),
+                  Wrap(
+                    spacing: 10,
+                    runSpacing: 10,
+                    children: AccentPreset.values.map((preset) {
+                      final selected = controller.accentPreset == preset;
+                      return InkWell(
+                        onTap: () => controller.setAccentPreset(preset),
+                        borderRadius: BorderRadius.circular(14),
+                        child: AnimatedContainer(
+                          duration: const Duration(milliseconds: 180),
+                          padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 10),
+                          decoration: BoxDecoration(
+                            color: selected
+                                ? preset.primary.withValues(alpha: 0.20)
+                                : Colors.white.withValues(alpha: 0.04),
+                            borderRadius: BorderRadius.circular(14),
+                            border: Border.all(
+                              color: selected
+                                  ? preset.primary
+                                  : Colors.white.withValues(alpha: 0.10),
+                              width: selected ? 1.5 : 1,
+                            ),
+                            boxShadow: selected
+                                ? [
+                                    BoxShadow(
+                                      color: preset.primary.withValues(alpha: 0.28),
+                                      blurRadius: 14,
+                                    ),
+                                  ]
+                                : null,
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Container(
+                                width: 18,
+                                height: 18,
+                                decoration: BoxDecoration(
+                                  shape: BoxShape.circle,
+                                  gradient: LinearGradient(
+                                    colors: [preset.primary, preset.secondary],
+                                  ),
+                                ),
+                                child: selected
+                                    ? const Icon(Icons.check_rounded, size: 12, color: Colors.white)
+                                    : null,
+                              ),
+                              const SizedBox(width: 8),
+                              Text(
+                                preset.label,
+                                style: TextStyle(
+                                  fontSize: 12.5,
+                                  fontWeight: selected ? FontWeight.w800 : FontWeight.w600,
+                                  color: selected ? Colors.white : AppTheme.textSecondary,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      );
+                    }).toList(),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 14),
+
+            // Download Performance (Concurrency & Speed Limit) Card
+            GlassCard(
+              padding: const EdgeInsets.all(18),
+              radius: 22,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Icon(Icons.speed_rounded, size: 19, color: AppTheme.accentPrimary),
+                      const SizedBox(width: 9),
+                      const Text(
+                        'Download Performance',
+                        style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w800),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 14),
+                  const Text(
+                    'Simultaneous Downloads',
+                    style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: AppTheme.textSecondary),
+                  ),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [1, 2, 3, 4].map((count) {
+                      final selected = controller.maxConcurrentDownloads == count;
+                      return InkWell(
+                        onTap: () => controller.setMaxConcurrentDownloads(count),
+                        borderRadius: BorderRadius.circular(11),
+                        child: AnimatedContainer(
+                          duration: const Duration(milliseconds: 160),
+                          padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 8),
+                          decoration: BoxDecoration(
+                            gradient: selected ? AppTheme.primaryGradient : null,
+                            color: selected ? null : Colors.white.withValues(alpha: 0.04),
+                            borderRadius: BorderRadius.circular(11),
+                            border: Border.all(
+                              color: selected
+                                  ? Colors.transparent
+                                  : Colors.white.withValues(alpha: 0.10),
+                            ),
+                          ),
+                          child: Text(
+                            '$count ${count == 1 ? 'file' : 'files'}',
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: selected ? FontWeight.w800 : FontWeight.w600,
+                              color: selected ? Colors.white : AppTheme.textSecondary,
+                            ),
+                          ),
+                        ),
+                      );
+                    }).toList(),
+                  ),
+                  const SizedBox(height: 16),
+                  const Text(
+                    'Download Speed Limit (per active download)',
+                    style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: AppTheme.textSecondary),
+                  ),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: _speedOptions.map((opt) {
+                      final selected = controller.speedLimit == opt.$1;
+                      return InkWell(
+                        onTap: () => controller.setSpeedLimit(opt.$1),
+                        borderRadius: BorderRadius.circular(11),
+                        child: AnimatedContainer(
+                          duration: const Duration(milliseconds: 160),
+                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                          decoration: BoxDecoration(
+                            gradient: selected ? AppTheme.primaryGradient : null,
+                            color: selected ? null : Colors.white.withValues(alpha: 0.04),
+                            borderRadius: BorderRadius.circular(11),
+                            border: Border.all(
+                              color: selected
+                                  ? Colors.transparent
+                                  : Colors.white.withValues(alpha: 0.10),
+                            ),
+                          ),
+                          child: Text(
+                            opt.$2,
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: selected ? FontWeight.w800 : FontWeight.w600,
+                              color: selected ? Colors.white : AppTheme.textSecondary,
+                            ),
+                          ),
+                        ),
+                      );
+                    }).toList(),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 14),
 
             // Save Location Card
             GlassCard(
@@ -59,7 +258,7 @@ class SettingsView extends StatelessWidget {
                       Icon(Icons.folder_special_rounded, size: 19, color: AppTheme.cyan),
                       SizedBox(width: 9),
                       Text(
-                        'Download Location',
+                        'Default Download Location',
                         style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w800),
                       ),
                     ],
@@ -115,7 +314,7 @@ class SettingsView extends StatelessWidget {
                 children: [
                   Row(
                     children: [
-                      const Icon(Icons.memory_rounded, size: 19, color: AppTheme.primary),
+                      Icon(Icons.memory_rounded, size: 19, color: AppTheme.accentPrimary),
                       const SizedBox(width: 9),
                       Expanded(
                         child: Text(
@@ -243,8 +442,8 @@ class SettingsView extends StatelessWidget {
             GlassCard(
               padding: const EdgeInsets.all(18),
               radius: 22,
-              tintColor: AppTheme.primary.withValues(alpha: 0.11),
-              borderColor: AppTheme.primary.withValues(alpha: 0.25),
+              tintColor: AppTheme.accentPrimary.withValues(alpha: 0.11),
+              borderColor: AppTheme.accentPrimary.withValues(alpha: 0.25),
               child: const Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [

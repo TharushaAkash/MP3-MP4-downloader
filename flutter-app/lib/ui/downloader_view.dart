@@ -22,7 +22,7 @@ class DownloaderView extends StatefulWidget {
   State<DownloaderView> createState() => _DownloaderViewState();
 }
 
-class _DownloaderViewState extends State<DownloaderView> {
+class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObserver {
   final _urlController = TextEditingController();
   String _activeTab = 'Video';
   bool _showErrorDetails = false;
@@ -30,6 +30,8 @@ class _DownloaderViewState extends State<DownloaderView> {
   int _lastSyncedSharedVersion = -1;
   int _selectedPlaylistPresetIndex = 0;
   String? _customVideoSaveDir;
+  String? _detectedClipboardUrl;
+  String? _dismissedClipboardUrl;
 
   static const List<MediaFormat> _playlistPresets = [
     MediaFormat(
@@ -180,8 +182,50 @@ class _DownloaderViewState extends State<DownloaderView> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _syncSharedUrlIfNeeded();
     widget.controller.addListener(_syncSharedUrlIfNeeded);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _checkClipboardForUrl());
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _checkClipboardForUrl();
+    }
+  }
+
+  Future<void> _checkClipboardForUrl() async {
+    try {
+      final data = await Clipboard.getData(Clipboard.kTextPlain);
+      final raw = data?.text?.trim() ?? '';
+      if (raw.isEmpty) return;
+      final match = RegExp(r'https?://[^\s]+', caseSensitive: false).firstMatch(raw);
+      if (match == null) return;
+      final url = match.group(0)!.trim();
+      final uri = Uri.tryParse(url);
+      if (uri == null || uri.host.isEmpty) return;
+
+      final currentTyped = _urlController.text.trim();
+      if (url == currentTyped || url == _dismissedClipboardUrl) return;
+      if (mounted) {
+        setState(() => _detectedClipboardUrl = url);
+      }
+    } catch (_) {}
+  }
+
+  String _clipboardSourceLabel(String url) {
+    final host = (Uri.tryParse(url)?.host ?? '').toLowerCase();
+    if (host.contains('youtube.com') || host == 'youtu.be') {
+      return isYouTubePlaylistUrl(url) ? 'YouTube Playlist' : 'YouTube';
+    }
+    if (host.contains('facebook.com') || host.contains('fb.watch')) return 'Facebook';
+    if (host.contains('instagram.com')) return 'Instagram';
+    if (host.contains('tiktok.com')) return 'TikTok';
+    if (host.contains('twitter.com') || host == 'x.com') return 'X / Twitter';
+    if (host.contains('vimeo.com')) return 'Vimeo';
+    if (host.contains('soundcloud.com')) return 'SoundCloud';
+    return host.replaceFirst(RegExp(r'^www\.'), '');
   }
 
   void _syncSharedUrlIfNeeded() {
@@ -191,6 +235,7 @@ class _DownloaderViewState extends State<DownloaderView> {
       if (_urlController.text != c.currentInputUrl) {
         _urlController.text = c.currentInputUrl;
         _customVideoSaveDir = null;
+        _detectedClipboardUrl = null;
       }
       if (mounted) setState(() {});
     }
@@ -198,6 +243,7 @@ class _DownloaderViewState extends State<DownloaderView> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     widget.controller.removeListener(_syncSharedUrlIfNeeded);
     _urlController.dispose();
     super.dispose();
@@ -485,6 +531,87 @@ class _DownloaderViewState extends State<DownloaderView> {
                 ),
               ),
               const SizedBox(height: 14),
+            ],
+
+            // Smart Clipboard Detection Banner (1-tap Extract when a link is copied)
+            if (_detectedClipboardUrl != null &&
+                _detectedClipboardUrl != _urlController.text.trim() &&
+                !c.extracting) ...[
+              GlassCard(
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+                radius: 18,
+                tintColor: AppTheme.accentPrimary.withValues(alpha: 0.14),
+                borderColor: AppTheme.accentPrimary.withValues(alpha: 0.42),
+                child: Row(
+                  children: [
+                    Container(
+                      width: 34,
+                      height: 34,
+                      decoration: BoxDecoration(
+                        gradient: AppTheme.primaryGradient,
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: const Icon(Icons.content_paste_go_rounded, size: 18, color: Colors.white),
+                    ),
+                    const SizedBox(width: 11),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            '${_clipboardSourceLabel(_detectedClipboardUrl!)} link copied in clipboard',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w800,
+                              color: Colors.white,
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            _detectedClipboardUrl!,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontSize: 11.5, color: AppTheme.textSecondary),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    FilledButton(
+                      onPressed: () {
+                        final target = _detectedClipboardUrl!;
+                        setState(() {
+                          _dismissedClipboardUrl = target;
+                          _detectedClipboardUrl = null;
+                        });
+                        _triggerExtract(target);
+                      },
+                      style: FilledButton.styleFrom(
+                        backgroundColor: AppTheme.accentPrimary,
+                        foregroundColor: Colors.white,
+                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                      ),
+                      child: const Text('Extract', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800)),
+                    ),
+                    const SizedBox(width: 4),
+                    IconButton(
+                      tooltip: 'Dismiss',
+                      constraints: const BoxConstraints(minWidth: 30, minHeight: 30),
+                      padding: const EdgeInsets.all(4),
+                      onPressed: () {
+                        setState(() {
+                          _dismissedClipboardUrl = _detectedClipboardUrl;
+                          _detectedClipboardUrl = null;
+                        });
+                      },
+                      icon: const Icon(Icons.close_rounded, size: 17, color: AppTheme.textSecondary),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 12),
             ],
 
             // Modern Frosted Glass Search Dock

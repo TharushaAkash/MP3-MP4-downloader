@@ -29,6 +29,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.util.concurrent.atomic.AtomicInteger
 
 class MainActivity : FlutterActivity() {
     companion object {
@@ -47,6 +48,9 @@ class MainActivity : FlutterActivity() {
     private var initialized = false
     private var sharedText: String? = null
     private var pendingSnifferResult: MethodChannel.Result? = null
+    private val activeDownloadsCount = AtomicInteger(0)
+    @Volatile
+    private var lastProgressNotifMs = 0L
 
     override fun onCreate(savedInstanceState: android.os.Bundle?) {
         super.onCreate(savedInstanceState)
@@ -107,6 +111,32 @@ class MainActivity : FlutterActivity() {
                 .build()
 
             nm.notify((System.currentTimeMillis() % 100000).toInt(), notification)
+        } catch (_: Throwable) {}
+    }
+
+    private fun updateForegroundProgress(title: String, subtext: String, progress: Int, indeterminate: Boolean) {
+        try {
+            val svcIntent = Intent(this, DownloadForegroundService::class.java).apply {
+                action = DownloadForegroundService.ACTION_UPDATE
+                putExtra(DownloadForegroundService.EXTRA_TITLE, title)
+                putExtra(DownloadForegroundService.EXTRA_SUBTEXT, subtext)
+                putExtra(DownloadForegroundService.EXTRA_PROGRESS, progress)
+                putExtra(DownloadForegroundService.EXTRA_INDETERMINATE, indeterminate)
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                startForegroundService(svcIntent)
+            } else {
+                startService(svcIntent)
+            }
+        } catch (_: Throwable) {}
+    }
+
+    private fun stopForegroundProgress() {
+        try {
+            val svcIntent = Intent(this, DownloadForegroundService::class.java).apply {
+                action = DownloadForegroundService.ACTION_STOP
+            }
+            startService(svcIntent)
         } catch (_: Throwable) {}
     }
 
@@ -345,6 +375,7 @@ class MainActivity : FlutterActivity() {
                     "download" -> {
                         val processId = call.argument<String>("processId") ?: "dl_${System.currentTimeMillis()}"
                         val url = call.argument<String>("url") ?: ""
+                        val title = call.argument<String>("title") ?: "Downloading media"
                         val outputDir = call.argument<String>("outputDir")
                         val fileName = call.argument<String>("fileName") ?: "media_${System.currentTimeMillis()}"
                         val formatSelector = call.argument<String>("formatSelector") ?: "best"
@@ -354,6 +385,7 @@ class MainActivity : FlutterActivity() {
                         val mergeMp4 = call.argument<Boolean>("mergeMp4") ?: false
                         val referer = call.argument<String>("referer")
                         val userAgent = call.argument<String>("userAgent")
+                        val speedLimit = call.argument<String>("speedLimit")
 
                         if (url.isBlank()) {
                             result.error("INVALID_URL", "URL is required", null)
@@ -361,6 +393,10 @@ class MainActivity : FlutterActivity() {
                         }
 
                         scope.launch {
+                            activeDownloadsCount.incrementAndGet()
+                            mainHandler.post {
+                                updateForegroundProgress("Downloading • $title", "Connecting...", 0, true)
+                            }
                             try {
                                 ensureInitialized()
                                 val dir = resolveDownloadDir(outputDir)
@@ -373,6 +409,7 @@ class MainActivity : FlutterActivity() {
                                     addOption("--newline")
                                     addOption("-N", "4")
                                     addOption("--socket-timeout", "20")
+                                    if (!speedLimit.isNullOrBlank()) addOption("--limit-rate", speedLimit)
                                     if (!referer.isNullOrBlank()) addOption("--referer", referer)
                                     if (!userAgent.isNullOrBlank()) addOption("--user-agent", userAgent)
                                     if (isMp3) {
@@ -393,6 +430,20 @@ class MainActivity : FlutterActivity() {
                                 }
 
                                 val response = YoutubeDL.getInstance().execute(request, processId) { progress, etaInSeconds, line ->
+                                    val now = System.currentTimeMillis()
+                                    if (now - lastProgressNotifMs >= 450L) {
+                                        lastProgressNotifMs = now
+                                        val pct = progress.toInt().coerceIn(0, 100)
+                                        val speedRegex = Regex("""at\s+([^\s]+/s)""")
+                                        val speedStr = speedRegex.find(line ?: "")?.groupValues?.getOrNull(1) ?: ""
+                                        val etaStr = if (etaInSeconds >= 0) "${etaInSeconds}s left" else ""
+                                        val parts = listOf("$pct%", speedStr, etaStr).filter { it.isNotBlank() }
+                                        val activeCnt = activeDownloadsCount.get()
+                                        val notifTitle = if (activeCnt > 1) "Downloading ($activeCnt active) • $title" else title
+                                        mainHandler.post {
+                                            updateForegroundProgress(notifTitle, parts.joinToString(" • "), pct, false)
+                                        }
+                                    }
                                     mainHandler.post {
                                         progressSink?.success(
                                             mapOf(
@@ -435,6 +486,11 @@ class MainActivity : FlutterActivity() {
                             } catch (e: Throwable) {
                                 withContext(Dispatchers.Main) {
                                     result.error("DOWNLOAD_FAILED", e.message ?: e.toString(), null)
+                                }
+                            } finally {
+                                if (activeDownloadsCount.decrementAndGet() <= 0) {
+                                    activeDownloadsCount.set(0)
+                                    mainHandler.post { stopForegroundProgress() }
                                 }
                             }
                         }

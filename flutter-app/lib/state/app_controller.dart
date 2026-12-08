@@ -6,11 +6,15 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../models/media_info.dart';
 import '../services/format_parser.dart';
 import '../services/media_engine.dart';
+import '../services/update_checker.dart';
+import '../ui/app_theme.dart';
 
 class AppController extends ChangeNotifier {
   static const _historyKey = 'download_history_v1';
   static const _downloadDirKey = 'custom_download_dir_v1';
-  static const int _maxConcurrentDownloads = 2;
+  static const _maxConcurrentKey = 'max_concurrent_downloads_v1';
+  static const _speedLimitKey = 'download_speed_limit_v1';
+  static const _accentPresetKey = 'accent_preset_v1';
 
   final MediaEngine _engine = createMediaEngine();
   final _completedController = StreamController<DownloadTask>.broadcast();
@@ -30,7 +34,17 @@ class AppController extends ChangeNotifier {
   bool updatingYtDlp = false;
   String? updateMessage;
 
+  // App Release Update Checker state
+  AppUpdateInfo? appUpdateInfo;
+  bool checkingAppUpdate = false;
+  String? appUpdateError;
+
+  // User preferences
   String customDownloadDir = '';
+  int maxConcurrentDownloads = 2; // 1..4
+  String speedLimit = ''; // '' = Unlimited, else '1M', '2M', '5M', '10M', '20M'
+  AccentPreset accentPreset = AccentPreset.indigo;
+
   String currentInputUrl = '';
   int sharedUrlVersion = 0;
 
@@ -86,6 +100,9 @@ class AppController extends ChangeNotifier {
     if (shared != null && shared.trim().isNotEmpty) {
       _handleIncomingSharedText(shared);
     }
+
+    // Silent background check for newer GitHub releases
+    unawaited(checkForAppUpdate(silent: true));
   }
 
   /// Refreshes the Home / Extract tab:
@@ -148,6 +165,10 @@ class AppController extends ChangeNotifier {
     try {
       final prefs = await SharedPreferences.getInstance();
       customDownloadDir = prefs.getString(_downloadDirKey) ?? '';
+      maxConcurrentDownloads = (prefs.getInt(_maxConcurrentKey) ?? 2).clamp(1, 4);
+      speedLimit = prefs.getString(_speedLimitKey) ?? '';
+      accentPreset = AccentPreset.fromId(prefs.getString(_accentPresetKey));
+      AppTheme.setAccent(accentPreset);
 
       final rawHistory = prefs.getString(_historyKey);
       if (rawHistory != null && rawHistory.isNotEmpty) {
@@ -180,6 +201,62 @@ class AppController extends ChangeNotifier {
         await prefs.setString(_downloadDirKey, customDownloadDir);
       }
     } catch (_) {}
+  }
+
+  Future<void> setMaxConcurrentDownloads(int count) async {
+    final clamped = count.clamp(1, 4);
+    if (maxConcurrentDownloads == clamped) return;
+    maxConcurrentDownloads = clamped;
+    notifyListeners();
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setInt(_maxConcurrentKey, clamped);
+    } catch (_) {}
+    _pumpQueue();
+  }
+
+  Future<void> setSpeedLimit(String limit) async {
+    speedLimit = limit.trim();
+    notifyListeners();
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      if (speedLimit.isEmpty) {
+        await prefs.remove(_speedLimitKey);
+      } else {
+        await prefs.setString(_speedLimitKey, speedLimit);
+      }
+    } catch (_) {}
+  }
+
+  Future<void> setAccentPreset(AccentPreset preset) async {
+    accentPreset = preset;
+    AppTheme.setAccent(preset);
+    notifyListeners();
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_accentPresetKey, preset.id);
+    } catch (_) {}
+  }
+
+  Future<AppUpdateInfo?> checkForAppUpdate({bool silent = false}) async {
+    if (checkingAppUpdate) return appUpdateInfo;
+    checkingAppUpdate = true;
+    if (!silent) appUpdateError = null;
+    notifyListeners();
+    try {
+      final info = await UpdateChecker.checkForUpdate();
+      appUpdateInfo = info;
+      appUpdateError = null;
+      return info;
+    } catch (e) {
+      if (!silent) {
+        appUpdateError = e.toString().replaceFirst('Exception: ', '');
+      }
+      return null;
+    } finally {
+      checkingAppUpdate = false;
+      notifyListeners();
+    }
   }
 
   Future<void> installMissingTools() async {
@@ -388,7 +465,7 @@ class AppController extends ChangeNotifier {
   }
 
   void _pumpQueue() {
-    while (_runningTaskIds.length < _maxConcurrentDownloads) {
+    while (_runningTaskIds.length < maxConcurrentDownloads) {
       final nextIdx = downloads.indexWhere(
         (t) => t.status == DownloadStatus.queued && !_runningTaskIds.contains(t.id),
       );
@@ -460,6 +537,7 @@ class AppController extends ChangeNotifier {
         format: format,
         outputDir: dir,
         customFileName: task.fileName.isNotEmpty ? task.fileName : sanitizeFileName(task.title),
+        speedLimit: speedLimit.isNotEmpty ? speedLimit : null,
       );
 
       if (task.status == DownloadStatus.cancelled || task.status == DownloadStatus.paused) {

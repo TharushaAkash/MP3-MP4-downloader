@@ -3,6 +3,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:media_downloader/models/media_info.dart';
 import 'package:media_downloader/services/format_parser.dart';
 import 'package:media_downloader/services/smart_web_extractor.dart';
+import 'package:media_downloader/services/update_checker.dart';
+import 'package:media_downloader/ui/app_theme.dart';
 
 void main() {
   test('parseYtDlpJson extracts video, audio, undefined codecs, and download sizes cleanly', () {
@@ -190,5 +192,17 @@ void main() {
     expect(variants[2].url, 'https://video-a.xhcdn.com/key=ghi/1080p.av1.mp4.m3u8');
     expect(variants[3].width, 3840);
     expect(variants[3].bandwidthBps, 7091209);
+  });
+
+  test('compareSemVer and AccentPreset handle version checks and theme persistence cleanly', () {
+    expect(compareSemVer('v1.1.0', '1.0.0'), greaterThan(0));
+    expect(compareSemVer('v2.0.0', '1.9.9'), greaterThan(0));
+    expect(compareSemVer('v1.0.0', '1.0.0'), equals(0));
+    expect(compareSemVer('1.0.0', 'v1.0.1'), lessThan(0));
+
+    expect(AccentPreset.fromId('emerald'), AccentPreset.emerald);
+    expect(AccentPreset.fromId('rose'), AccentPreset.rose);
+    expect(AccentPreset.fromId('amber'), AccentPreset.amber);
+    expect(AccentPreset.fromId('unknown_value'), AccentPreset.indigo);
   });
 }

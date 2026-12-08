@@ -107,6 +107,7 @@ class _HomeShellState extends State<HomeShell> {
       listenable: widget.controller,
       builder: (context, _) {
         final activeCount = widget.controller.activeDownloadCount;
+        final hasAppUpdate = widget.controller.appUpdateInfo?.hasUpdate == true;
         final isWide = MediaQuery.of(context).size.width >= 760;
 
         final pages = [
@@ -116,7 +117,7 @@ class _HomeShellState extends State<HomeShell> {
           ),
           DownloadsView(controller: widget.controller),
           SettingsView(controller: widget.controller),
-          const AboutView(),
+          AboutView(controller: widget.controller),
         ];
 
         final pageBody = IndexedStack(
@@ -216,6 +217,7 @@ class _HomeShellState extends State<HomeShell> {
                             _SidebarNavItem(
                               icon: Icons.info_outline_rounded,
                               label: 'About',
+                              badgeCount: hasAppUpdate ? 1 : 0,
                               selected: _selectedIndex == 3,
                               onTap: () => setState(() => _selectedIndex = 3),
                             ),
@@ -327,6 +329,7 @@ class _HomeShellState extends State<HomeShell> {
                           child: _FloatingNavPill(
                             icon: Icons.info_outline_rounded,
                             label: 'About',
+                            badgeCount: hasAppUpdate ? 1 : 0,
                             selected: _selectedIndex == 3,
                             onTap: () => setState(() => _selectedIndex = 3),
                           ),

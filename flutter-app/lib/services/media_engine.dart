@@ -29,6 +29,7 @@ abstract class MediaEngine {
     required MediaFormat format,
     required String outputDir,
     String? customFileName,
+    String? speedLimit,
   });
 
   Future<void> cancelDownload(String processId);

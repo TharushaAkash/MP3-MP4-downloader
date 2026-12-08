@@ -312,6 +312,7 @@ class DesktopMediaEngine implements MediaEngine {
     required MediaFormat format,
     required String outputDir,
     String? customFileName,
+    String? speedLimit,
   }) async {
     _ytDlpPath ??= await _findExecutable('yt-dlp');
     _ffmpegPath ??= await _findExecutable('ffmpeg');
@@ -343,6 +344,10 @@ class DesktopMediaEngine implements MediaEngine {
       '4',
       '--http-chunk-size',
       '10M',
+      if (speedLimit != null && speedLimit.trim().isNotEmpty) ...[
+        '--limit-rate',
+        speedLimit.trim(),
+      ],
     ];
 
     if (format.isMp3) {

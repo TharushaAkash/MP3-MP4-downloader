@@ -32,11 +32,16 @@ class _VeloGrabAppState extends State<VeloGrabApp> {
 
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
-      title: 'VeloGrab — MP3 & MP4 Downloader',
-      debugShowCheckedModeBanner: false,
-      theme: AppTheme.darkTheme(),
-      home: SplashScreen(controller: _controller),
+    return ListenableBuilder(
+      listenable: _controller,
+      builder: (context, _) {
+        return MaterialApp(
+          title: 'VeloGrab — MP3 & MP4 Downloader',
+          debugShowCheckedModeBanner: false,
+          theme: AppTheme.darkTheme(_controller.accentPreset),
+          home: SplashScreen(controller: _controller),
+        );
+      },
     );
   }
 }

@@ -213,6 +213,7 @@ class AndroidMediaEngine implements MediaEngine {
     required MediaFormat format,
     required String outputDir,
     String? customFileName,
+    String? speedLimit,
   }) async {
     final fileName = (customFileName != null && customFileName.trim().isNotEmpty)
         ? customFileName.trim()
@@ -223,6 +224,7 @@ class AndroidMediaEngine implements MediaEngine {
     final res = await _methodChannel.invokeMapMethod<String, dynamic>('download', {
       'processId': processId,
       'url': targetUrl,
+      'title': media.title,
       'outputDir': outputDir,
       'fileName': fileName,
       'formatSelector': format.formatSelector,
@@ -232,6 +234,7 @@ class AndroidMediaEngine implements MediaEngine {
       'remuxMp4': format.isHls,
       'referer': media.referer ?? '',
       'userAgent': media.userAgent ?? '',
+      'speedLimit': speedLimit ?? '',
     });
 
     return DownloadResult(

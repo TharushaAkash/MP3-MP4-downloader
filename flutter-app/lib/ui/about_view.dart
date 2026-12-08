@@ -1,10 +1,13 @@
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
+import '../state/app_controller.dart';
 import 'app_theme.dart';
 
 class AboutView extends StatelessWidget {
-  const AboutView({super.key});
+  final AppController controller;
+
+  const AboutView({super.key, required this.controller});
 
   Future<void> _openUrl(BuildContext context, String url) async {
     final uri = Uri.tryParse(url);
@@ -27,6 +30,9 @@ class AboutView extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final updateInfo = controller.appUpdateInfo;
+    final hasUpdate = updateInfo?.hasUpdate == true;
+
     return Align(
       alignment: Alignment.topCenter,
       child: ConstrainedBox(
@@ -48,7 +54,7 @@ class AboutView extends StatelessWidget {
             ),
             const SizedBox(height: 4),
             const Text(
-              'App version, developer details & project links',
+              'App version, GitHub updates & developer details',
               style: TextStyle(fontSize: 13, color: AppTheme.textSecondary),
             ),
             const SizedBox(height: 18),
@@ -57,7 +63,7 @@ class AboutView extends StatelessWidget {
             GlassCard(
               padding: const EdgeInsets.all(22),
               radius: 24,
-              borderColor: AppTheme.primary.withValues(alpha: 0.30),
+              borderColor: AppTheme.accentPrimary.withValues(alpha: 0.30),
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.center,
                 children: [
@@ -68,7 +74,7 @@ class AboutView extends StatelessWidget {
                       borderRadius: BorderRadius.circular(20),
                       boxShadow: [
                         BoxShadow(
-                          color: AppTheme.primary.withValues(alpha: 0.45),
+                          color: AppTheme.accentPrimary.withValues(alpha: 0.45),
                           blurRadius: 22,
                         ),
                       ],
@@ -130,6 +136,134 @@ class AboutView extends StatelessWidget {
             ),
             const SizedBox(height: 14),
 
+            // In-App Update Checker (GitHub Releases)
+            GlassCard(
+              padding: const EdgeInsets.all(20),
+              radius: 24,
+              tintColor: hasUpdate ? AppTheme.emerald.withValues(alpha: 0.11) : null,
+              borderColor: hasUpdate ? AppTheme.emerald.withValues(alpha: 0.40) : null,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Icon(
+                        hasUpdate ? Icons.new_releases_rounded : Icons.system_update_rounded,
+                        size: 20,
+                        color: hasUpdate ? AppTheme.emerald : AppTheme.accentHighlight,
+                      ),
+                      const SizedBox(width: 9),
+                      const Expanded(
+                        child: Text(
+                          'App Updates (GitHub Releases)',
+                          style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w800),
+                        ),
+                      ),
+                      if (updateInfo != null)
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3.5),
+                          decoration: BoxDecoration(
+                            color: (hasUpdate ? AppTheme.emerald : AppTheme.accentPrimary)
+                                .withValues(alpha: 0.16),
+                            borderRadius: BorderRadius.circular(99),
+                          ),
+                          child: Text(
+                            hasUpdate ? 'v${updateInfo.latestVersion} available' : 'Up to date',
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w800,
+                              color: hasUpdate ? AppTheme.emerald : AppTheme.accentHighlight,
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    hasUpdate
+                        ? 'A newer version (${updateInfo!.releaseName.isNotEmpty ? updateInfo.releaseName : 'v${updateInfo.latestVersion}'}) is ready to download from GitHub.'
+                        : 'Current version: v${AppMeta.appVersion}. Check GitHub Releases anytime for new features and fixes.',
+                    style: const TextStyle(fontSize: 12.5, color: AppTheme.textSecondary, height: 1.45),
+                  ),
+                  if (hasUpdate && updateInfo!.releaseNotes.isNotEmpty) ...[
+                    const SizedBox(height: 10),
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(11),
+                      decoration: BoxDecoration(
+                        color: Colors.black.withValues(alpha: 0.30),
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
+                      ),
+                      child: Text(
+                        updateInfo.releaseNotes,
+                        style: const TextStyle(fontSize: 12, color: AppTheme.textPrimary, height: 1.4),
+                      ),
+                    ),
+                  ],
+                  if (controller.appUpdateError != null) ...[
+                    const SizedBox(height: 8),
+                    Text(
+                      'Could not check updates: ${controller.appUpdateError}',
+                      style: const TextStyle(fontSize: 12, color: AppTheme.rose),
+                    ),
+                  ],
+                  const SizedBox(height: 14),
+                  Wrap(
+                    spacing: 10,
+                    runSpacing: 10,
+                    children: [
+                      if (hasUpdate && updateInfo != null)
+                        FilledButton.icon(
+                          onPressed: () => _openUrl(context, updateInfo.releaseUrl),
+                          style: FilledButton.styleFrom(
+                            backgroundColor: AppTheme.emerald,
+                            foregroundColor: Colors.black,
+                          ),
+                          icon: const Icon(Icons.download_rounded, size: 18),
+                          label: Text(
+                            'Download v${updateInfo.latestVersion}',
+                            style: const TextStyle(fontWeight: FontWeight.w800),
+                          ),
+                        ),
+                      OutlinedButton.icon(
+                        onPressed: controller.checkingAppUpdate
+                            ? null
+                            : () async {
+                                final messenger = ScaffoldMessenger.of(context);
+                                final res = await controller.checkForAppUpdate(silent: false);
+                                if (res != null && context.mounted) {
+                                  messenger.showSnackBar(
+                                    SnackBar(
+                                      behavior: SnackBarBehavior.floating,
+                                      content: Text(
+                                        res.hasUpdate
+                                            ? 'New version v${res.latestVersion} available!'
+                                            : 'You are on the latest version (v${res.currentVersion}).',
+                                      ),
+                                    ),
+                                  );
+                                }
+                              },
+                        icon: controller.checkingAppUpdate
+                            ? const SizedBox(
+                                width: 15,
+                                height: 15,
+                                child: CircularProgressIndicator(strokeWidth: 2),
+                              )
+                            : const Icon(Icons.refresh_rounded, size: 17),
+                        label: Text(
+                          controller.checkingAppUpdate ? 'Checking...' : 'Check for Updates',
+                          style: const TextStyle(fontWeight: FontWeight.w700),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 14),
+
             // Developer Profile Card with GitHub Link
             GlassCard(
               padding: const EdgeInsets.all(20),
@@ -137,11 +271,11 @@ class AboutView extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Row(
+                  Row(
                     children: [
-                      Icon(Icons.code_rounded, size: 19, color: AppTheme.cyan),
-                      SizedBox(width: 9),
-                      Text(
+                      Icon(Icons.code_rounded, size: 19, color: AppTheme.accentHighlight),
+                      const SizedBox(width: 9),
+                      const Text(
                         'Developer',
                         style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w800),
                       ),
@@ -158,7 +292,7 @@ class AboutView extends StatelessWidget {
                           shape: BoxShape.circle,
                           boxShadow: [
                             BoxShadow(
-                              color: AppTheme.primary.withValues(alpha: 0.35),
+                              color: AppTheme.accentPrimary.withValues(alpha: 0.35),
                               blurRadius: 16,
                             ),
                           ],
@@ -204,7 +338,7 @@ class AboutView extends StatelessWidget {
                           borderRadius: BorderRadius.circular(13),
                           boxShadow: [
                             BoxShadow(
-                              color: AppTheme.primary.withValues(alpha: 0.32),
+                              color: AppTheme.accentPrimary.withValues(alpha: 0.32),
                               blurRadius: 14,
                               offset: const Offset(0, 4),
                             ),
@@ -231,7 +365,7 @@ class AboutView extends StatelessWidget {
                         style: OutlinedButton.styleFrom(
                           padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 12),
                         ),
-                        icon: const Icon(Icons.open_in_new_rounded, size: 17, color: AppTheme.cyan),
+                        icon: Icon(Icons.open_in_new_rounded, size: 17, color: AppTheme.accentHighlight),
                         label: const Text(
                           'View Project Repository',
                           style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
@@ -251,11 +385,11 @@ class AboutView extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Row(
+                  Row(
                     children: [
-                      Icon(Icons.info_outline_rounded, size: 19, color: AppTheme.secondary),
-                      SizedBox(width: 9),
-                      Text(
+                      Icon(Icons.info_outline_rounded, size: 19, color: AppTheme.accentSecondary),
+                      const SizedBox(width: 9),
+                      const Text(
                         'Application Details',
                         style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w800),
                       ),
