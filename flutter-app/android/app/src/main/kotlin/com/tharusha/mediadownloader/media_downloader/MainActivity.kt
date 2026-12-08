@@ -1,0 +1,298 @@
+package com.tharusha.mediadownloader.media_downloader
+
+import android.content.Intent
+import android.media.MediaScannerConnection
+import android.os.Build
+import android.os.Environment
+import android.os.Handler
+import android.os.Looper
+import com.yausername.aria2c.Aria2c
+import com.yausername.ffmpeg.FFmpeg
+import com.yausername.youtubedl_android.YoutubeDL
+import com.yausername.youtubedl_android.YoutubeDLRequest
+import io.flutter.embedding.android.FlutterActivity
+import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.EventChannel
+import io.flutter.plugin.common.MethodChannel
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+
+class MainActivity : FlutterActivity() {
+    companion object {
+        private const val METHOD_CHANNEL = "com.tharusha.mediadownloader/ytdlp"
+        private const val PROGRESS_CHANNEL = "com.tharusha.mediadownloader/progress"
+    }
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var progressSink: EventChannel.EventSink? = null
+    @Volatile
+    private var initialized = false
+    private var sharedText: String? = null
+
+    override fun onCreate(savedInstanceState: android.os.Bundle?) {
+        super.onCreate(savedInstanceState)
+        handleShareIntent(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        handleShareIntent(intent)
+    }
+
+    private fun handleShareIntent(intent: Intent?) {
+        if (intent?.action == Intent.ACTION_SEND && intent.type == "text/plain") {
+            sharedText = intent.getStringExtra(Intent.EXTRA_TEXT)
+        }
+    }
+
+    private fun ensureInitialized() {
+        if (initialized) return
+        synchronized(this) {
+            if (initialized) return
+            YoutubeDL.getInstance().init(applicationContext)
+            try {
+                FFmpeg.getInstance().init(applicationContext)
+            } catch (_: Throwable) {
+                // Non-fatal if FFmpeg init already ran
+            }
+            try {
+                Aria2c.getInstance().init(applicationContext)
+            } catch (_: Throwable) {
+                // Non-fatal if Aria2c init already ran
+            }
+            initialized = true
+        }
+    }
+
+    private fun resolveDownloadDir(customDir: String?): File {
+        if (!customDir.isNullOrBlank()) {
+            val dir = File(customDir)
+            if (dir.exists() || dir.mkdirs()) return dir
+        }
+        val publicDownloads = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+        val target = File(publicDownloads, "MediaDownloader")
+        if (target.exists() || target.mkdirs()) {
+            return target
+        }
+        val appDownloads = getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: filesDir
+        if (!appDownloads.exists()) appDownloads.mkdirs()
+        return appDownloads
+    }
+
+    override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
+        super.configureFlutterEngine(flutterEngine)
+
+        EventChannel(flutterEngine.dartExecutor.binaryMessenger, PROGRESS_CHANNEL)
+            .setStreamHandler(object : EventChannel.StreamHandler {
+                override fun onListen(arguments: Any?, events: EventChannel.EventSink?) {
+                    progressSink = events
+                }
+
+                override fun onCancel(arguments: Any?) {
+                    progressSink = null
+                }
+            })
+
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, METHOD_CHANNEL)
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "getSharedText" -> {
+                        val text = sharedText
+                        sharedText = null
+                        result.success(text)
+                    }
+
+                    "init" -> {
+                        scope.launch {
+                            try {
+                                ensureInitialized()
+                                val ver = YoutubeDL.getInstance().version(applicationContext) ?: "bundled"
+                                val defaultDir = resolveDownloadDir(null).absolutePath
+                                withContext(Dispatchers.Main) {
+                                    result.success(
+                                        mapOf(
+                                            "ready" to true,
+                                            "version" to ver,
+                                            "ffmpeg" to true,
+                                            "defaultDir" to defaultDir,
+                                        )
+                                    )
+                                }
+                            } catch (e: Throwable) {
+                                withContext(Dispatchers.Main) {
+                                    result.error("INIT_FAILED", e.message ?: e.toString(), null)
+                                }
+                            }
+                        }
+                    }
+
+                    "updateYtDlp" -> {
+                        scope.launch {
+                            try {
+                                ensureInitialized()
+                                val status = YoutubeDL.getInstance().updateYoutubeDL(
+                                    applicationContext,
+                                    YoutubeDL.UpdateChannel.STABLE
+                                )
+                                val ver = YoutubeDL.getInstance().version(applicationContext) ?: "updated"
+                                withContext(Dispatchers.Main) {
+                                    result.success(
+                                        mapOf(
+                                            "status" to (status?.name ?: "DONE"),
+                                            "version" to ver,
+                                        )
+                                    )
+                                }
+                            } catch (e: Throwable) {
+                                withContext(Dispatchers.Main) {
+                                    result.error("UPDATE_FAILED", e.message ?: e.toString(), null)
+                                }
+                            }
+                        }
+                    }
+
+                    "extractInfo" -> {
+                        val url = call.argument<String>("url")
+                        if (url.isNullOrBlank()) {
+                            result.error("INVALID_URL", "URL is required", null)
+                            return@setMethodCallHandler
+                        }
+                        scope.launch {
+                            try {
+                                ensureInitialized()
+                                val request = YoutubeDLRequest(url).apply {
+                                    addOption("--no-playlist")
+                                    addOption("--skip-download")
+                                    addOption("--no-warnings")
+                                    addOption("--socket-timeout", "15")
+                                    addOption("-J")
+                                }
+                                val response = YoutubeDL.getInstance().execute(request, null, null)
+                                withContext(Dispatchers.Main) {
+                                    result.success(response.out)
+                                }
+                            } catch (e: Throwable) {
+                                withContext(Dispatchers.Main) {
+                                    result.error("EXTRACT_FAILED", e.message ?: e.toString(), null)
+                                }
+                            }
+                        }
+                    }
+
+                    "download" -> {
+                        val processId = call.argument<String>("processId") ?: "dl_${System.currentTimeMillis()}"
+                        val url = call.argument<String>("url") ?: ""
+                        val outputDir = call.argument<String>("outputDir")
+                        val fileName = call.argument<String>("fileName") ?: "media_${System.currentTimeMillis()}"
+                        val formatSelector = call.argument<String>("formatSelector") ?: "best"
+                        val isMp3 = call.argument<Boolean>("isMp3") ?: false
+                        val mp3Bitrate = call.argument<Int>("mp3Bitrate") ?: 192
+                        val remuxMp4 = call.argument<Boolean>("remuxMp4") ?: false
+                        val mergeMp4 = call.argument<Boolean>("mergeMp4") ?: false
+
+                        if (url.isBlank()) {
+                            result.error("INVALID_URL", "URL is required", null)
+                            return@setMethodCallHandler
+                        }
+
+                        scope.launch {
+                            try {
+                                ensureInitialized()
+                                val dir = resolveDownloadDir(outputDir)
+                                val outputTemplate = File(dir, "$fileName.%(ext)s").absolutePath
+
+                                val request = YoutubeDLRequest(url).apply {
+                                    addOption("--no-playlist")
+                                    addOption("--no-mtime")
+                                    addOption("--newline")
+                                    addOption("-N", "4")
+                                    addOption("--socket-timeout", "20")
+                                    if (isMp3) {
+                                        addOption("-f", "bestaudio/best")
+                                        addOption("-x")
+                                        addOption("--audio-format", "mp3")
+                                        addOption("--audio-quality", "${mp3Bitrate}K")
+                                    } else {
+                                        addOption("-f", formatSelector)
+                                        if (mergeMp4) {
+                                            addOption("--merge-output-format", "mp4")
+                                        } else if (remuxMp4) {
+                                            addOption("--remux-video", "mp4")
+                                        }
+                                    }
+                                    addOption("-o", outputTemplate)
+                                    addOption("--print", "after_move:filepath")
+                                }
+
+                                val response = YoutubeDL.getInstance().execute(request, processId) { progress, etaInSeconds, line ->
+                                    mainHandler.post {
+                                        progressSink?.success(
+                                            mapOf(
+                                                "processId" to processId,
+                                                "progress" to progress.toDouble(),
+                                                "eta" to etaInSeconds,
+                                                "line" to (line ?: ""),
+                                            )
+                                        )
+                                    }
+                                }
+
+                                val finalPath = response.out
+                                    .lines()
+                                    .map { it.trim() }
+                                    .lastOrNull { it.isNotEmpty() && File(it).exists() }
+                                    ?: dir.listFiles()
+                                        ?.filter { it.name.startsWith(fileName) }
+                                        ?.maxByOrNull { it.lastModified() }
+                                        ?.absolutePath
+                                    ?: outputTemplate
+
+                                if (File(finalPath).exists()) {
+                                    MediaScannerConnection.scanFile(
+                                        applicationContext,
+                                        arrayOf(finalPath),
+                                        null,
+                                        null
+                                    )
+                                }
+
+                                withContext(Dispatchers.Main) {
+                                    result.success(
+                                        mapOf(
+                                            "filePath" to finalPath,
+                                            "fileSize" to (if (File(finalPath).exists()) File(finalPath).length() else 0L),
+                                        )
+                                    )
+                                }
+                            } catch (e: Throwable) {
+                                withContext(Dispatchers.Main) {
+                                    result.error("DOWNLOAD_FAILED", e.message ?: e.toString(), null)
+                                }
+                            }
+                        }
+                    }
+
+                    "cancel" -> {
+                        val processId = call.argument<String>("processId")
+                        if (!processId.isNullOrBlank()) {
+                            YoutubeDL.getInstance().destroyProcessById(processId)
+                        }
+                        result.success(true)
+                    }
+
+                    else -> result.notImplemented()
+                }
+            }
+    }
+
+    override fun onDestroy() {
+        scope.cancel()
+        super.onDestroy()
+    }
+}

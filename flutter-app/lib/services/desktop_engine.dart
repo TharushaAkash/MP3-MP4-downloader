@@ -1,0 +1,442 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'package:archive/archive.dart';
+import 'package:http/http.dart' as http;
+import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
+import '../models/media_info.dart';
+import 'format_parser.dart';
+import 'media_engine.dart';
+
+class DesktopMediaEngine implements MediaEngine {
+  final _progressController = StreamController<DownloadProgressEvent>.broadcast();
+  final Map<String, Process> _activeProcesses = {};
+  final Map<String, ({MediaInfo info, DateTime expiresAt})> _cache = {};
+
+  String? _binDir;
+  String? _ytDlpPath;
+  String? _ffmpegPath;
+  String? _denoPath;
+
+  @override
+  Stream<DownloadProgressEvent> get progressStream => _progressController.stream;
+
+  String get _exeSuffix => Platform.isWindows ? '.exe' : '';
+
+  Future<String> _ensureBinDir() async {
+    if (_binDir != null) return _binDir!;
+    final supportDir = await getApplicationSupportDirectory();
+    final dir = Directory(p.join(supportDir.path, 'bin'));
+    if (!await dir.exists()) {
+      await dir.create(recursive: true);
+    }
+    _binDir = dir.path;
+    return dir.path;
+  }
+
+  Future<String> _defaultDownloadDir() async {
+    final dlDir = await getDownloadsDirectory();
+    if (dlDir != null) {
+      final sub = Directory(p.join(dlDir.path, 'MediaDownloader'));
+      if (!await sub.exists()) {
+        await sub.create(recursive: true);
+      }
+      return sub.path;
+    }
+    final docs = await getApplicationDocumentsDirectory();
+    final fallback = Directory(p.join(docs.path, 'MediaDownloader'));
+    if (!await fallback.exists()) {
+      await fallback.create(recursive: true);
+    }
+    return fallback.path;
+  }
+
+  Future<String?> _findExecutable(String name) async {
+    final binDir = await _ensureBinDir();
+    final localFile = File(p.join(binDir, '$name$_exeSuffix'));
+    if (await localFile.exists()) return localFile.path;
+
+    try {
+      final locator = Platform.isWindows ? 'where' : 'which';
+      final result = await Process.run(locator, [name]);
+      if (result.exitCode == 0) {
+        final found = result.stdout.toString().split(RegExp(r'\r?\n')).firstWhere(
+              (line) => line.trim().isNotEmpty,
+              orElse: () => '',
+            );
+        if (found.isNotEmpty) return found.trim();
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  @override
+  Future<EngineStatus> initialize() async {
+    _ytDlpPath = await _findExecutable('yt-dlp');
+    _ffmpegPath = await _findExecutable('ffmpeg');
+    _denoPath = await _findExecutable('deno');
+
+    String version = 'Not installed';
+    if (_ytDlpPath != null) {
+      try {
+        final res = await Process.run(_ytDlpPath!, ['--version']);
+        if (res.exitCode == 0) {
+          version = res.stdout.toString().trim();
+        }
+      } catch (_) {}
+    }
+
+    final defaultDir = await _defaultDownloadDir();
+    final platformName = Platform.isWindows
+        ? 'Windows Desktop (Local yt-dlp)'
+        : Platform.isMacOS
+            ? 'macOS Desktop (Local yt-dlp)'
+            : 'Linux Desktop (Local yt-dlp)';
+
+    return EngineStatus(
+      ready: _ytDlpPath != null && _ffmpegPath != null,
+      ytDlpVersion: version,
+      hasYtDlp: _ytDlpPath != null,
+      hasFfmpeg: _ffmpegPath != null,
+      hasDeno: _denoPath != null,
+      defaultDownloadDir: defaultDir,
+      platformName: platformName,
+    );
+  }
+
+  List<String> _commonArgs() {
+    final args = <String>[
+      '--no-update',
+      '--no-playlist',
+      '--socket-timeout',
+      '15',
+    ];
+    if (_ffmpegPath != null) {
+      args.addAll(['--ffmpeg-location', p.dirname(_ffmpegPath!)]);
+    }
+    if (_denoPath != null) {
+      args.addAll(['--js-runtimes', 'deno:${_denoPath!}']);
+    }
+    return args;
+  }
+
+  @override
+  Future<MediaInfo> extractInfo(String url, {bool forceRefresh = false}) async {
+    final trimmed = url.trim();
+    if (!forceRefresh) {
+      final cached = _cache[trimmed];
+      if (cached != null && DateTime.now().isBefore(cached.expiresAt)) {
+        return cached.info.copyWith(cached: true);
+      }
+    }
+
+    _ytDlpPath ??= await _findExecutable('yt-dlp');
+    if (_ytDlpPath == null) {
+      throw Exception('yt-dlp is not installed yet. Click "Auto-Install Tools" in Settings or the top banner.');
+    }
+
+    final result = await Process.run(
+      _ytDlpPath!,
+      [..._commonArgs(), '--skip-download', '--no-warnings', '-J', trimmed],
+      stdoutEncoding: utf8,
+      stderrEncoding: utf8,
+    );
+
+    if (result.exitCode != 0) {
+      final err = result.stderr.toString().trim();
+      throw Exception(err.isNotEmpty ? err : 'yt-dlp failed (exit ${result.exitCode})');
+    }
+
+    final parsed = parseYtDlpJson(result.stdout.toString(), trimmed);
+    _cache[trimmed] = (info: parsed, expiresAt: DateTime.now().add(const Duration(minutes: 15)));
+    return parsed;
+  }
+
+  @override
+  Future<DownloadResult> download({
+    required String processId,
+    required MediaInfo media,
+    required MediaFormat format,
+    required String outputDir,
+  }) async {
+    _ytDlpPath ??= await _findExecutable('yt-dlp');
+    _ffmpegPath ??= await _findExecutable('ffmpeg');
+
+    if (_ytDlpPath == null) {
+      throw Exception('yt-dlp is not installed. Click "Auto-Install Tools" first.');
+    }
+    if ((format.isMp3 || format.needsMerge || format.isHls) && _ffmpegPath == null) {
+      throw Exception('FFmpeg is required for MP3 / HD merge. Click "Auto-Install Tools" first.');
+    }
+
+    final targetDir = Directory(outputDir);
+    if (!await targetDir.exists()) {
+      await targetDir.create(recursive: true);
+    }
+
+    final safeName = sanitizeFileName(media.title);
+    final outputTemplate = p.join(outputDir, '$safeName.%(ext)s');
+
+    final args = <String>[
+      ..._commonArgs(),
+      '--no-mtime',
+      '--newline',
+      '--progress',
+      '-N',
+      '4',
+      '--http-chunk-size',
+      '10M',
+    ];
+
+    if (format.isMp3) {
+      args.addAll([
+        '-f',
+        'bestaudio/best',
+        '-x',
+        '--audio-format',
+        'mp3',
+        '--audio-quality',
+        '${format.mp3Bitrate}K',
+      ]);
+    } else {
+      args.addAll(['-f', format.formatSelector]);
+      if (format.needsMerge) {
+        args.addAll([
+          '--merge-output-format',
+          'mp4',
+          '--postprocessor-args',
+          'Merger+ffmpeg:-movflags +faststart',
+        ]);
+      } else if (format.isHls) {
+        args.addAll(['--remux-video', 'mp4']);
+      }
+    }
+
+    args.addAll(['-o', outputTemplate, '--print', 'after_move:filepath', media.url]);
+
+    final process = await Process.start(_ytDlpPath!, args);
+    _activeProcesses[processId] = process;
+
+    final stdoutLines = <String>[];
+    final stderrLines = <String>[];
+
+    void handleLine(String line) {
+      final trimmed = line.trim();
+      if (trimmed.isEmpty) return;
+
+      final pctMatch = RegExp(r'(\d+(?:\.\d+)?)%').firstMatch(trimmed);
+      final speedMatch = RegExp(r'at\s+([^\s]+/s)').firstMatch(trimmed);
+      final etaMatch = RegExp(r'ETA\s+([0-9:]+)').firstMatch(trimmed);
+
+      if (pctMatch != null) {
+        final pct = double.tryParse(pctMatch.group(1)!) ?? 0;
+        _progressController.add(DownloadProgressEvent(
+          processId: processId,
+          progress: pct.clamp(0.0, 100.0),
+          speed: speedMatch?.group(1) ?? '',
+          eta: etaMatch?.group(1) ?? '',
+          line: trimmed,
+        ));
+      } else if (trimmed.startsWith('[Merger]') ||
+          trimmed.startsWith('[ExtractAudio]') ||
+          trimmed.startsWith('[VideoRemuxer]')) {
+        _progressController.add(DownloadProgressEvent(
+          processId: processId,
+          progress: 99.0,
+          line: trimmed.startsWith('[ExtractAudio]')
+              ? 'Converting to MP3...'
+              : 'Merging HD video + audio...',
+        ));
+      }
+    }
+
+    final subOut = process.stdout.transform(utf8.decoder).transform(const LineSplitter()).listen((line) {
+      stdoutLines.add(line);
+      handleLine(line);
+    });
+    final subErr = process.stderr.transform(utf8.decoder).transform(const LineSplitter()).listen((line) {
+      stderrLines.add(line);
+      handleLine(line);
+    });
+
+    final exitCode = await process.exitCode;
+    await subOut.cancel();
+    await subErr.cancel();
+    _activeProcesses.remove(processId);
+
+    if (exitCode != 0) {
+      final err = stderrLines.join('\n').trim();
+      throw Exception(err.isNotEmpty ? err : 'Download failed (exit $exitCode)');
+    }
+
+    String finalPath = stdoutLines.lastWhere(
+      (line) => line.trim().isNotEmpty && File(line.trim()).existsSync(),
+      orElse: () => '',
+    ).trim();
+
+    if (finalPath.isEmpty) {
+      final files = targetDir
+          .listSync()
+          .whereType<File>()
+          .where((f) => p.basename(f.path).startsWith(safeName))
+          .toList()
+        ..sort((a, b) => b.lastModifiedSync().compareTo(a.lastModifiedSync()));
+      if (files.isNotEmpty) finalPath = files.first.path;
+    }
+
+    final size = finalPath.isNotEmpty && File(finalPath).existsSync() ? File(finalPath).lengthSync() : 0;
+    return DownloadResult(filePath: finalPath, fileSize: size);
+  }
+
+  @override
+  Future<void> cancelDownload(String processId) async {
+    final proc = _activeProcesses.remove(processId);
+    proc?.kill(ProcessSignal.sigterm);
+  }
+
+  @override
+  Future<String> updateYtDlp() async {
+    _ytDlpPath ??= await _findExecutable('yt-dlp');
+    if (_ytDlpPath == null) {
+      throw Exception('yt-dlp is not installed yet.');
+    }
+    final res = await Process.run(_ytDlpPath!, ['-U']);
+    final output = '${res.stdout}\n${res.stderr}'.trim();
+    if (res.exitCode != 0) {
+      throw Exception(output.isNotEmpty ? output : 'Update failed');
+    }
+    return output.split('\n').last.trim();
+  }
+
+  Future<void> _downloadBinary(
+    String url,
+    String destPath,
+    void Function(double? progress) onProgress,
+  ) async {
+    final client = http.Client();
+    try {
+      final request = http.Request('GET', Uri.parse(url));
+      final response = await client.send(request);
+      if (response.statusCode != 200) {
+        throw Exception('HTTP ${response.statusCode} downloading $url');
+      }
+      final total = response.contentLength ?? 0;
+      int received = 0;
+      final outFile = File(destPath);
+      final sink = outFile.openWrite();
+      await for (final chunk in response.stream) {
+        sink.add(chunk);
+        received += chunk.length;
+        if (total > 0) {
+          onProgress((received / total).clamp(0.0, 1.0));
+        }
+      }
+      await sink.close();
+      if (!Platform.isWindows) {
+        await Process.run('chmod', ['+x', destPath]);
+      }
+    } finally {
+      client.close();
+    }
+  }
+
+  @override
+  Future<void> installMissingTools(void Function(String status, double? progress) onProgress) async {
+    final binDir = await _ensureBinDir();
+
+    // 1. Install yt-dlp standalone binary
+    if (await _findExecutable('yt-dlp') == null) {
+      final ytUrl = Platform.isWindows
+          ? 'https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe'
+          : Platform.isMacOS
+              ? 'https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_macos'
+              : 'https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp';
+      onProgress('Downloading yt-dlp...', 0);
+      await _downloadBinary(ytUrl, p.join(binDir, 'yt-dlp$_exeSuffix'), (pct) {
+        onProgress('Downloading yt-dlp...', pct);
+      });
+    }
+
+    // 2. Install Deno (recommended JS runtime for YouTube EJS challenges) on Windows
+    if (Platform.isWindows && await _findExecutable('deno') == null) {
+      onProgress('Downloading Deno JS runtime...', 0);
+      final zipPath = p.join(binDir, 'deno.zip');
+      try {
+        await _downloadBinary(
+          'https://github.com/denoland/deno/releases/latest/download/deno-x86_64-pc-windows-msvc.zip',
+          zipPath,
+          (pct) => onProgress('Downloading Deno JS runtime...', pct),
+        );
+        onProgress('Extracting Deno...', null);
+        final bytes = await File(zipPath).readAsBytes();
+        final archive = ZipDecoder().decodeBytes(bytes);
+        for (final file in archive) {
+          if (file.isFile && p.basename(file.name).toLowerCase() == 'deno.exe') {
+            await File(p.join(binDir, 'deno.exe')).writeAsBytes(file.content as List<int>);
+            break;
+          }
+        }
+      } finally {
+        if (await File(zipPath).exists()) await File(zipPath).delete();
+      }
+    }
+
+    // 3. Install FFmpeg on Windows (for MP3 conversion & HD MP4 merging)
+    if (Platform.isWindows && await _findExecutable('ffmpeg') == null) {
+      onProgress('Downloading FFmpeg...', 0);
+      final zipPath = p.join(binDir, 'ffmpeg.zip');
+      try {
+        await _downloadBinary(
+          'https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip',
+          zipPath,
+          (pct) => onProgress('Downloading FFmpeg...', pct),
+        );
+        onProgress('Extracting FFmpeg...', null);
+        final bytes = await File(zipPath).readAsBytes();
+        final archive = ZipDecoder().decodeBytes(bytes);
+        for (final file in archive) {
+          if (!file.isFile) continue;
+          final base = p.basename(file.name).toLowerCase();
+          if (base == 'ffmpeg.exe' || base == 'ffprobe.exe') {
+            await File(p.join(binDir, base)).writeAsBytes(file.content as List<int>);
+          }
+        }
+      } finally {
+        if (await File(zipPath).exists()) await File(zipPath).delete();
+      }
+    }
+
+    await initialize();
+    onProgress('All tools installed and ready!', 1.0);
+  }
+
+  @override
+  Future<String?> getInitialSharedText() async => null;
+
+  @override
+  Future<void> openFileOrFolder(String path, {bool revealInFolder = false}) async {
+    if (path.isEmpty) return;
+    if (Platform.isWindows) {
+      if (revealInFolder && File(path).existsSync()) {
+        await Process.start('explorer.exe', ['/select,', path]);
+      } else {
+        await Process.start('explorer.exe', [path]);
+      }
+    } else if (Platform.isMacOS) {
+      await Process.start('open', revealInFolder ? ['-R', path] : [path]);
+    } else if (Platform.isLinux) {
+      final target = revealInFolder && File(path).existsSync() ? p.dirname(path) : path;
+      await Process.start('xdg-open', [target]);
+    }
+  }
+
+  @override
+  void dispose() {
+    for (final proc in _activeProcesses.values) {
+      proc.kill();
+    }
+    _activeProcesses.clear();
+    _progressController.close();
+  }
+}

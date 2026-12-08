@@ -1,0 +1,575 @@
+import 'dart:convert';
+import '../models/media_info.dart';
+
+const _audioOnlyExts = {'mp3', 'm4a', 'aac', 'opus', 'ogg', 'wav', 'flac', 'weba'};
+
+String formatFileSize(int? bytes, {bool estimated = false}) {
+  if (bytes == null || bytes <= 0) return 'Auto size';
+  const units = ['B', 'KB', 'MB', 'GB'];
+  double size = bytes.toDouble();
+  int idx = 0;
+  while (size >= 1024 && idx < units.length - 1) {
+    size /= 1024;
+    idx++;
+  }
+  final prefix = estimated ? '~' : '';
+  return '$prefix${size.toStringAsFixed(idx >= 2 ? 1 : 0)} ${units[idx]}';
+}
+
+String? formatCompactCount(int? count, [String suffix = '']) {
+  if (count == null || count <= 0) return null;
+  String formatted;
+  if (count >= 1000000000) {
+    formatted = '${(count / 1000000000).toStringAsFixed(1)}B';
+  } else if (count >= 1000000) {
+    formatted = '${(count / 1000000).toStringAsFixed(1)}M';
+  } else if (count >= 1000) {
+    formatted = '${(count / 1000).toStringAsFixed(1)}K';
+  } else {
+    formatted = count.toString();
+  }
+  return suffix.isEmpty ? formatted : '$formatted $suffix';
+}
+
+String? formatBitrate(int? kbps) {
+  if (kbps == null || kbps <= 0) return null;
+  if (kbps >= 1000) return '${(kbps / 1000).toStringAsFixed(1)} Mbps';
+  return '$kbps kbps';
+}
+
+String? formatUploadDate(String? yyyymmdd) {
+  if (yyyymmdd == null || yyyymmdd.length != 8) return null;
+  final year = int.tryParse(yyyymmdd.substring(0, 4));
+  final month = int.tryParse(yyyymmdd.substring(4, 6));
+  final day = int.tryParse(yyyymmdd.substring(6, 8));
+  if (year == null || month == null || day == null || month < 1 || month > 12) return null;
+  const months = [
+    'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+    'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
+  ];
+  return '${months[month - 1]} $day, $year';
+}
+
+String formatDuration(int seconds) {
+  if (seconds <= 0) return '';
+  final hrs = seconds ~/ 3600;
+  final mins = (seconds % 3600) ~/ 60;
+  final secs = seconds % 60;
+  String pad(int n) => n.toString().padLeft(2, '0');
+  return hrs > 0 ? '$hrs:${pad(mins)}:${pad(secs)}' : '$mins:${pad(secs)}';
+}
+
+String sanitizeFileName(String raw) {
+  final cleaned = raw
+      .replaceAll(RegExp(r'[\\/:*?"<>|\r\n\t]+'), ' ')
+      .replaceAll(RegExp(r'\s+'), ' ')
+      .trim();
+  if (cleaned.isEmpty) return 'media_${DateTime.now().millisecondsSinceEpoch}';
+  return cleaned.length > 90 ? cleaned.substring(0, 90).trim() : cleaned;
+}
+
+String _normalizePlatform(String? extractorKey, String url) {
+  final key = (extractorKey ?? '').toLowerCase();
+  if (key.contains('youtube')) return 'YouTube';
+  if (key.contains('facebook')) return 'Facebook';
+  if (key.contains('instagram')) return 'Instagram';
+  if (key.contains('tiktok')) return 'TikTok';
+  if (key.contains('twitter') || key == 'x') return 'X / Twitter';
+  if (key.contains('vimeo')) return 'Vimeo';
+  if (key.contains('reddit')) return 'Reddit';
+  if (key.contains('twitch')) return 'Twitch';
+  if (key.contains('soundcloud')) return 'SoundCloud';
+  if (key.contains('dailymotion')) return 'Dailymotion';
+  if (extractorKey != null && extractorKey.isNotEmpty && key != 'generic') {
+    return extractorKey;
+  }
+  final uri = Uri.tryParse(url);
+  if (uri != null && uri.host.isNotEmpty) {
+    return uri.host.replaceFirst(RegExp(r'^www\.'), '');
+  }
+  return 'Web';
+}
+
+String _friendlyCodec(String? codec) {
+  final c = (codec ?? '').toLowerCase();
+  if (c.isEmpty || c == 'none') return '';
+  if (c.startsWith('avc1') || c.contains('h264')) return 'H.264';
+  if (c.startsWith('vp9') || c.startsWith('vp09')) return 'VP9';
+  if (c.startsWith('av01')) return 'AV1';
+  if (c.startsWith('hev1') || c.startsWith('hvc1') || c.contains('h265') || c.contains('hevc')) {
+    return 'HEVC';
+  }
+  if (c.startsWith('mp4a') || c.contains('aac')) return 'AAC';
+  if (c.contains('opus')) return 'Opus';
+  if (c.contains('vorbis')) return 'Vorbis';
+  if (c.contains('mp3')) return 'MP3';
+  if (c.contains('flac')) return 'FLAC';
+  return c.split('.').first.toUpperCase();
+}
+
+String? _pickBestThumbnail(Map<String, dynamic> data) {
+  final thumbs = data['thumbnails'];
+  if (thumbs is List && thumbs.isNotEmpty) {
+    final valid = thumbs
+        .whereType<Map>()
+        .where((t) => t['url'] is String && RegExp(r'^https?://', caseSensitive: false).hasMatch(t['url'] as String))
+        .toList();
+    if (valid.isNotEmpty) {
+      valid.sort((a, b) {
+        final areaA = ((a['width'] as num?)?.toInt() ?? 0) * ((a['height'] as num?)?.toInt() ?? 0);
+        final areaB = ((b['width'] as num?)?.toInt() ?? 0) * ((b['height'] as num?)?.toInt() ?? 0);
+        if (areaB != areaA) return areaB.compareTo(areaA);
+        return ((b['preference'] as num?)?.toInt() ?? 0)
+            .compareTo(((a['preference'] as num?)?.toInt() ?? 0));
+      });
+      return valid.first['url'] as String?;
+    }
+  }
+  return data['thumbnail'] as String?;
+}
+
+({int? bytes, bool estimated}) _sizeInfo(Map<String, dynamic> f, int duration) {
+  final exact = (f['filesize'] as num?)?.toInt();
+  if (exact != null && exact > 0) return (bytes: exact, estimated: false);
+
+  final approx = (f['filesize_approx'] as num?)?.toInt();
+  if (approx != null && approx > 0) return (bytes: approx, estimated: true);
+
+  final kbps = (f['tbr'] as num?)?.toDouble() ??
+      (f['vbr'] as num?)?.toDouble() ??
+      (f['abr'] as num?)?.toDouble();
+  if (kbps != null && kbps > 0 && duration > 0) {
+    return (bytes: ((kbps * 1000 * duration) / 8).round(), estimated: true);
+  }
+  return (bytes: null, estimated: true);
+}
+
+int _parseHeight(Map<String, dynamic> f) {
+  final h = (f['height'] as num?)?.toInt();
+  if (h != null && h > 0) return h;
+  final text = '${f['format_note'] ?? ''} ${f['resolution'] ?? ''} ${f['format'] ?? ''}';
+  final m = RegExp(r'(\d{3,4})p', caseSensitive: false).firstMatch(text) ??
+      RegExp(r'\d+x(\d{3,4})', caseSensitive: false).firstMatch(text);
+  return m != null ? int.tryParse(m.group(1)!) ?? 0 : 0;
+}
+
+({String label, String badge}) _videoTier(int height) {
+  if (height >= 4320) return (label: '8K Ultra HD', badge: '8K');
+  if (height >= 2160) return (label: '4K Ultra HD', badge: '4K');
+  if (height >= 1440) return (label: '2K Quad HD', badge: '2K');
+  if (height >= 1080) return (label: 'Full HD', badge: 'Full HD');
+  if (height >= 720) return (label: 'HD', badge: 'HD');
+  if (height >= 480) return (label: 'Standard', badge: 'SD');
+  if (height > 0) return (label: 'Data Saver', badge: 'Low');
+  return (label: 'Video', badge: '');
+}
+
+bool _isAudioOnly(Map<String, dynamic> f) {
+  final vcodec = f['vcodec'] as String?;
+  if (vcodec == 'none') return true;
+  final res = (f['resolution'] as String? ?? '').toLowerCase();
+  if (res.contains('audio only')) return true;
+  final ext = (f['ext'] as String? ?? '').toLowerCase();
+  if (vcodec == null && f['height'] == null && f['width'] == null && _audioOnlyExts.contains(ext)) {
+    return true;
+  }
+  return false;
+}
+
+bool _isVideo(Map<String, dynamic> f) {
+  if (_isAudioOnly(f)) return false;
+  final vcodec = f['vcodec'] as String?;
+  if (vcodec != null && vcodec != 'none') return true;
+  if (f['height'] != null || f['width'] != null || f['fps'] != null) return true;
+  final ext = (f['ext'] as String? ?? '').toLowerCase();
+  return !_audioOnlyExts.contains(ext);
+}
+
+double _scoreVideo(Map<String, dynamic> f) {
+  double score = 0;
+  final vcodec = (f['vcodec'] as String? ?? '').toLowerCase();
+  final acodec = f['acodec'] as String?;
+  final hasAudio = acodec != null && acodec != 'none';
+
+  if (vcodec.startsWith('avc1') || vcodec.contains('h264')) {
+    score += 45;
+  } else if (vcodec.startsWith('vp9') || vcodec.startsWith('vp09')) {
+    score += 25;
+  } else if (vcodec.startsWith('hev1') || vcodec.startsWith('hvc1') || vcodec.contains('hevc')) {
+    score += 20;
+  } else if (vcodec.startsWith('av01')) {
+    score += 15;
+  }
+
+  if (f['ext'] == 'mp4') score += 10;
+  if (hasAudio) score += 12;
+  final fps = (f['fps'] as num?)?.toDouble();
+  if (fps != null) score += (fps > 60 ? 60 : fps) / 10;
+  final tbr = (f['tbr'] as num?)?.toDouble();
+  if (tbr != null) score += (tbr > 20000 ? 20000 : tbr) / 5000;
+  if (f['filesize'] != null || f['filesize_approx'] != null) score += 2;
+  return score;
+}
+
+MediaInfo parseYtDlpJson(String rawJson, String originalUrl) {
+  final decoded = jsonDecode(rawJson);
+  if (decoded is! Map<String, dynamic>) {
+    throw const FormatException('Unexpected yt-dlp JSON response');
+  }
+  final data = decoded;
+  final duration = (data['duration'] as num?)?.toInt() ?? 0;
+
+  final rawList = data['formats'];
+  final rawFormats = <Map<String, dynamic>>[];
+  if (rawList is List && rawList.isNotEmpty) {
+    for (final item in rawList) {
+      if (item is Map) {
+        rawFormats.add(Map<String, dynamic>.from(item));
+      }
+    }
+  } else if (data['url'] != null) {
+    final ext = (data['ext'] as String? ?? 'mp4').toLowerCase();
+    rawFormats.add({
+      'format_id': data['format_id'] ?? 'best',
+      'ext': ext,
+      'vcodec': data['vcodec'] ?? (_audioOnlyExts.contains(ext) ? 'none' : 'h264'),
+      'acodec': data['acodec'] ?? 'aac',
+      'height': data['height'],
+      'width': data['width'],
+      'fps': data['fps'],
+      'tbr': data['tbr'],
+      'vbr': data['vbr'],
+      'abr': data['abr'],
+      'filesize': data['filesize'],
+      'filesize_approx': data['filesize_approx'],
+      'format_note': data['format_note'] ?? data['resolution'],
+      'resolution': data['resolution'],
+      'protocol': data['protocol'],
+    });
+  }
+
+  final usable = rawFormats.where((f) {
+    if (f['format_id'] == null) return false;
+    final ext = (f['ext'] as String? ?? '').toLowerCase();
+    if (const {'mhtml', 'jpg', 'jpeg', 'png', 'webp'}.contains(ext)) return false;
+    final note = (f['format_note'] as String? ?? '').toLowerCase();
+    if (note.contains('storyboard')) return false;
+    if (f['has_drm'] == true) return false;
+    if (f['vcodec'] == 'none' && f['acodec'] == 'none') return false;
+    return true;
+  }).toList();
+
+  final nativeAudios = usable
+      .where((f) => _isAudioOnly(f) && f['acodec'] != 'none')
+      .toList()
+    ..sort((a, b) {
+      final rateA = (a['abr'] as num?)?.toDouble() ?? (a['tbr'] as num?)?.toDouble() ?? 0;
+      final rateB = (b['abr'] as num?)?.toDouble() ?? (b['tbr'] as num?)?.toDouble() ?? 0;
+      return rateB.compareTo(rateA);
+    });
+
+  Map<String, dynamic>? bestM4a;
+  for (final a in nativeAudios) {
+    if (a['ext'] == 'm4a' || (a['acodec'] as String? ?? '').startsWith('mp4a')) {
+      bestM4a = a;
+      break;
+    }
+  }
+  final bestAudioForMerge = bestM4a ?? (nativeAudios.isNotEmpty ? nativeAudios.first : null);
+  final bestAudioSize = bestAudioForMerge != null
+      ? _sizeInfo(bestAudioForMerge, duration)
+      : (bytes: null, estimated: true);
+
+  final videoBuckets = <String, Map<String, dynamic>>{};
+  final unheighted = <Map<String, dynamic>>[];
+
+  for (final f in usable) {
+    if (!_isVideo(f)) continue;
+    final height = _parseHeight(f);
+    if (height > 0) {
+      final fps = (f['fps'] as num?)?.toDouble() ?? 0;
+      final key = '${height}_${fps >= 50 ? 'hi' : 'std'}';
+      final existing = videoBuckets[key];
+      if (existing == null || _scoreVideo(f) > _scoreVideo(existing)) {
+        videoBuckets[key] = f;
+      }
+    } else {
+      unheighted.add(f);
+    }
+  }
+
+  final sortedVideos = videoBuckets.values.toList()
+    ..sort((a, b) {
+      final hDiff = _parseHeight(b).compareTo(_parseHeight(a));
+      if (hDiff != 0) return hDiff;
+      return ((b['fps'] as num?)?.toDouble() ?? 0).compareTo(((a['fps'] as num?)?.toDouble() ?? 0));
+    });
+
+  final videoFormats = <MediaFormat>[];
+
+  for (final f in sortedVideos) {
+    final rawId = f['format_id'].toString();
+    final height = _parseHeight(f);
+    final needsMerge = f['acodec'] == 'none' && nativeAudios.isNotEmpty;
+    final isHls = (f['protocol'] as String? ?? '').toLowerCase().contains('m3u8');
+    final fps = (f['fps'] as num?)?.round();
+    final vSize = _sizeInfo(f, duration);
+    final totalBytes = vSize.bytes != null
+        ? vSize.bytes! + (needsMerge && bestAudioSize.bytes != null ? bestAudioSize.bytes! : 0)
+        : null;
+    final estimated = vSize.estimated || (needsMerge && bestAudioSize.estimated);
+    final tier = _videoTier(height);
+    final qualityTag = (fps != null && fps >= 50) ? '${height}p$fps' : '${height}p';
+    final bitrate = (f['tbr'] as num?)?.round() ?? (f['vbr'] as num?)?.round();
+    final w = (f['width'] as num?)?.toInt();
+    final h = (f['height'] as num?)?.toInt();
+
+    final selector = needsMerge
+        ? '$rawId+bestaudio[ext=m4a]/$rawId+bestaudio/best'
+        : '$rawId/best';
+
+    videoFormats.add(MediaFormat(
+      formatId: needsMerge ? '${rawId}_merged' : (isHls ? '${rawId}_hls' : rawId),
+      formatSelector: selector,
+      quality: qualityTag,
+      label: '${tier.label} ($qualityTag)',
+      badge: tier.badge,
+      resolution: (w != null && h != null) ? '${w}x$h' : '${height}p',
+      height: height,
+      fps: fps,
+      bitrate: bitrate,
+      ext: (needsMerge || isHls) ? 'mp4' : (f['ext'] as String? ?? 'mp4'),
+      type: 'Video',
+      vcodec: _friendlyCodec(f['vcodec'] as String?).isEmpty ? 'H.264' : _friendlyCodec(f['vcodec'] as String?),
+      acodec: needsMerge
+          ? (_friendlyCodec(bestAudioForMerge?['acodec'] as String?).isEmpty
+              ? 'AAC'
+              : _friendlyCodec(bestAudioForMerge?['acodec'] as String?))
+          : (_friendlyCodec(f['acodec'] as String?).isEmpty ? 'AAC' : _friendlyCodec(f['acodec'] as String?)),
+      filesize: totalBytes,
+      filesizeEstimated: estimated,
+      needsMerge: needsMerge,
+      isHls: isHls,
+      isMp3: false,
+    ));
+  }
+
+  final seenUnheighted = <String>{};
+  unheighted.sort((a, b) => _scoreVideo(b).compareTo(_scoreVideo(a)));
+  for (int i = 0; i < unheighted.length; i++) {
+    final f = unheighted[i];
+    final rawId = f['format_id'].toString();
+    final labelBase = ((f['format_note'] ?? f['resolution'] ?? rawId).toString()).trim();
+    final dedupeKey = '${labelBase.toLowerCase()}_${f['ext'] ?? 'mp4'}_${f['acodec'] == 'none' ? 'm' : 'p'}';
+    if (!seenUnheighted.add(dedupeKey)) continue;
+
+    final needsMerge = f['acodec'] == 'none' && nativeAudios.isNotEmpty;
+    final isHls = (f['protocol'] as String? ?? '').toLowerCase().contains('m3u8');
+    final sizeInfo = _sizeInfo(f, duration);
+    final totalBytes = sizeInfo.bytes != null
+        ? sizeInfo.bytes! + (needsMerge && bestAudioSize.bytes != null ? bestAudioSize.bytes! : 0)
+        : null;
+
+    videoFormats.add(MediaFormat(
+      formatId: needsMerge ? '${rawId}_merged' : (isHls ? '${rawId}_hls' : rawId),
+      formatSelector: needsMerge ? '$rawId+bestaudio[ext=m4a]/$rawId+bestaudio/best' : '$rawId/best',
+      quality: labelBase,
+      label: labelBase,
+      badge: i == 0 ? 'HD' : (labelBase.toUpperCase() == 'SD' ? 'SD' : ''),
+      resolution: (f['resolution'] as String?) ?? '',
+      height: 0,
+      fps: (f['fps'] as num?)?.round(),
+      bitrate: (f['tbr'] as num?)?.round(),
+      ext: (needsMerge || isHls) ? 'mp4' : (f['ext'] as String? ?? 'mp4'),
+      type: 'Video',
+      vcodec: _friendlyCodec(f['vcodec'] as String?).isEmpty ? 'H.264' : _friendlyCodec(f['vcodec'] as String?),
+      acodec: needsMerge ? 'AAC' : (_friendlyCodec(f['acodec'] as String?).isEmpty ? 'AAC' : _friendlyCodec(f['acodec'] as String?)),
+      filesize: totalBytes,
+      filesizeEstimated: sizeInfo.estimated,
+      needsMerge: needsMerge,
+      isHls: isHls,
+      isMp3: false,
+    ));
+  }
+
+  if (videoFormats.length > 1) {
+    final top = videoFormats.first;
+    videoFormats.insert(
+      0,
+      MediaFormat(
+        formatId: 'best_auto',
+        formatSelector: 'bestvideo[vcodec^=avc1]+bestaudio[ext=m4a]/bestvideo[ext=mp4]+bestaudio[ext=m4a]/bestvideo+bestaudio/best',
+        quality: 'Best (${top.quality})',
+        label: 'Best Quality • ${top.label}',
+        badge: 'Recommended',
+        resolution: top.resolution,
+        height: top.height,
+        fps: top.fps,
+        bitrate: top.bitrate,
+        ext: 'mp4',
+        type: 'Video',
+        vcodec: top.vcodec,
+        acodec: top.acodec,
+        filesize: top.filesize,
+        filesizeEstimated: top.filesizeEstimated,
+        needsMerge: true,
+        isHls: false,
+        isMp3: false,
+      ),
+    );
+  }
+
+  int? estMp3(int kbps) => duration > 0 ? ((duration * kbps * 1000) / 8).round() : null;
+
+  final audioFormats = <MediaFormat>[
+    MediaFormat(
+      formatId: 'mp3_320',
+      formatSelector: 'bestaudio/best',
+      quality: '320 kbps',
+      label: 'MP3 Studio Quality (320 kbps)',
+      badge: 'Best MP3',
+      resolution: '',
+      height: 0,
+      fps: null,
+      bitrate: 320,
+      ext: 'mp3',
+      type: 'Audio',
+      vcodec: '',
+      acodec: 'MP3',
+      filesize: estMp3(320),
+      filesizeEstimated: true,
+      needsMerge: false,
+      isHls: false,
+      isMp3: true,
+      mp3Bitrate: 320,
+    ),
+    MediaFormat(
+      formatId: 'mp3_256',
+      formatSelector: 'bestaudio/best',
+      quality: '256 kbps',
+      label: 'MP3 Ultra High (256 kbps)',
+      badge: 'High',
+      resolution: '',
+      height: 0,
+      fps: null,
+      bitrate: 256,
+      ext: 'mp3',
+      type: 'Audio',
+      vcodec: '',
+      acodec: 'MP3',
+      filesize: estMp3(256),
+      filesizeEstimated: true,
+      needsMerge: false,
+      isHls: false,
+      isMp3: true,
+      mp3Bitrate: 256,
+    ),
+    MediaFormat(
+      formatId: 'mp3_192',
+      formatSelector: 'bestaudio/best',
+      quality: '192 kbps',
+      label: 'MP3 High Quality (192 kbps)',
+      badge: 'Recommended',
+      resolution: '',
+      height: 0,
+      fps: null,
+      bitrate: 192,
+      ext: 'mp3',
+      type: 'Audio',
+      vcodec: '',
+      acodec: 'MP3',
+      filesize: estMp3(192),
+      filesizeEstimated: true,
+      needsMerge: false,
+      isHls: false,
+      isMp3: true,
+      mp3Bitrate: 192,
+    ),
+    MediaFormat(
+      formatId: 'mp3_128',
+      formatSelector: 'bestaudio/best',
+      quality: '128 kbps',
+      label: 'MP3 Standard (128 kbps)',
+      badge: 'Compact',
+      resolution: '',
+      height: 0,
+      fps: null,
+      bitrate: 128,
+      ext: 'mp3',
+      type: 'Audio',
+      vcodec: '',
+      acodec: 'MP3',
+      filesize: estMp3(128),
+      filesizeEstimated: true,
+      needsMerge: false,
+      isHls: false,
+      isMp3: true,
+      mp3Bitrate: 128,
+    ),
+  ];
+
+  final seenAudio = <String>{};
+  for (final a in nativeAudios) {
+    final ext = (a['ext'] as String? ?? 'm4a').toLowerCase();
+    final codec = _friendlyCodec(a['acodec'] as String?).isEmpty
+        ? ext.toUpperCase()
+        : _friendlyCodec(a['acodec'] as String?);
+    final abr = (a['abr'] as num?)?.round() ?? (a['tbr'] as num?)?.round() ?? 0;
+    final key = '${ext}_${codec}_${abr > 96 ? 'hi' : 'lo'}';
+    if (!seenAudio.add(key)) continue;
+
+    final sizeInfo = _sizeInfo(a, duration);
+    final rawId = a['format_id'].toString();
+    audioFormats.add(MediaFormat(
+      formatId: rawId,
+      formatSelector: rawId,
+      quality: abr > 0 ? '$abr kbps' : 'Original',
+      label: 'Original ${ext.toUpperCase()} Audio${abr > 0 ? ' ($abr kbps)' : ''}',
+      badge: seenAudio.length == 1 ? 'Fastest' : 'Original',
+      resolution: '',
+      height: 0,
+      fps: null,
+      bitrate: abr > 0 ? abr : null,
+      ext: ext,
+      type: 'Audio',
+      vcodec: '',
+      acodec: codec,
+      filesize: sizeInfo.bytes,
+      filesizeEstimated: sizeInfo.estimated,
+      needsMerge: false,
+      isHls: false,
+      isMp3: false,
+    ));
+  }
+
+  final topReal = videoFormats.where((v) => v.formatId != 'best_auto').firstOrNull ??
+      videoFormats.firstOrNull;
+  final rawDesc = (data['description'] as String? ?? '').trim();
+  final desc = rawDesc.length > 500 ? '${rawDesc.substring(0, 500).trim()}…' : (rawDesc.isEmpty ? null : rawDesc);
+
+  return MediaInfo(
+    url: originalUrl,
+    webpageUrl: (data['webpage_url'] as String?) ?? originalUrl,
+    id: data['id']?.toString(),
+    title: (data['title'] as String?)?.trim().isNotEmpty == true
+        ? (data['title'] as String).trim()
+        : 'Untitled Media',
+    thumbnail: _pickBestThumbnail(data),
+    duration: duration,
+    durationString: (data['duration_string'] as String?) ?? formatDuration(duration),
+    uploader: (data['uploader'] as String?) ??
+        (data['channel'] as String?) ??
+        (data['creator'] as String?) ??
+        '',
+    channelUrl: (data['channel_url'] as String?) ?? (data['uploader_url'] as String?) ?? '',
+    viewCount: (data['view_count'] as num?)?.toInt(),
+    likeCount: (data['like_count'] as num?)?.toInt(),
+    commentCount: (data['comment_count'] as num?)?.toInt(),
+    uploadDate: data['upload_date']?.toString(),
+    description: desc,
+    maxResolution: topReal?.quality,
+    platform: _normalizePlatform(data['extractor_key'] as String? ?? data['extractor'] as String?, originalUrl),
+    videoFormats: videoFormats,
+    audioFormats: audioFormats,
+  );
+}
