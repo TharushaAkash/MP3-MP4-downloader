@@ -90,11 +90,11 @@ BEGIN
         BLOCK "040904e4"
         BEGIN
             VALUE "CompanyName", "com.tharusha.mediadownloader" "\0"
-            VALUE "FileDescription", "media_downloader" "\0"
+            VALUE "FileDescription", "VeloGrab - 4K Video & MP3 Downloader" "\0"
             VALUE "FileVersion", VERSION_AS_STRING "\0"
             VALUE "InternalName", "media_downloader" "\0"
             VALUE "LegalCopyright", "Copyright (C) 2026 com.tharusha.mediadownloader. All rights reserved." "\0"
-            VALUE "OriginalFilename", "media_downloader.exe" "\0"
+            VALUE "OriginalFilename", "VeloGrab.exe" "\0"
             VALUE "ProductName", "media_downloader" "\0"
             VALUE "ProductVersion", VERSION_AS_STRING "\0"
         END

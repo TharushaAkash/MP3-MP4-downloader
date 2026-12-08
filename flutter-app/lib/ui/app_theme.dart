@@ -1,4 +1,3 @@
-import 'dart:ui';
 import 'package:flutter/material.dart';
 
 class AppMeta {
@@ -150,7 +149,8 @@ class AppTheme {
   }
 }
 
-/// Reusable frosted glass card with subtle luminous top-edge border.
+/// Reusable translucent frosted card optimized for 60/120 FPS scrolling
+/// (uses layered translucent gradients instead of expensive per-card GPU blur).
 class GlassCard extends StatelessWidget {
   final Widget child;
   final EdgeInsetsGeometry? padding;
@@ -169,31 +169,37 @@ class GlassCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final content = Container(
-      padding: padding,
-      decoration: BoxDecoration(
-        color: tintColor ?? AppTheme.surface.withValues(alpha: 0.78),
-        borderRadius: BorderRadius.circular(radius),
-        border: Border.all(
-          color: borderColor ?? Colors.white.withValues(alpha: 0.09),
-          width: 1,
-        ),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.28),
-            blurRadius: 24,
-            offset: const Offset(0, 10),
-          ),
-        ],
-      ),
-      child: child,
-    );
-
+    final baseTint = tintColor ?? AppTheme.surface.withValues(alpha: 0.86);
     return ClipRRect(
       borderRadius: BorderRadius.circular(radius),
-      child: BackdropFilter(
-        filter: ImageFilter.blur(sigmaX: 12, sigmaY: 12),
-        child: content,
+      child: Container(
+        padding: padding,
+        decoration: BoxDecoration(
+          gradient: tintColor != null
+              ? null
+              : LinearGradient(
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                  colors: [
+                    const Color(0xFF131C36).withValues(alpha: 0.84),
+                    AppTheme.surface.withValues(alpha: 0.90),
+                  ],
+                ),
+          color: tintColor != null ? baseTint : null,
+          borderRadius: BorderRadius.circular(radius),
+          border: Border.all(
+            color: borderColor ?? Colors.white.withValues(alpha: 0.09),
+            width: 1,
+          ),
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withValues(alpha: 0.26),
+              blurRadius: 20,
+              offset: const Offset(0, 8),
+            ),
+          ],
+        ),
+        child: child,
       ),
     );
   }
