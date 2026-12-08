@@ -30,6 +30,7 @@ abstract class MediaEngine {
     required String outputDir,
     String? customFileName,
     String? speedLimit,
+    bool embedMp3Metadata = true,
   });
 
   Future<void> cancelDownload(String processId);

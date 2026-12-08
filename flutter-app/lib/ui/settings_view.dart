@@ -241,6 +241,34 @@ class SettingsView extends StatelessWidget {
                       );
                     }).toList(),
                   ),
+                  Divider(height: 28, color: Colors.white.withValues(alpha: 0.08)),
+                  Row(
+                    children: [
+                      Icon(Icons.album_rounded, size: 20, color: AppTheme.accentHighlight),
+                      const SizedBox(width: 11),
+                      const Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'Embed MP3 Cover Art & Music Tags',
+                              style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700),
+                            ),
+                            SizedBox(height: 2),
+                            Text(
+                              'Automatically embeds album thumbnail, artist & title ID3 tags into MP3 files',
+                              style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondary),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Switch(
+                        value: controller.embedMp3Metadata,
+                        onChanged: controller.setEmbedMp3Metadata,
+                      ),
+                    ],
+                  ),
                 ],
               ),
             ),

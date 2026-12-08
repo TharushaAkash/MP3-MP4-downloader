@@ -313,6 +313,7 @@ class DesktopMediaEngine implements MediaEngine {
     required String outputDir,
     String? customFileName,
     String? speedLimit,
+    bool embedMp3Metadata = true,
   }) async {
     _ytDlpPath ??= await _findExecutable('yt-dlp');
     _ffmpegPath ??= await _findExecutable('ffmpeg');
@@ -359,6 +360,12 @@ class DesktopMediaEngine implements MediaEngine {
         'mp3',
         '--audio-quality',
         '${format.mp3Bitrate}K',
+        if (embedMp3Metadata) ...[
+          '--add-metadata',
+          '--embed-thumbnail',
+          '--convert-thumbnails',
+          'jpg',
+        ],
       ]);
     } else {
       args.addAll(['-f', format.formatSelector]);
@@ -419,13 +426,17 @@ class DesktopMediaEngine implements MediaEngine {
         ));
       } else if (trimmed.startsWith('[Merger]') ||
           trimmed.startsWith('[ExtractAudio]') ||
-          trimmed.startsWith('[VideoRemuxer]')) {
+          trimmed.startsWith('[VideoRemuxer]') ||
+          trimmed.startsWith('[EmbedThumbnail]') ||
+          trimmed.startsWith('[Metadata]')) {
         _progressController.add(DownloadProgressEvent(
           processId: processId,
           progress: 99.0,
-          line: trimmed.startsWith('[ExtractAudio]')
-              ? 'Converting to MP3...'
-              : 'Merging HD video + audio...',
+          line: trimmed.startsWith('[EmbedThumbnail]') || trimmed.startsWith('[Metadata]')
+              ? 'Embedding MP3 cover art & tags...'
+              : (trimmed.startsWith('[ExtractAudio]')
+                  ? 'Converting to MP3...'
+                  : 'Merging HD video + audio...'),
         ));
       }
     }

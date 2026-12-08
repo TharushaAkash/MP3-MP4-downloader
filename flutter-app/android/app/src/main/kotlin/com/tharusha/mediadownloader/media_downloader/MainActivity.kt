@@ -386,6 +386,7 @@ class MainActivity : FlutterActivity() {
                         val referer = call.argument<String>("referer")
                         val userAgent = call.argument<String>("userAgent")
                         val speedLimit = call.argument<String>("speedLimit")
+                        val embedMp3Metadata = call.argument<Boolean>("embedMp3Metadata") ?: true
 
                         if (url.isBlank()) {
                             result.error("INVALID_URL", "URL is required", null)
@@ -417,6 +418,11 @@ class MainActivity : FlutterActivity() {
                                         addOption("-x")
                                         addOption("--audio-format", "mp3")
                                         addOption("--audio-quality", "${mp3Bitrate}K")
+                                        if (embedMp3Metadata) {
+                                            addOption("--add-metadata")
+                                            addOption("--embed-thumbnail")
+                                            addOption("--convert-thumbnails", "jpg")
+                                        }
                                     } else {
                                         addOption("-f", formatSelector)
                                         if (mergeMp4) {

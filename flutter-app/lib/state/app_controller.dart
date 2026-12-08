@@ -15,6 +15,7 @@ class AppController extends ChangeNotifier {
   static const _maxConcurrentKey = 'max_concurrent_downloads_v1';
   static const _speedLimitKey = 'download_speed_limit_v1';
   static const _accentPresetKey = 'accent_preset_v1';
+  static const _embedMp3MetadataKey = 'embed_mp3_metadata_v1';
 
   final MediaEngine _engine = createMediaEngine();
   final _completedController = StreamController<DownloadTask>.broadcast();
@@ -44,6 +45,7 @@ class AppController extends ChangeNotifier {
   int maxConcurrentDownloads = 2; // 1..4
   String speedLimit = ''; // '' = Unlimited, else '1M', '2M', '5M', '10M', '20M'
   AccentPreset accentPreset = AccentPreset.indigo;
+  bool embedMp3Metadata = true;
 
   String currentInputUrl = '';
   int sharedUrlVersion = 0;
@@ -169,6 +171,7 @@ class AppController extends ChangeNotifier {
       speedLimit = prefs.getString(_speedLimitKey) ?? '';
       accentPreset = AccentPreset.fromId(prefs.getString(_accentPresetKey));
       AppTheme.setAccent(accentPreset);
+      embedMp3Metadata = prefs.getBool(_embedMp3MetadataKey) ?? true;
 
       final rawHistory = prefs.getString(_historyKey);
       if (rawHistory != null && rawHistory.isNotEmpty) {
@@ -235,6 +238,16 @@ class AppController extends ChangeNotifier {
     try {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setString(_accentPresetKey, preset.id);
+    } catch (_) {}
+  }
+
+  Future<void> setEmbedMp3Metadata(bool enabled) async {
+    if (embedMp3Metadata == enabled) return;
+    embedMp3Metadata = enabled;
+    notifyListeners();
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool(_embedMp3MetadataKey, enabled);
     } catch (_) {}
   }
 
@@ -538,6 +551,7 @@ class AppController extends ChangeNotifier {
         outputDir: dir,
         customFileName: task.fileName.isNotEmpty ? task.fileName : sanitizeFileName(task.title),
         speedLimit: speedLimit.isNotEmpty ? speedLimit : null,
+        embedMp3Metadata: embedMp3Metadata,
       );
 
       if (task.status == DownloadStatus.cancelled || task.status == DownloadStatus.paused) {
@@ -593,7 +607,8 @@ class AppController extends ChangeNotifier {
     if (event.line.isNotEmpty) {
       task.statusLine = event.line;
       if (event.line.toLowerCase().contains('merging') ||
-          event.line.toLowerCase().contains('converting')) {
+          event.line.toLowerCase().contains('converting') ||
+          event.line.toLowerCase().contains('embedding')) {
         task.status = DownloadStatus.processing;
       }
     }

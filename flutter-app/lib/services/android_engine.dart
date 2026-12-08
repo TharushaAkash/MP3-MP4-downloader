@@ -214,6 +214,7 @@ class AndroidMediaEngine implements MediaEngine {
     required String outputDir,
     String? customFileName,
     String? speedLimit,
+    bool embedMp3Metadata = true,
   }) async {
     final fileName = (customFileName != null && customFileName.trim().isNotEmpty)
         ? customFileName.trim()
@@ -235,6 +236,7 @@ class AndroidMediaEngine implements MediaEngine {
       'referer': media.referer ?? '',
       'userAgent': media.userAgent ?? '',
       'speedLimit': speedLimit ?? '',
+      'embedMp3Metadata': embedMp3Metadata,
     });
 
     return DownloadResult(
