@@ -1,8 +1,8 @@
 package com.tharusha.mediadownloader.media_downloader
 
+import android.app.Activity
 import android.content.Intent
 import android.media.MediaScannerConnection
-import android.os.Build
 import android.os.Environment
 import android.os.Handler
 import android.os.Looper
@@ -26,6 +26,7 @@ class MainActivity : FlutterActivity() {
     companion object {
         private const val METHOD_CHANNEL = "com.tharusha.mediadownloader/ytdlp"
         private const val PROGRESS_CHANNEL = "com.tharusha.mediadownloader/progress"
+        private const val REQ_SNIFFER = 9041
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -34,6 +35,7 @@ class MainActivity : FlutterActivity() {
     @Volatile
     private var initialized = false
     private var sharedText: String? = null
+    private var pendingSnifferResult: MethodChannel.Result? = null
 
     override fun onCreate(savedInstanceState: android.os.Bundle?) {
         super.onCreate(savedInstanceState)
@@ -51,6 +53,22 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (requestCode == REQ_SNIFFER) {
+            val cb = pendingSnifferResult
+            pendingSnifferResult = null
+            if (resultCode == Activity.RESULT_OK) {
+                val streamsJson = data?.getStringExtra(SnifferActivity.EXTRA_RESULT_STREAMS) ?: "[]"
+                cb?.success(streamsJson)
+            } else {
+                cb?.success("[]")
+            }
+            return
+        }
+        super.onActivityResult(requestCode, resultCode, data)
+    }
+
     private fun ensureInitialized() {
         if (initialized) return
         synchronized(this) {
@@ -58,14 +76,10 @@ class MainActivity : FlutterActivity() {
             YoutubeDL.getInstance().init(applicationContext)
             try {
                 FFmpeg.getInstance().init(applicationContext)
-            } catch (_: Throwable) {
-                // Non-fatal if FFmpeg init already ran
-            }
+            } catch (_: Throwable) {}
             try {
                 Aria2c.getInstance().init(applicationContext)
-            } catch (_: Throwable) {
-                // Non-fatal if Aria2c init already ran
-            }
+            } catch (_: Throwable) {}
             initialized = true
         }
     }
@@ -76,7 +90,7 @@ class MainActivity : FlutterActivity() {
             if (dir.exists() || dir.mkdirs()) return dir
         }
         val publicDownloads = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
-        val target = File(publicDownloads, "MediaDownloader")
+        val target = File(publicDownloads, "VeloGrab")
         if (target.exists() || target.mkdirs()) {
             return target
         }
@@ -106,6 +120,20 @@ class MainActivity : FlutterActivity() {
                         val text = sharedText
                         sharedText = null
                         result.success(text)
+                    }
+
+                    "openSniffer" -> {
+                        val url = call.argument<String>("url")
+                        if (url.isNullOrBlank()) {
+                            result.error("INVALID_URL", "URL is required", null)
+                            return@setMethodCallHandler
+                        }
+                        pendingSnifferResult = result
+                        val intent = Intent(this, SnifferActivity::class.java).apply {
+                            putExtra(SnifferActivity.EXTRA_URL, url)
+                        }
+                        @Suppress("DEPRECATION")
+                        startActivityForResult(intent, REQ_SNIFFER)
                     }
 
                     "init" -> {
@@ -165,6 +193,8 @@ class MainActivity : FlutterActivity() {
 
                     "extractInfo" -> {
                         val url = call.argument<String>("url")
+                        val referer = call.argument<String>("referer")
+                        val userAgent = call.argument<String>("userAgent")
                         if (url.isNullOrBlank()) {
                             result.error("INVALID_URL", "URL is required", null)
                             return@setMethodCallHandler
@@ -177,6 +207,8 @@ class MainActivity : FlutterActivity() {
                                     addOption("--skip-download")
                                     addOption("--no-warnings")
                                     addOption("--socket-timeout", "15")
+                                    if (!referer.isNullOrBlank()) addOption("--referer", referer)
+                                    if (!userAgent.isNullOrBlank()) addOption("--user-agent", userAgent)
                                     addOption("-J")
                                 }
                                 val response = YoutubeDL.getInstance().execute(request, null, null)
@@ -201,6 +233,8 @@ class MainActivity : FlutterActivity() {
                         val mp3Bitrate = call.argument<Int>("mp3Bitrate") ?: 192
                         val remuxMp4 = call.argument<Boolean>("remuxMp4") ?: false
                         val mergeMp4 = call.argument<Boolean>("mergeMp4") ?: false
+                        val referer = call.argument<String>("referer")
+                        val userAgent = call.argument<String>("userAgent")
 
                         if (url.isBlank()) {
                             result.error("INVALID_URL", "URL is required", null)
@@ -219,6 +253,8 @@ class MainActivity : FlutterActivity() {
                                     addOption("--newline")
                                     addOption("-N", "4")
                                     addOption("--socket-timeout", "20")
+                                    if (!referer.isNullOrBlank()) addOption("--referer", referer)
+                                    if (!userAgent.isNullOrBlank()) addOption("--user-agent", userAgent)
                                     if (isMp3) {
                                         addOption("-f", "bestaudio/best")
                                         addOption("-x")

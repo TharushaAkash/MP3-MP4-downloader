@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'package:flutter/services.dart';
 import '../models/media_info.dart';
 import 'format_parser.dart';
@@ -22,7 +23,9 @@ class AndroidMediaEngine implements MediaEngine {
         final line = event['line']?.toString() ?? '';
 
         final speedMatch = RegExp(r'at\s+([^\s]+/s)').firstMatch(line);
+        final sizeMatch = RegExp(r'of\s+(~?[\d.]+\s*[KMGTP]?i?B)', caseSensitive: false).firstMatch(line);
         final speed = speedMatch?.group(1) ?? '';
+        final totalSizeText = sizeMatch?.group(1) ?? '';
         final eta = etaSec >= 0 ? formatDuration(etaSec) : '';
 
         _progressController.add(DownloadProgressEvent(
@@ -30,6 +33,7 @@ class AndroidMediaEngine implements MediaEngine {
           progress: progress.clamp(0.0, 100.0),
           speed: speed,
           eta: eta,
+          totalSizeText: totalSizeText,
           line: line,
         ));
       }
@@ -49,7 +53,7 @@ class AndroidMediaEngine implements MediaEngine {
         hasYtDlp: true,
         hasFfmpeg: result?['ffmpeg'] == true,
         hasDeno: false,
-        defaultDownloadDir: result?['defaultDir']?.toString() ?? '/storage/emulated/0/Download/MediaDownloader',
+        defaultDownloadDir: result?['defaultDir']?.toString() ?? '/storage/emulated/0/Download/VeloGrab',
         platformName: 'Android (On-Device yt-dlp)',
       );
     } catch (e) {
@@ -67,21 +71,33 @@ class AndroidMediaEngine implements MediaEngine {
   }
 
   @override
-  Future<MediaInfo> extractInfo(String url, {bool forceRefresh = false}) async {
+  Future<MediaInfo> extractInfo(
+    String url, {
+    bool forceRefresh = false,
+    String? referer,
+    String? userAgent,
+  }) async {
     final trimmed = url.trim();
-    if (!forceRefresh) {
+    if (!forceRefresh && referer == null) {
       final cached = _cache[trimmed];
       if (cached != null && DateTime.now().isBefore(cached.expiresAt)) {
         return cached.info.copyWith(cached: true);
       }
     }
 
-    final rawJson = await _methodChannel.invokeMethod<String>('extractInfo', {'url': trimmed});
+    final rawJson = await _methodChannel.invokeMethod<String>('extractInfo', {
+      'url': trimmed,
+      'referer': referer ?? '',
+      'userAgent': userAgent ?? '',
+    });
     if (rawJson == null || rawJson.trim().isEmpty) {
       throw Exception('yt-dlp returned empty output.');
     }
 
-    final parsed = parseYtDlpJson(rawJson, trimmed);
+    final parsed = parseYtDlpJson(rawJson, trimmed).copyWith(
+      referer: referer,
+      userAgent: userAgent,
+    );
     _cache[trimmed] = (info: parsed, expiresAt: DateTime.now().add(const Duration(minutes: 15)));
     return parsed;
   }
@@ -104,6 +120,8 @@ class AndroidMediaEngine implements MediaEngine {
       'mp3Bitrate': format.mp3Bitrate,
       'mergeMp4': format.needsMerge,
       'remuxMp4': format.isHls,
+      'referer': media.referer ?? '',
+      'userAgent': media.userAgent ?? '',
     });
 
     return DownloadResult(
@@ -142,9 +160,20 @@ class AndroidMediaEngine implements MediaEngine {
   }
 
   @override
-  Future<void> openFileOrFolder(String path, {bool revealInFolder = false}) async {
-    // Files are automatically scanned into Android MediaStore (Gallery / Music / Downloads)
+  Future<List<SniffedStream>> openNativeSniffer(String url) async {
+    final raw = await _methodChannel.invokeMethod<String>('openSniffer', {'url': url});
+    if (raw == null || raw.isEmpty) return [];
+    final decoded = jsonDecode(raw);
+    if (decoded is! List) return [];
+    return decoded
+        .whereType<Map>()
+        .map((m) => SniffedStream.fromJson(Map<String, dynamic>.from(m)))
+        .where((s) => s.url.isNotEmpty)
+        .toList();
   }
+
+  @override
+  Future<void> openFileOrFolder(String path, {bool revealInFolder = false}) async {}
 
   @override
   void dispose() {

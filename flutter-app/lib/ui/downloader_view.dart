@@ -5,6 +5,7 @@ import '../models/media_info.dart';
 import '../services/format_parser.dart';
 import '../state/app_controller.dart';
 import 'app_theme.dart';
+import 'sniffer_dialog.dart';
 
 class DownloaderView extends StatefulWidget {
   final AppController controller;
@@ -43,14 +44,27 @@ class _DownloaderViewState extends State<DownloaderView> {
     }
   }
 
-  Future<void> _triggerExtract([String? overrideUrl, bool forceRefresh = false]) async {
+  Future<void> _triggerExtract([
+    String? overrideUrl,
+    bool forceRefresh = false,
+    String? referer,
+    String? userAgent,
+  ]) async {
     final url = (overrideUrl ?? _urlController.text).trim();
     if (url.isEmpty) return;
+    if (overrideUrl != null && referer == null) {
+      _urlController.text = url;
+    }
     setState(() {
       _showErrorDetails = false;
       _showDescription = false;
     });
-    await widget.controller.extract(url, forceRefresh: forceRefresh);
+    await widget.controller.extract(
+      url,
+      forceRefresh: forceRefresh,
+      referer: referer,
+      userAgent: userAgent,
+    );
     final media = widget.controller.currentMedia;
     if (media != null && mounted) {
       setState(() {
@@ -59,15 +73,33 @@ class _DownloaderViewState extends State<DownloaderView> {
     }
   }
 
+  Future<void> _launchBrowserSniffer() async {
+    final url = _urlController.text.trim();
+    if (url.isEmpty || !RegExp(r'^https?://', caseSensitive: false).hasMatch(url)) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Paste a valid https:// video page URL first.')),
+      );
+      return;
+    }
+    final sniffed = await openHdStreamSniffer(context, widget.controller, url);
+    if (sniffed == null || !mounted) return;
+    await _triggerExtract(
+      sniffed.url,
+      true,
+      sniffed.referer.isNotEmpty ? sniffed.referer : url,
+      sniffed.userAgent.isNotEmpty ? sniffed.userAgent : null,
+    );
+  }
+
   Future<void> _startDownload(MediaInfo media, MediaFormat format) async {
     widget.controller.startDownload(media, format);
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-        content: Text('Downloading ${format.label}...'),
+        content: Text('Started downloading ${format.label}'),
         behavior: SnackBarBehavior.floating,
         action: SnackBarAction(
-          label: 'View',
+          label: 'Downloads',
           onPressed: widget.onNavigateToDownloads,
         ),
       ),
@@ -99,48 +131,68 @@ class _DownloaderViewState extends State<DownloaderView> {
     final c = widget.controller;
     final status = c.engineStatus;
     final media = c.currentMedia;
+    final activeDownloads = c.activeDownloads;
 
     return Align(
       alignment: Alignment.topCenter,
       child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 920),
+        constraints: const BoxConstraints(maxWidth: 940),
         child: ListView(
-          padding: const EdgeInsets.fromLTRB(18, 22, 18, 36),
+          padding: const EdgeInsets.fromLTRB(18, 20, 18, 36),
           children: [
-            // Header + engine pill
+            // Branded Header
             Row(
               children: [
+                Container(
+                  width: 44,
+                  height: 44,
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(13),
+                    boxShadow: [
+                      BoxShadow(
+                        color: AppTheme.primary.withValues(alpha: 0.3),
+                        blurRadius: 12,
+                      ),
+                    ],
+                  ),
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(13),
+                    child: Image.asset('assets/logo.png', fit: BoxFit.cover),
+                  ),
+                ),
+                const SizedBox(width: 12),
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      const Text(
-                        'MP3 & MP4 Downloader',
-                        style: TextStyle(
-                          fontSize: 24,
-                          fontWeight: FontWeight.w800,
-                          color: AppTheme.textPrimary,
-                          letterSpacing: -0.4,
+                      ShaderMask(
+                        shaderCallback: (bounds) => const LinearGradient(
+                          colors: [Colors.white, Color(0xFFA5B4FC), Color(0xFF38BDF8)],
+                        ).createShader(bounds),
+                        child: const Text(
+                          'VeloGrab',
+                          style: TextStyle(
+                            fontSize: 23,
+                            fontWeight: FontWeight.w900,
+                            color: Colors.white,
+                            letterSpacing: -0.4,
+                          ),
                         ),
                       ),
-                      const SizedBox(height: 4),
-                      Text(
-                        'On-device YouTube, Facebook, TikTok, Instagram & 1,000+ sites • Direct IP, zero cookies',
-                        style: TextStyle(
-                          fontSize: 13,
-                          color: AppTheme.textSecondary.withValues(alpha: 0.9),
-                        ),
+                      const Text(
+                        'On-Device 4K Video & 320k MP3 Downloader',
+                        style: TextStyle(fontSize: 12, color: AppTheme.textSecondary),
                       ),
                     ],
                   ),
                 ),
-                const SizedBox(width: 12),
+                const SizedBox(width: 8),
                 _EngineStatusPill(initializing: c.initializing, status: status),
               ],
             ),
-            const SizedBox(height: 18),
+            const SizedBox(height: 16),
 
-            // Auto-installer banner if desktop tools (yt-dlp / ffmpeg) are missing
+            // Auto-installer banner if desktop tools are missing
             if (!c.initializing && status != null && !status.ready) ...[
               Card(
                 color: AppTheme.amber.withValues(alpha: 0.10),
@@ -162,16 +214,16 @@ class _DownloaderViewState extends State<DownloaderView> {
                               status.missingTools.isNotEmpty
                                   ? 'Missing required tools: ${status.missingTools.join(', ')}'
                                   : (status.errorMessage ?? 'Engine needs initialization'),
-                              style: const TextStyle(
-                                color: Color(0xFFFDE68A),
-                                fontWeight: FontWeight.w600,
-                              ),
+                              style: const TextStyle(color: Color(0xFFFDE68A), fontWeight: FontWeight.w600),
                             ),
                           ),
                           const SizedBox(width: 10),
                           FilledButton.icon(
                             onPressed: c.installingTools ? null : c.installMissingTools,
-                            style: FilledButton.styleFrom(backgroundColor: AppTheme.amber, foregroundColor: Colors.black),
+                            style: FilledButton.styleFrom(
+                              backgroundColor: AppTheme.amber,
+                              foregroundColor: Colors.black,
+                            ),
                             icon: c.installingTools
                                 ? const SizedBox(
                                     width: 14,
@@ -179,7 +231,7 @@ class _DownloaderViewState extends State<DownloaderView> {
                                     child: CircularProgressIndicator(strokeWidth: 2, color: Colors.black),
                                   )
                                 : const Icon(Icons.download_rounded, size: 18),
-                            label: Text(c.installingTools ? 'Installing...' : 'Auto-Install Tools'),
+                            label: Text(c.installingTools ? 'Installing...' : 'Auto-Install'),
                           ),
                         ],
                       ),
@@ -193,93 +245,176 @@ class _DownloaderViewState extends State<DownloaderView> {
                   ),
                 ),
               ),
-              const SizedBox(height: 16),
+              const SizedBox(height: 14),
             ],
 
-            // URL Input Card
+            // URL Input Card + Browser Sniff (HD) Button
             Card(
               child: Padding(
                 padding: const EdgeInsets.all(14),
-                child: LayoutBuilder(
-                  builder: (context, constraints) {
-                    final compact = constraints.maxWidth < 520;
-                    final inputField = TextField(
-                      controller: _urlController,
-                      onChanged: (_) => setState(() {}),
-                      onSubmitted: (_) => _triggerExtract(),
-                      keyboardType: TextInputType.url,
-                      style: const TextStyle(fontSize: 14),
-                      decoration: InputDecoration(
-                        hintText: 'Paste any video or audio link (https://...)',
-                        prefixIcon: const Icon(Icons.link_rounded, color: AppTheme.textSecondary),
-                        suffixIcon: Padding(
-                          padding: const EdgeInsets.only(right: 6),
-                          child: _urlController.text.isNotEmpty
-                              ? TextButton(
-                                  onPressed: () {
-                                    _urlController.clear();
-                                    setState(() {});
-                                  },
-                                  child: const Text('Clear'),
-                                )
-                              : TextButton(
-                                  onPressed: _pasteAndExtract,
-                                  child: const Text('Paste'),
-                                ),
-                        ),
-                      ),
-                    );
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    LayoutBuilder(
+                      builder: (context, constraints) {
+                        final compact = constraints.maxWidth < 540;
+                        final inputField = TextField(
+                          controller: _urlController,
+                          onChanged: (_) => setState(() {}),
+                          onSubmitted: (_) => _triggerExtract(),
+                          keyboardType: TextInputType.url,
+                          style: const TextStyle(fontSize: 14),
+                          decoration: InputDecoration(
+                            hintText: 'Paste any video or audio link (https://...)',
+                            prefixIcon: const Icon(Icons.link_rounded, color: AppTheme.textSecondary),
+                            suffixIcon: Padding(
+                              padding: const EdgeInsets.only(right: 6),
+                              child: _urlController.text.isNotEmpty
+                                  ? TextButton(
+                                      onPressed: () {
+                                        _urlController.clear();
+                                        setState(() {});
+                                      },
+                                      child: const Text('Clear'),
+                                    )
+                                  : TextButton.icon(
+                                      onPressed: _pasteAndExtract,
+                                      icon: const Icon(Icons.content_paste_rounded, size: 16),
+                                      label: const Text('Paste'),
+                                    ),
+                            ),
+                          ),
+                        );
 
-                    final extractBtn = SizedBox(
-                      height: 50,
-                      child: FilledButton.icon(
-                        onPressed: (c.extracting || _urlController.text.trim().isEmpty)
-                            ? null
-                            : () => _triggerExtract(),
-                        style: FilledButton.styleFrom(
-                          backgroundColor: AppTheme.primary,
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-                          padding: const EdgeInsets.symmetric(horizontal: 22),
-                        ),
-                        icon: c.extracting
-                            ? const SizedBox(
-                                width: 18,
-                                height: 18,
-                                child: CircularProgressIndicator(strokeWidth: 2.2, color: Colors.white),
-                              )
-                            : const Icon(Icons.search_rounded),
-                        label: Text(
-                          c.extracting ? 'Extracting...' : 'Extract',
-                          style: const TextStyle(fontWeight: FontWeight.w700),
-                        ),
-                      ),
-                    );
+                        final extractBtn = SizedBox(
+                          height: 50,
+                          child: DecoratedBox(
+                            decoration: BoxDecoration(
+                              gradient: (c.extracting || _urlController.text.trim().isEmpty)
+                                  ? null
+                                  : const LinearGradient(colors: [AppTheme.primary, AppTheme.secondary]),
+                              color: (c.extracting || _urlController.text.trim().isEmpty)
+                                  ? AppTheme.surfaceLight
+                                  : null,
+                              borderRadius: BorderRadius.circular(14),
+                            ),
+                            child: ElevatedButton.icon(
+                              onPressed: (c.extracting || _urlController.text.trim().isEmpty)
+                                  ? null
+                                  : () => _triggerExtract(),
+                              style: ElevatedButton.styleFrom(
+                                backgroundColor: Colors.transparent,
+                                shadowColor: Colors.transparent,
+                                foregroundColor: Colors.white,
+                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                                padding: const EdgeInsets.symmetric(horizontal: 20),
+                              ),
+                              icon: c.extracting
+                                  ? const SizedBox(
+                                      width: 17,
+                                      height: 17,
+                                      child: CircularProgressIndicator(strokeWidth: 2.2, color: Colors.white),
+                                    )
+                                  : const Icon(Icons.auto_awesome_rounded, size: 18),
+                              label: Text(
+                                c.extracting ? 'Extracting...' : 'Extract',
+                                style: const TextStyle(fontWeight: FontWeight.w700),
+                              ),
+                            ),
+                          ),
+                        );
 
-                    if (compact) {
-                      return Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          inputField,
-                          const SizedBox(height: 10),
-                          extractBtn,
-                        ],
-                      );
-                    }
-                    return Row(
+                        if (compact) {
+                          return Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              inputField,
+                              const SizedBox(height: 10),
+                              extractBtn,
+                            ],
+                          );
+                        }
+                        return Row(
+                          children: [
+                            Expanded(child: inputField),
+                            const SizedBox(width: 10),
+                            extractBtn,
+                          ],
+                        );
+                      },
+                    ),
+                    const SizedBox(height: 10),
+                    Row(
                       children: [
-                        Expanded(child: inputField),
-                        const SizedBox(width: 10),
-                        extractBtn,
+                        Expanded(
+                          child: Text(
+                            'Encrypted site or missing HD? Use Browser Sniff to capture direct streams.',
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              color: AppTheme.textSecondary.withValues(alpha: 0.85),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        OutlinedButton.icon(
+                          onPressed: _urlController.text.trim().isEmpty ? null : _launchBrowserSniffer,
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: AppTheme.emerald,
+                            side: BorderSide(color: AppTheme.emerald.withValues(alpha: 0.45)),
+                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                          ),
+                          icon: const Icon(Icons.radar_rounded, size: 16),
+                          label: const Text('Browser Sniff (HD)', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+                        ),
                       ],
-                    );
-                  },
+                    ),
+                    if (c.recentLinks.isNotEmpty) ...[
+                      const Divider(height: 20, color: AppTheme.border),
+                      SizedBox(
+                        height: 32,
+                        child: ListView.separated(
+                          scrollDirection: Axis.horizontal,
+                          itemCount: c.recentLinks.length,
+                          separatorBuilder: (_, _) => const SizedBox(width: 8),
+                          itemBuilder: (_, i) {
+                            final item = c.recentLinks[i];
+                            return ActionChip(
+                              avatar: const Icon(Icons.history_rounded, size: 15, color: Color(0xFFA5B4FC)),
+                              label: ConstrainedBox(
+                                constraints: const BoxConstraints(maxWidth: 180),
+                                child: Text(
+                                  item.title,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(fontSize: 11.5),
+                                ),
+                              ),
+                              backgroundColor: const Color(0xFF0B1120),
+                              side: const BorderSide(color: AppTheme.border),
+                              onPressed: () => _triggerExtract(item.url),
+                            );
+                          },
+                        ),
+                      ),
+                    ],
+                  ],
                 ),
               ),
             ),
 
-            // Error Card
+            // LIVE ACTIVE DOWNLOAD TELEMETRY CARD (Speed, ETA, Size, %) right on home screen!
+            if (activeDownloads.isNotEmpty) ...[
+              const SizedBox(height: 14),
+              _LiveActiveDownloadBanner(
+                task: activeDownloads.first,
+                extraCount: activeDownloads.length - 1,
+                onCancel: () => c.cancelDownload(activeDownloads.first.id),
+                onOpenDownloads: widget.onNavigateToDownloads,
+              ),
+            ],
+
+            // Error Card with quick Browser Sniff fallback
             if (c.extractError != null) ...[
-              const SizedBox(height: 16),
+              const SizedBox(height: 14),
               Card(
                 color: AppTheme.rose.withValues(alpha: 0.10),
                 shape: RoundedRectangleBorder(
@@ -301,13 +436,31 @@ class _DownloaderViewState extends State<DownloaderView> {
                               style: const TextStyle(fontWeight: FontWeight.w600, color: Color(0xFFFECDD3)),
                             ),
                           ),
-                          TextButton(
+                        ],
+                      ),
+                      const SizedBox(height: 10),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          FilledButton.icon(
+                            onPressed: _launchBrowserSniffer,
+                            style: FilledButton.styleFrom(
+                              backgroundColor: AppTheme.emerald,
+                              foregroundColor: Colors.black,
+                            ),
+                            icon: const Icon(Icons.radar_rounded, size: 17),
+                            label: const Text('Try Browser Sniff (HD)', style: TextStyle(fontWeight: FontWeight.w700)),
+                          ),
+                          OutlinedButton.icon(
                             onPressed: () => _triggerExtract(null, true),
-                            child: const Text('Retry'),
+                            icon: const Icon(Icons.refresh_rounded, size: 16),
+                            label: const Text('Retry'),
                           ),
                         ],
                       ),
                       if (c.extractErrorDetails != null && c.extractErrorDetails!.isNotEmpty) ...[
+                        const SizedBox(height: 6),
                         TextButton(
                           style: TextButton.styleFrom(padding: EdgeInsets.zero),
                           onPressed: () => setState(() => _showErrorDetails = !_showErrorDetails),
@@ -336,18 +489,18 @@ class _DownloaderViewState extends State<DownloaderView> {
               ),
             ],
 
-            // Loading placeholder
+            // Loading State
             if (c.extracting) ...[
-              const SizedBox(height: 22),
+              const SizedBox(height: 18),
               const Card(
                 child: Padding(
-                  padding: EdgeInsets.symmetric(vertical: 42, horizontal: 20),
+                  padding: EdgeInsets.symmetric(vertical: 44, horizontal: 20),
                   child: Column(
                     children: [
                       CircularProgressIndicator(color: AppTheme.primary),
                       SizedBox(height: 16),
                       Text(
-                        'Fetching video details & all available qualities...',
+                        'Analyzing video & fetching all HD / Audio streams...',
                         style: TextStyle(color: AppTheme.textSecondary, fontWeight: FontWeight.w500),
                       ),
                     ],
@@ -356,7 +509,13 @@ class _DownloaderViewState extends State<DownloaderView> {
               ),
             ],
 
-            // Extracted Media Preview + Formats
+            // Rich Welcome / Supported Platforms Showcase when idle
+            if (!c.extracting && media == null && c.extractError == null) ...[
+              const SizedBox(height: 18),
+              _buildWelcomeShowcase(),
+            ],
+
+            // Extracted Media Preview + Qualities
             if (!c.extracting && media != null) ...[
               const SizedBox(height: 18),
               _buildMediaPreviewCard(media),
@@ -366,6 +525,125 @@ class _DownloaderViewState extends State<DownloaderView> {
           ],
         ),
       ),
+    );
+  }
+
+  Widget _buildWelcomeShowcase() {
+    const platforms = [
+      (Icons.play_circle_filled_rounded, 'YouTube', Color(0xFFFF3B30)),
+      (Icons.facebook_rounded, 'Facebook', Color(0xFF1877F2)),
+      (Icons.camera_alt_rounded, 'Instagram', Color(0xFFE1306C)),
+      (Icons.music_video_rounded, 'TikTok', Color(0xFF00F2EA)),
+      (Icons.alternate_email_rounded, 'X / Twitter', Color(0xFFCBD5E1)),
+      (Icons.ondemand_video_rounded, 'Vimeo', Color(0xFF1AB7EA)),
+      (Icons.graphic_eq_rounded, 'SoundCloud', Color(0xFFFF5500)),
+      (Icons.public_rounded, '1,000+ Sites', AppTheme.primary),
+    ];
+
+    const highlights = [
+      (Icons.hd_rounded, 'Up to 4K & 60fps', 'Auto-merges HD video + AAC audio into faststart MP4'),
+      (Icons.headphones_rounded, 'Studio 320k MP3', 'Instant 320 / 256 / 192 / 128 kbps MP3 & native M4A'),
+      (Icons.radar_rounded, 'Browser Sniff HD', 'Captures decrypted .m3u8 streams on protected sites'),
+      (Icons.bolt_rounded, 'Multi-Thread Speed', '4x parallel chunk downloads directly on your device'),
+    ];
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Row(
+                  children: [
+                    Icon(Icons.apps_rounded, size: 18, color: Color(0xFFA5B4FC)),
+                    SizedBox(width: 8),
+                    Text('Supported Platforms', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    for (final p in platforms)
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFF0B1120),
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(color: AppTheme.border),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(p.$1, size: 16, color: p.$3),
+                            const SizedBox(width: 6),
+                            Text(p.$2, style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600)),
+                          ],
+                        ),
+                      ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 12),
+        LayoutBuilder(
+          builder: (context, constraints) {
+            final crossAxisCount = constraints.maxWidth >= 640 ? 2 : 1;
+            return GridView.count(
+              crossAxisCount: crossAxisCount,
+              shrinkWrap: true,
+              physics: const NeverScrollableScrollPhysics(),
+              mainAxisSpacing: 10,
+              crossAxisSpacing: 10,
+              childAspectRatio: crossAxisCount == 2 ? 3.5 : 4.2,
+              children: [
+                for (final h in highlights)
+                  Card(
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                      child: Row(
+                        children: [
+                          Container(
+                            width: 40,
+                            height: 40,
+                            decoration: BoxDecoration(
+                              color: AppTheme.primary.withValues(alpha: 0.14),
+                              borderRadius: BorderRadius.circular(11),
+                            ),
+                            child: Icon(h.$1, color: const Color(0xFFA5B4FC), size: 22),
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                Text(h.$2, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5)),
+                                const SizedBox(height: 2),
+                                Text(
+                                  h.$3,
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(fontSize: 11.5, color: AppTheme.textSecondary),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+              ],
+            );
+          },
+        ),
+      ],
     );
   }
 
@@ -404,26 +682,18 @@ class _DownloaderViewState extends State<DownloaderView> {
                           const Center(
                             child: Icon(Icons.movie_outlined, size: 42, color: AppTheme.textSecondary),
                           ),
-                        Positioned(
-                          top: 8,
-                          left: 8,
-                          child: _OverlayPill(text: media.platform),
-                        ),
+                        Positioned(top: 8, left: 8, child: _OverlayPill(text: media.platform)),
                         if (media.maxResolution != null)
                           Positioned(
                             top: 8,
                             right: 8,
                             child: _OverlayPill(
                               text: media.maxResolution!,
-                              color: AppTheme.primary.withValues(alpha: 0.9),
+                              color: AppTheme.primary.withValues(alpha: 0.92),
                             ),
                           ),
                         if (media.durationString.isNotEmpty)
-                          Positioned(
-                            bottom: 8,
-                            right: 8,
-                            child: _OverlayPill(text: media.durationString),
-                          ),
+                          Positioned(bottom: 8, right: 8, child: _OverlayPill(text: media.durationString)),
                       ],
                     ),
                   ),
@@ -445,13 +715,23 @@ class _DownloaderViewState extends State<DownloaderView> {
                     ),
                     if (media.uploader.isNotEmpty) ...[
                       const SizedBox(height: 6),
-                      Text(
-                        media.uploader,
-                        style: const TextStyle(
-                          fontSize: 13,
-                          fontWeight: FontWeight.w600,
-                          color: Color(0xFFA5B4FC),
-                        ),
+                      Row(
+                        children: [
+                          const Icon(Icons.person_outline_rounded, size: 15, color: Color(0xFFA5B4FC)),
+                          const SizedBox(width: 5),
+                          Expanded(
+                            child: Text(
+                              media.uploader,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w600,
+                                color: Color(0xFFA5B4FC),
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
                     ],
                     const SizedBox(height: 10),
@@ -479,7 +759,7 @@ class _DownloaderViewState extends State<DownloaderView> {
                             highlight: AppTheme.emerald,
                           ),
                         OutlinedButton.icon(
-                          onPressed: () => _triggerExtract(media.url, true),
+                          onPressed: () => _triggerExtract(media.url, true, media.referer, media.userAgent),
                           icon: const Icon(Icons.refresh_rounded, size: 16),
                           label: const Text('Refresh', style: TextStyle(fontSize: 12)),
                         ),
@@ -491,13 +771,13 @@ class _DownloaderViewState extends State<DownloaderView> {
                             }
                           },
                           icon: const Icon(Icons.open_in_new_rounded, size: 16),
-                          label: const Text('Open Source', style: TextStyle(fontSize: 12)),
+                          label: const Text('Source', style: TextStyle(fontSize: 12)),
                         ),
                         if (media.description != null)
                           OutlinedButton(
                             onPressed: () => setState(() => _showDescription = !_showDescription),
                             child: Text(
-                              _showDescription ? 'Hide Description' : 'Description',
+                              _showDescription ? 'Hide Info' : 'Description',
                               style: const TextStyle(fontSize: 12),
                             ),
                           ),
@@ -577,10 +857,21 @@ class _DownloaderViewState extends State<DownloaderView> {
           ),
           if (formats.isEmpty)
             Padding(
-              padding: const EdgeInsets.all(32),
-              child: Text(
-                'No ${_activeTab.toLowerCase()} formats available for this link.',
-                style: const TextStyle(color: AppTheme.textSecondary),
+              padding: const EdgeInsets.all(28),
+              child: Column(
+                children: [
+                  Text(
+                    'No ${_activeTab.toLowerCase()} formats found directly.',
+                    style: const TextStyle(color: AppTheme.textSecondary),
+                  ),
+                  const SizedBox(height: 10),
+                  FilledButton.icon(
+                    onPressed: _launchBrowserSniffer,
+                    style: FilledButton.styleFrom(backgroundColor: AppTheme.emerald, foregroundColor: Colors.black),
+                    icon: const Icon(Icons.radar_rounded, size: 17),
+                    label: const Text('Sniff HD Streams in Browser', style: TextStyle(fontWeight: FontWeight.w700)),
+                  ),
+                ],
               ),
             )
           else
@@ -599,6 +890,20 @@ class _DownloaderViewState extends State<DownloaderView> {
                   padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
                   child: Row(
                     children: [
+                      Container(
+                        width: 40,
+                        height: 40,
+                        decoration: BoxDecoration(
+                          color: (f.type == 'Video' ? AppTheme.primary : AppTheme.secondary).withValues(alpha: 0.14),
+                          borderRadius: BorderRadius.circular(11),
+                        ),
+                        child: Icon(
+                          f.type == 'Video' ? Icons.movie_creation_outlined : Icons.graphic_eq_rounded,
+                          color: f.type == 'Video' ? const Color(0xFFA5B4FC) : const Color(0xFFD8B4FE),
+                          size: 20,
+                        ),
+                      ),
+                      const SizedBox(width: 12),
                       Expanded(
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
@@ -728,6 +1033,134 @@ class _DownloaderViewState extends State<DownloaderView> {
   }
 }
 
+class _LiveActiveDownloadBanner extends StatelessWidget {
+  final DownloadTask task;
+  final int extraCount;
+  final VoidCallback onCancel;
+  final VoidCallback onOpenDownloads;
+
+  const _LiveActiveDownloadBanner({
+    required this.task,
+    required this.extraCount,
+    required this.onCancel,
+    required this.onOpenDownloads,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final isProcessing = task.status == DownloadStatus.processing;
+    return Card(
+      color: AppTheme.primary.withValues(alpha: 0.11),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(16),
+        side: BorderSide(color: AppTheme.primary.withValues(alpha: 0.4)),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                SizedBox(
+                  width: 34,
+                  height: 34,
+                  child: Stack(
+                    alignment: Alignment.center,
+                    children: [
+                      CircularProgressIndicator(
+                        value: isProcessing ? null : (task.progress / 100.0).clamp(0.0, 1.0),
+                        strokeWidth: 3.2,
+                        backgroundColor: AppTheme.surfaceLight,
+                        color: isProcessing ? AppTheme.secondary : AppTheme.emerald,
+                      ),
+                      Text(
+                        '${task.progress.round()}%',
+                        style: const TextStyle(fontSize: 9.5, fontWeight: FontWeight.w800),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        task.title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        isProcessing
+                            ? task.statusLine
+                            : '${task.formatLabel}${extraCount > 0 ? ' (+$extraCount more)' : ''}',
+                        style: const TextStyle(fontSize: 11.5, color: AppTheme.textSecondary),
+                      ),
+                    ],
+                  ),
+                ),
+                TextButton(
+                  onPressed: onOpenDownloads,
+                  child: const Text('View'),
+                ),
+                IconButton(
+                  tooltip: 'Cancel',
+                  onPressed: onCancel,
+                  icon: const Icon(Icons.close_rounded, size: 18, color: AppTheme.rose),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(99),
+              child: LinearProgressIndicator(
+                value: isProcessing ? null : (task.progress / 100.0).clamp(0.0, 1.0),
+                minHeight: 6,
+                backgroundColor: AppTheme.surfaceLight,
+                color: isProcessing ? AppTheme.secondary : AppTheme.emerald,
+              ),
+            ),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 10,
+              runSpacing: 6,
+              children: [
+                _MetaChip(
+                  icon: Icons.percent_rounded,
+                  label: '${task.progress.toStringAsFixed(1)}%',
+                  highlight: AppTheme.emerald,
+                ),
+                if (task.speed.isNotEmpty)
+                  _MetaChip(
+                    icon: Icons.speed_rounded,
+                    label: task.speed,
+                    highlight: const Color(0xFF38BDF8),
+                  ),
+                if (task.eta.isNotEmpty)
+                  _MetaChip(
+                    icon: Icons.timer_outlined,
+                    label: '${task.eta} remaining',
+                    highlight: AppTheme.amber,
+                  ),
+                if (task.totalSizeText.isNotEmpty)
+                  _MetaChip(
+                    icon: Icons.storage_rounded,
+                    label: task.downloadedText.isNotEmpty
+                        ? '${task.downloadedText} / ${task.totalSizeText}'
+                        : task.totalSizeText,
+                  ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 class _EngineStatusPill extends StatelessWidget {
   final bool initializing;
   final EngineStatus? status;
@@ -738,9 +1171,7 @@ class _EngineStatusPill extends StatelessWidget {
   Widget build(BuildContext context) {
     final ready = status?.ready == true;
     final color = initializing ? AppTheme.amber : (ready ? AppTheme.emerald : AppTheme.rose);
-    final label = initializing
-        ? 'Starting engine...'
-        : (ready ? 'On-Device Ready' : 'Setup Needed');
+    final label = initializing ? 'Starting...' : (ready ? 'Ready' : 'Setup');
 
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
@@ -757,11 +1188,8 @@ class _EngineStatusPill extends StatelessWidget {
             height: 8,
             decoration: BoxDecoration(color: color, shape: BoxShape.circle),
           ),
-          const SizedBox(width: 7),
-          Text(
-            label,
-            style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: color),
-          ),
+          const SizedBox(width: 6),
+          Text(label, style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: color)),
         ],
       ),
     );
@@ -812,7 +1240,7 @@ class _MetaChip extends StatelessWidget {
         children: [
           Icon(icon, size: 13, color: fg),
           const SizedBox(width: 5),
-          Text(label, style: TextStyle(fontSize: 11.5, color: fg, fontWeight: FontWeight.w500)),
+          Text(label, style: TextStyle(fontSize: 11.5, color: fg, fontWeight: FontWeight.w600)),
         ],
       ),
     );

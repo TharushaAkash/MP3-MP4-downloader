@@ -6,8 +6,25 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../models/media_info.dart';
 import '../services/media_engine.dart';
 
+class RecentMediaEntry {
+  final String url;
+  final String title;
+  final String platform;
+
+  const RecentMediaEntry({required this.url, required this.title, required this.platform});
+
+  Map<String, dynamic> toJson() => {'url': url, 'title': title, 'platform': platform};
+
+  factory RecentMediaEntry.fromJson(Map<String, dynamic> json) => RecentMediaEntry(
+        url: json['url']?.toString() ?? '',
+        title: json['title']?.toString() ?? 'Media',
+        platform: json['platform']?.toString() ?? 'Web',
+      );
+}
+
 class AppController extends ChangeNotifier {
   static const _historyKey = 'download_history_v1';
+  static const _recentKey = 'recent_links_v1';
   static const _downloadDirKey = 'custom_download_dir_v1';
 
   final MediaEngine _engine = createMediaEngine();
@@ -30,6 +47,7 @@ class AppController extends ChangeNotifier {
   String? extractErrorDetails;
 
   final List<DownloadTask> downloads = [];
+  final List<RecentMediaEntry> recentLinks = [];
 
   AppController() {
     _progressSub = _engine.progressStream.listen(_onProgress);
@@ -40,7 +58,8 @@ class AppController extends ChangeNotifier {
     return engineStatus?.defaultDownloadDir ?? '';
   }
 
-  int get activeDownloadCount => downloads.where((d) => d.isActive).length;
+  List<DownloadTask> get activeDownloads => downloads.where((d) => d.isActive).toList();
+  int get activeDownloadCount => activeDownloads.length;
 
   Future<void> init() async {
     initializing = true;
@@ -51,7 +70,6 @@ class AppController extends ChangeNotifier {
     initializing = false;
     notifyListeners();
 
-    // If Android launched via Share Sheet (e.g. from YouTube app), auto-extract the shared URL
     final shared = await _engine.getInitialSharedText();
     if (shared != null && shared.trim().isNotEmpty) {
       final urlMatch = RegExp(r'https?://\S+').firstMatch(shared);
@@ -65,6 +83,7 @@ class AppController extends ChangeNotifier {
     try {
       final prefs = await SharedPreferences.getInstance();
       customDownloadDir = prefs.getString(_downloadDirKey) ?? '';
+
       final rawHistory = prefs.getString(_historyKey);
       if (rawHistory != null && rawHistory.isNotEmpty) {
         final list = jsonDecode(rawHistory);
@@ -72,6 +91,16 @@ class AppController extends ChangeNotifier {
           downloads
             ..clear()
             ..addAll(list.whereType<Map>().map((m) => DownloadTask.fromJson(Map<String, dynamic>.from(m))));
+        }
+      }
+
+      final rawRecent = prefs.getString(_recentKey);
+      if (rawRecent != null && rawRecent.isNotEmpty) {
+        final list = jsonDecode(rawRecent);
+        if (list is List) {
+          recentLinks
+            ..clear()
+            ..addAll(list.whereType<Map>().map((m) => RecentMediaEntry.fromJson(Map<String, dynamic>.from(m))));
         }
       }
     } catch (_) {}
@@ -82,6 +111,16 @@ class AppController extends ChangeNotifier {
       final prefs = await SharedPreferences.getInstance();
       final serialized = jsonEncode(downloads.take(50).map((d) => d.toJson()).toList());
       await prefs.setString(_historyKey, serialized);
+    } catch (_) {}
+  }
+
+  Future<void> _saveRecent(RecentMediaEntry entry) async {
+    recentLinks.removeWhere((e) => e.url == entry.url);
+    recentLinks.insert(0, entry);
+    if (recentLinks.length > 6) recentLinks.removeRange(6, recentLinks.length);
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_recentKey, jsonEncode(recentLinks.map((e) => e.toJson()).toList()));
     } catch (_) {}
   }
 
@@ -138,7 +177,16 @@ class AppController extends ChangeNotifier {
     }
   }
 
-  Future<void> extract(String rawUrl, {bool forceRefresh = false}) async {
+  Future<List<SniffedStream>> openAndroidSniffer(String url) async {
+    return _engine.openNativeSniffer(url);
+  }
+
+  Future<void> extract(
+    String rawUrl, {
+    bool forceRefresh = false,
+    String? referer,
+    String? userAgent,
+  }) async {
     final url = rawUrl.trim();
     if (url.isEmpty || !RegExp(r'^https?://', caseSensitive: false).hasMatch(url)) {
       extractError = 'Please enter a valid http:// or https:// media URL.';
@@ -153,10 +201,23 @@ class AppController extends ChangeNotifier {
     notifyListeners();
 
     try {
-      currentMedia = await _engine.extractInfo(url, forceRefresh: forceRefresh);
+      final info = await _engine.extractInfo(
+        url,
+        forceRefresh: forceRefresh,
+        referer: referer,
+        userAgent: userAgent,
+      );
+      currentMedia = info;
+      if (referer == null) {
+        await _saveRecent(RecentMediaEntry(
+          url: url,
+          title: info.title,
+          platform: info.platform,
+        ));
+      }
     } catch (e) {
       final raw = e.toString().replaceFirst('Exception: ', '');
-      extractError = 'Could not extract video details from this URL.';
+      extractError = 'Could not extract video details directly.';
       extractErrorDetails = raw;
     } finally {
       extracting = false;
@@ -178,7 +239,7 @@ class AppController extends ChangeNotifier {
       ext: format.ext,
       status: DownloadStatus.downloading,
       progress: 0,
-      statusLine: 'Starting download...',
+      statusLine: 'Connecting...',
     );
 
     downloads.insert(0, task);
@@ -222,6 +283,8 @@ class AppController extends ChangeNotifier {
     task.progress = event.progress;
     if (event.speed.isNotEmpty) task.speed = event.speed;
     if (event.eta.isNotEmpty) task.eta = event.eta;
+    if (event.downloadedText.isNotEmpty) task.downloadedText = event.downloadedText;
+    if (event.totalSizeText.isNotEmpty) task.totalSizeText = event.totalSizeText;
     if (event.line.isNotEmpty) {
       task.statusLine = event.line;
       if (event.line.toLowerCase().contains('merging') ||

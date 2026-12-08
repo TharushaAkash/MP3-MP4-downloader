@@ -37,8 +37,20 @@ class _HomeShellState extends State<HomeShell> {
         Widget downloadsIcon({bool selected = false}) {
           final icon = Icon(selected ? Icons.download_done_rounded : Icons.download_rounded);
           if (activeCount == 0) return icon;
-          return Badge.count(count: activeCount, child: icon);
+          return Badge.count(
+            count: activeCount,
+            backgroundColor: AppTheme.emerald,
+            child: icon,
+          );
         }
+
+        final pageBody = AnimatedSwitcher(
+          duration: const Duration(milliseconds: 220),
+          child: KeyedSubtree(
+            key: ValueKey(_selectedIndex),
+            child: pages[_selectedIndex],
+          ),
+        );
 
         if (isWide) {
           return Scaffold(
@@ -49,17 +61,37 @@ class _HomeShellState extends State<HomeShell> {
                   onDestinationSelected: (i) => setState(() => _selectedIndex = i),
                   labelType: NavigationRailLabelType.all,
                   leading: Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 16),
-                    child: Container(
-                      width: 44,
-                      height: 44,
-                      decoration: BoxDecoration(
-                        gradient: const LinearGradient(
-                          colors: [AppTheme.primary, AppTheme.secondary],
+                    padding: const EdgeInsets.symmetric(vertical: 18),
+                    child: Column(
+                      children: [
+                        Container(
+                          width: 48,
+                          height: 48,
+                          decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(14),
+                            boxShadow: [
+                              BoxShadow(
+                                color: AppTheme.primary.withValues(alpha: 0.35),
+                                blurRadius: 14,
+                              ),
+                            ],
+                          ),
+                          child: ClipRRect(
+                            borderRadius: BorderRadius.circular(14),
+                            child: Image.asset('assets/logo.png', fit: BoxFit.cover),
+                          ),
                         ),
-                        borderRadius: BorderRadius.circular(14),
-                      ),
-                      child: const Icon(Icons.bolt_rounded, color: Colors.white, size: 26),
+                        const SizedBox(height: 6),
+                        const Text(
+                          'VeloGrab',
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w800,
+                            color: Color(0xFFA5B4FC),
+                            letterSpacing: 0.3,
+                          ),
+                        ),
+                      ],
                     ),
                   ),
                   destinations: [
@@ -81,14 +113,14 @@ class _HomeShellState extends State<HomeShell> {
                   ],
                 ),
                 const VerticalDivider(width: 1, color: AppTheme.border),
-                Expanded(child: pages[_selectedIndex]),
+                Expanded(child: pageBody),
               ],
             ),
           );
         }
 
         return Scaffold(
-          body: SafeArea(child: pages[_selectedIndex]),
+          body: SafeArea(child: pageBody),
           bottomNavigationBar: NavigationBar(
             selectedIndex: _selectedIndex,
             onDestinationSelected: (i) => setState(() => _selectedIndex = i),

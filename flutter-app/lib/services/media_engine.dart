@@ -8,7 +8,12 @@ abstract class MediaEngine {
 
   Future<EngineStatus> initialize();
 
-  Future<MediaInfo> extractInfo(String url, {bool forceRefresh = false});
+  Future<MediaInfo> extractInfo(
+    String url, {
+    bool forceRefresh = false,
+    String? referer,
+    String? userAgent,
+  });
 
   Future<DownloadResult> download({
     required String processId,
@@ -24,6 +29,8 @@ abstract class MediaEngine {
   Future<void> installMissingTools(void Function(String status, double? progress) onProgress);
 
   Future<String?> getInitialSharedText();
+
+  Future<List<SniffedStream>> openNativeSniffer(String url);
 
   Future<void> openFileOrFolder(String path, {bool revealInFolder = false});
 

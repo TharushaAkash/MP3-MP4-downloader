@@ -1,21 +1,21 @@
 import 'package:flutter/material.dart';
 import 'state/app_controller.dart';
 import 'ui/app_theme.dart';
-import 'ui/home_shell.dart';
+import 'ui/splash_screen.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
-  runApp(const MediaDownloaderApp());
+  runApp(const VeloGrabApp());
 }
 
-class MediaDownloaderApp extends StatefulWidget {
-  const MediaDownloaderApp({super.key});
+class VeloGrabApp extends StatefulWidget {
+  const VeloGrabApp({super.key});
 
   @override
-  State<MediaDownloaderApp> createState() => _MediaDownloaderAppState();
+  State<VeloGrabApp> createState() => _VeloGrabAppState();
 }
 
-class _MediaDownloaderAppState extends State<MediaDownloaderApp> {
+class _VeloGrabAppState extends State<VeloGrabApp> {
   late final AppController _controller;
 
   @override
@@ -33,10 +33,10 @@ class _MediaDownloaderAppState extends State<MediaDownloaderApp> {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'MP3 & MP4 Downloader',
+      title: 'VeloGrab — MP3 & MP4 Downloader',
       debugShowCheckedModeBanner: false,
       theme: AppTheme.darkTheme(),
-      home: HomeShell(controller: _controller),
+      home: SplashScreen(controller: _controller),
     );
   }
 }

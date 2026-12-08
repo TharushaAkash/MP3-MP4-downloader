@@ -18,7 +18,7 @@ class DownloadsView extends StatelessWidget {
     return Align(
       alignment: Alignment.topCenter,
       child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 920),
+        constraints: const BoxConstraints(maxWidth: 940),
         child: Column(
           children: [
             Padding(
@@ -35,7 +35,7 @@ class DownloadsView extends StatelessWidget {
                         ),
                         SizedBox(height: 3),
                         Text(
-                          'Real-time progress & saved files on your device',
+                          'Live speed, remaining time, progress & saved files',
                           style: TextStyle(fontSize: 13, color: AppTheme.textSecondary),
                         ),
                       ],
@@ -63,7 +63,7 @@ class DownloadsView extends StatelessWidget {
                       child: Column(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          Icon(Icons.download_for_offline_outlined, size: 54, color: AppTheme.border),
+                          Icon(Icons.download_for_offline_outlined, size: 58, color: AppTheme.border),
                           SizedBox(height: 12),
                           Text(
                             'No downloads yet',
@@ -120,6 +120,7 @@ class _DownloadTaskCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final color = _statusColor();
     final isDesktop = !Platform.isAndroid && !Platform.isIOS;
+    final isProcessing = task.status == DownloadStatus.processing;
 
     return Card(
       child: Padding(
@@ -133,10 +134,13 @@ class _DownloadTaskCard extends StatelessWidget {
                 ClipRRect(
                   borderRadius: BorderRadius.circular(10),
                   child: SizedBox(
-                    width: 84,
-                    height: 52,
-                    child: task.thumbnail != null
-                        ? Image.network(
+                    width: 88,
+                    height: 54,
+                    child: Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        if (task.thumbnail != null)
+                          Image.network(
                             task.thumbnail!,
                             fit: BoxFit.cover,
                             errorBuilder: (_, _, _) => Container(
@@ -144,10 +148,26 @@ class _DownloadTaskCard extends StatelessWidget {
                               child: const Icon(Icons.movie_outlined, color: AppTheme.textSecondary),
                             ),
                           )
-                        : Container(
+                        else
+                          Container(
                             color: AppTheme.surfaceLight,
                             child: const Icon(Icons.movie_outlined, color: AppTheme.textSecondary),
                           ),
+                        if (task.isActive)
+                          Container(
+                            color: Colors.black.withValues(alpha: 0.45),
+                            alignment: Alignment.center,
+                            child: Text(
+                              '${task.progress.round()}%',
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 13,
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
                   ),
                 ),
                 const SizedBox(width: 12),
@@ -186,7 +206,7 @@ class _DownloadTaskCard extends StatelessWidget {
                     children: [
                       if (isDesktop && task.status == DownloadStatus.completed && task.filePath != null) ...[
                         IconButton(
-                          tooltip: 'Open file',
+                          tooltip: 'Play / Open file',
                           onPressed: () => controller.openFile(task.filePath!),
                           icon: const Icon(Icons.play_circle_outline_rounded, color: AppTheme.emerald),
                         ),
@@ -205,35 +225,47 @@ class _DownloadTaskCard extends StatelessWidget {
                   ),
               ],
             ),
-            const SizedBox(height: 10),
+            const SizedBox(height: 11),
             if (task.isActive) ...[
               ClipRRect(
                 borderRadius: BorderRadius.circular(99),
                 child: LinearProgressIndicator(
-                  value: task.status == DownloadStatus.processing
-                      ? null
-                      : (task.progress / 100.0).clamp(0.0, 1.0),
+                  value: isProcessing ? null : (task.progress / 100.0).clamp(0.0, 1.0),
                   minHeight: 7,
                   backgroundColor: AppTheme.surfaceLight,
                   color: color,
                 ),
               ),
-              const SizedBox(height: 6),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              const SizedBox(height: 9),
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
                 children: [
-                  Expanded(
-                    child: Text(
-                      task.status == DownloadStatus.processing
-                          ? task.statusLine
-                          : '${task.progress.toStringAsFixed(1)}%${task.speed.isNotEmpty ? ' • ${task.speed}' : ''}',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(fontSize: 12, color: color, fontWeight: FontWeight.w600),
-                    ),
+                  _TelemetryBadge(
+                    icon: isProcessing ? Icons.auto_fix_high_rounded : Icons.downloading_rounded,
+                    label: isProcessing ? task.statusLine : '${task.progress.toStringAsFixed(1)}%',
+                    color: color,
                   ),
+                  if (task.speed.isNotEmpty)
+                    _TelemetryBadge(
+                      icon: Icons.speed_rounded,
+                      label: task.speed,
+                      color: const Color(0xFF38BDF8),
+                    ),
                   if (task.eta.isNotEmpty)
-                    Text('ETA ${task.eta}', style: const TextStyle(fontSize: 11.5, color: AppTheme.textSecondary)),
+                    _TelemetryBadge(
+                      icon: Icons.timer_outlined,
+                      label: '${task.eta} remaining',
+                      color: AppTheme.amber,
+                    ),
+                  if (task.totalSizeText.isNotEmpty)
+                    _TelemetryBadge(
+                      icon: Icons.storage_rounded,
+                      label: task.downloadedText.isNotEmpty
+                          ? '${task.downloadedText} / ${task.totalSizeText}'
+                          : task.totalSizeText,
+                      color: AppTheme.textSecondary,
+                    ),
                 ],
               ),
             ] else ...[
@@ -262,6 +294,37 @@ class _DownloadTaskCard extends StatelessWidget {
             ],
           ],
         ),
+      ),
+    );
+  }
+}
+
+class _TelemetryBadge extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final Color color;
+
+  const _TelemetryBadge({required this.icon, required this.label, required this.color});
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.12),
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: color.withValues(alpha: 0.3)),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 13, color: color),
+          const SizedBox(width: 5),
+          Text(
+            label,
+            style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: color),
+          ),
+        ],
       ),
     );
   }

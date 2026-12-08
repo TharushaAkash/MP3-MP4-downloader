@@ -27,6 +27,30 @@ class EngineStatus {
   }
 }
 
+class SniffedStream {
+  final String url;
+  final String kind;
+  final String referer;
+  final String userAgent;
+  final bool isMaster;
+
+  const SniffedStream({
+    required this.url,
+    required this.kind,
+    this.referer = '',
+    this.userAgent = '',
+    this.isMaster = false,
+  });
+
+  factory SniffedStream.fromJson(Map<String, dynamic> json) => SniffedStream(
+        url: json['url']?.toString() ?? '',
+        kind: json['kind']?.toString() ?? 'Stream',
+        referer: json['referer']?.toString() ?? '',
+        userAgent: json['userAgent']?.toString() ?? '',
+        isMaster: json['isMaster'] == true,
+      );
+}
+
 class MediaFormat {
   final String formatId;
   final String formatSelector;
@@ -93,6 +117,8 @@ class MediaInfo {
   final List<MediaFormat> videoFormats;
   final List<MediaFormat> audioFormats;
   final bool cached;
+  final String? referer;
+  final String? userAgent;
 
   const MediaInfo({
     required this.url,
@@ -114,9 +140,16 @@ class MediaInfo {
     required this.videoFormats,
     required this.audioFormats,
     this.cached = false,
+    this.referer,
+    this.userAgent,
   });
 
-  MediaInfo copyWith({bool? cached}) => MediaInfo(
+  MediaInfo copyWith({
+    bool? cached,
+    String? referer,
+    String? userAgent,
+  }) =>
+      MediaInfo(
         url: url,
         webpageUrl: webpageUrl,
         id: id,
@@ -136,6 +169,8 @@ class MediaInfo {
         videoFormats: videoFormats,
         audioFormats: audioFormats,
         cached: cached ?? this.cached,
+        referer: referer ?? this.referer,
+        userAgent: userAgent ?? this.userAgent,
       );
 }
 
@@ -153,6 +188,8 @@ class DownloadTask {
   double progress; // 0.0 to 100.0
   String speed;
   String eta;
+  String downloadedText;
+  String totalSizeText;
   String statusLine;
   String? filePath;
   int fileSize;
@@ -171,6 +208,8 @@ class DownloadTask {
     this.progress = 0,
     this.speed = '',
     this.eta = '',
+    this.downloadedText = '',
+    this.totalSizeText = '',
     this.statusLine = 'Starting...',
     this.filePath,
     this.fileSize = 0,
@@ -230,6 +269,8 @@ class DownloadProgressEvent {
   final double progress;
   final String speed;
   final String eta;
+  final String downloadedText;
+  final String totalSizeText;
   final String line;
 
   const DownloadProgressEvent({
@@ -237,6 +278,8 @@ class DownloadProgressEvent {
     required this.progress,
     this.speed = '',
     this.eta = '',
+    this.downloadedText = '',
+    this.totalSizeText = '',
     this.line = '',
   });
 }

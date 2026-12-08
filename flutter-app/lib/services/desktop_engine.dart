@@ -38,14 +38,14 @@ class DesktopMediaEngine implements MediaEngine {
   Future<String> _defaultDownloadDir() async {
     final dlDir = await getDownloadsDirectory();
     if (dlDir != null) {
-      final sub = Directory(p.join(dlDir.path, 'MediaDownloader'));
+      final sub = Directory(p.join(dlDir.path, 'VeloGrab'));
       if (!await sub.exists()) {
         await sub.create(recursive: true);
       }
       return sub.path;
     }
     final docs = await getApplicationDocumentsDirectory();
-    final fallback = Directory(p.join(docs.path, 'MediaDownloader'));
+    final fallback = Directory(p.join(docs.path, 'VeloGrab'));
     if (!await fallback.exists()) {
       await fallback.create(recursive: true);
     }
@@ -105,7 +105,7 @@ class DesktopMediaEngine implements MediaEngine {
     );
   }
 
-  List<String> _commonArgs() {
+  List<String> _commonArgs({String? referer, String? userAgent}) {
     final args = <String>[
       '--no-update',
       '--no-playlist',
@@ -118,13 +118,24 @@ class DesktopMediaEngine implements MediaEngine {
     if (_denoPath != null) {
       args.addAll(['--js-runtimes', 'deno:${_denoPath!}']);
     }
+    if (referer != null && referer.trim().isNotEmpty) {
+      args.addAll(['--referer', referer.trim()]);
+    }
+    if (userAgent != null && userAgent.trim().isNotEmpty) {
+      args.addAll(['--user-agent', userAgent.trim()]);
+    }
     return args;
   }
 
   @override
-  Future<MediaInfo> extractInfo(String url, {bool forceRefresh = false}) async {
+  Future<MediaInfo> extractInfo(
+    String url, {
+    bool forceRefresh = false,
+    String? referer,
+    String? userAgent,
+  }) async {
     final trimmed = url.trim();
-    if (!forceRefresh) {
+    if (!forceRefresh && referer == null) {
       final cached = _cache[trimmed];
       if (cached != null && DateTime.now().isBefore(cached.expiresAt)) {
         return cached.info.copyWith(cached: true);
@@ -138,7 +149,7 @@ class DesktopMediaEngine implements MediaEngine {
 
     final result = await Process.run(
       _ytDlpPath!,
-      [..._commonArgs(), '--skip-download', '--no-warnings', '-J', trimmed],
+      [..._commonArgs(referer: referer, userAgent: userAgent), '--skip-download', '--no-warnings', '-J', trimmed],
       stdoutEncoding: utf8,
       stderrEncoding: utf8,
     );
@@ -148,7 +159,10 @@ class DesktopMediaEngine implements MediaEngine {
       throw Exception(err.isNotEmpty ? err : 'yt-dlp failed (exit ${result.exitCode})');
     }
 
-    final parsed = parseYtDlpJson(result.stdout.toString(), trimmed);
+    final parsed = parseYtDlpJson(result.stdout.toString(), trimmed).copyWith(
+      referer: referer,
+      userAgent: userAgent,
+    );
     _cache[trimmed] = (info: parsed, expiresAt: DateTime.now().add(const Duration(minutes: 15)));
     return parsed;
   }
@@ -179,7 +193,7 @@ class DesktopMediaEngine implements MediaEngine {
     final outputTemplate = p.join(outputDir, '$safeName.%(ext)s');
 
     final args = <String>[
-      ..._commonArgs(),
+      ..._commonArgs(referer: media.referer, userAgent: media.userAgent),
       '--no-mtime',
       '--newline',
       '--progress',
@@ -226,16 +240,31 @@ class DesktopMediaEngine implements MediaEngine {
       if (trimmed.isEmpty) return;
 
       final pctMatch = RegExp(r'(\d+(?:\.\d+)?)%').firstMatch(trimmed);
+      final sizeMatch = RegExp(r'of\s+(~?[\d.]+\s*[KMGTP]?i?B)', caseSensitive: false).firstMatch(trimmed);
       final speedMatch = RegExp(r'at\s+([^\s]+/s)').firstMatch(trimmed);
       final etaMatch = RegExp(r'ETA\s+([0-9:]+)').firstMatch(trimmed);
 
       if (pctMatch != null) {
         final pct = double.tryParse(pctMatch.group(1)!) ?? 0;
+        final totalStr = sizeMatch?.group(1) ?? '';
+        String downloadedStr = '';
+        if (totalStr.isNotEmpty) {
+          final numMatch = RegExp(r'([\d.]+)\s*([KMGTP]?i?B)', caseSensitive: false).firstMatch(totalStr);
+          if (numMatch != null) {
+            final totalNum = double.tryParse(numMatch.group(1)!) ?? 0;
+            final unit = numMatch.group(2)!;
+            if (totalNum > 0) {
+              downloadedStr = '${(totalNum * (pct / 100.0)).toStringAsFixed(1)} $unit';
+            }
+          }
+        }
         _progressController.add(DownloadProgressEvent(
           processId: processId,
           progress: pct.clamp(0.0, 100.0),
           speed: speedMatch?.group(1) ?? '',
           eta: etaMatch?.group(1) ?? '',
+          downloadedText: downloadedStr,
+          totalSizeText: totalStr,
           line: trimmed,
         ));
       } else if (trimmed.startsWith('[Merger]') ||
@@ -346,7 +375,6 @@ class DesktopMediaEngine implements MediaEngine {
   Future<void> installMissingTools(void Function(String status, double? progress) onProgress) async {
     final binDir = await _ensureBinDir();
 
-    // 1. Install yt-dlp standalone binary
     if (await _findExecutable('yt-dlp') == null) {
       final ytUrl = Platform.isWindows
           ? 'https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe'
@@ -359,7 +387,6 @@ class DesktopMediaEngine implements MediaEngine {
       });
     }
 
-    // 2. Install Deno (recommended JS runtime for YouTube EJS challenges) on Windows
     if (Platform.isWindows && await _findExecutable('deno') == null) {
       onProgress('Downloading Deno JS runtime...', 0);
       final zipPath = p.join(binDir, 'deno.zip');
@@ -383,7 +410,6 @@ class DesktopMediaEngine implements MediaEngine {
       }
     }
 
-    // 3. Install FFmpeg on Windows (for MP3 conversion & HD MP4 merging)
     if (Platform.isWindows && await _findExecutable('ffmpeg') == null) {
       onProgress('Downloading FFmpeg...', 0);
       final zipPath = p.join(binDir, 'ffmpeg.zip');
@@ -414,6 +440,9 @@ class DesktopMediaEngine implements MediaEngine {
 
   @override
   Future<String?> getInitialSharedText() async => null;
+
+  @override
+  Future<List<SniffedStream>> openNativeSniffer(String url) async => [];
 
   @override
   Future<void> openFileOrFolder(String path, {bool revealInFolder = false}) async {
