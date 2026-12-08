@@ -722,7 +722,7 @@ export default async function getInfo(req, res) {
                 try {
                     const fallback = await runYtDlpInfo(url, {
                         skipCookies: true,
-                        playerClients: 'android_vr,tv_embedded,web_embedded,ios',
+                        playerClients: 'android_vr,tv,web_embedded,ios',
                     });
                     if (fallback.code === 0) {
                         result = fallback;

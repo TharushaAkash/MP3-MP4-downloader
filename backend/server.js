@@ -62,9 +62,23 @@ app.use(cors({
 app.use(express.json())
 
 app.get('/api/health', (req, res) => {
+  const proxyList = (process.env.YTDLP_PROXIES || '')
+    .split(/[\n,]+/)
+    .map((p) => p.trim())
+    .filter(Boolean)
+  const proxyCount = proxyList.length || (process.env.YTDLP_PROXY?.trim() ? 1 : 0)
+  const hasCookies = Boolean(
+    process.env.YOUTUBE_COOKIES_BASE64?.trim() ||
+    process.env.YOUTUBE_COOKIES?.trim() ||
+    (process.env.YTDLP_COOKIES_PATH?.trim() && fs.existsSync(process.env.YTDLP_COOKIES_PATH.trim())) ||
+    fs.existsSync('/etc/secrets/cookies.txt') ||
+    fs.existsSync('cookies.txt')
+  )
   res.json({
     status: 'ok',
     potProvider: bgutilReady,
+    hasCookies,
+    proxyCount,
     timestamp: new Date().toISOString(),
   })
 })
