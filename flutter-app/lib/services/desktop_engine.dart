@@ -296,12 +296,13 @@ class DesktopMediaEngine implements MediaEngine {
   }
 
   @override
-  Future<String> updateYtDlp() async {
+  Future<String> updateYtDlp({bool nightly = false}) async {
     _ytDlpPath ??= await _findExecutable('yt-dlp');
     if (_ytDlpPath == null) {
       throw Exception('yt-dlp is not installed yet.');
     }
-    final res = await Process.run(_ytDlpPath!, ['-U']);
+    final args = nightly ? ['--update-to', 'nightly'] : ['--update-to', 'stable'];
+    final res = await Process.run(_ytDlpPath!, args);
     final output = '${res.stdout}\n${res.stderr}'.trim();
     if (res.exitCode != 0) {
       throw Exception(output.isNotEmpty ? output : 'Update failed');

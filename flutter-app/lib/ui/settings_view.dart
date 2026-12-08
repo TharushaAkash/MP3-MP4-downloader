@@ -129,7 +129,7 @@ class SettingsView extends StatelessWidget {
                               : () async {
                                   final messenger = ScaffoldMessenger.of(context);
                                   try {
-                                    final msg = await controller.updateYtDlp();
+                                    final msg = await controller.updateYtDlp(nightly: false);
                                     messenger.showSnackBar(SnackBar(content: Text('yt-dlp update: $msg')));
                                   } catch (e) {
                                     messenger.showSnackBar(SnackBar(content: Text('Update failed: $e')));
@@ -142,7 +142,22 @@ class SettingsView extends StatelessWidget {
                                   child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
                                 )
                               : const Icon(Icons.system_update_alt_rounded, size: 18),
-                          label: Text(controller.updatingYtDlp ? 'Updating yt-dlp...' : 'Update yt-dlp'),
+                          label: Text(controller.updatingYtDlp ? 'Updating yt-dlp...' : 'Update yt-dlp (Stable)'),
+                        ),
+                        FilledButton.tonalIcon(
+                          onPressed: controller.updatingYtDlp
+                              ? null
+                              : () async {
+                                  final messenger = ScaffoldMessenger.of(context);
+                                  try {
+                                    final msg = await controller.updateYtDlp(nightly: true);
+                                    messenger.showSnackBar(SnackBar(content: Text('yt-dlp nightly: $msg')));
+                                  } catch (e) {
+                                    messenger.showSnackBar(SnackBar(content: Text('Nightly update failed: $e')));
+                                  }
+                                },
+                          icon: const Icon(Icons.bolt_rounded, size: 18),
+                          label: const Text('Update yt-dlp (Nightly)'),
                         ),
                         OutlinedButton.icon(
                           onPressed: controller.installingTools ? null : controller.installMissingTools,

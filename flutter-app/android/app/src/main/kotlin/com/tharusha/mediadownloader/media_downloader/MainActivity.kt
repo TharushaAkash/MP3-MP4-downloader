@@ -133,12 +133,18 @@ class MainActivity : FlutterActivity() {
                     }
 
                     "updateYtDlp" -> {
+                        val nightly = call.argument<Boolean>("nightly") ?: false
                         scope.launch {
                             try {
                                 ensureInitialized()
+                                val channel = if (nightly) {
+                                    YoutubeDL.UpdateChannel.NIGHTLY
+                                } else {
+                                    YoutubeDL.UpdateChannel.STABLE
+                                }
                                 val status = YoutubeDL.getInstance().updateYoutubeDL(
                                     applicationContext,
-                                    YoutubeDL.UpdateChannel.STABLE
+                                    channel
                                 )
                                 val ver = YoutubeDL.getInstance().version(applicationContext) ?: "updated"
                                 withContext(Dispatchers.Main) {

@@ -19,7 +19,7 @@ abstract class MediaEngine {
 
   Future<void> cancelDownload(String processId);
 
-  Future<String> updateYtDlp();
+  Future<String> updateYtDlp({bool nightly = false});
 
   Future<void> installMissingTools(void Function(String status, double? progress) onProgress);
 

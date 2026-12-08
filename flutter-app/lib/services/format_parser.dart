@@ -147,7 +147,7 @@ String? _pickBestThumbnail(Map<String, dynamic> data) {
 int _parseHeight(Map<String, dynamic> f) {
   final h = (f['height'] as num?)?.toInt();
   if (h != null && h > 0) return h;
-  final text = '${f['format_note'] ?? ''} ${f['resolution'] ?? ''} ${f['format'] ?? ''}';
+  final text = '${f['format_note'] ?? ''} ${f['resolution'] ?? ''} ${f['format'] ?? ''} ${f['format_id'] ?? ''}';
   final m = RegExp(r'(\d{3,4})p', caseSensitive: false).firstMatch(text) ??
       RegExp(r'\d+x(\d{3,4})', caseSensitive: false).firstMatch(text);
   return m != null ? int.tryParse(m.group(1)!) ?? 0 : 0;
@@ -359,8 +359,15 @@ MediaInfo parseYtDlpJson(String rawJson, String originalUrl) {
   for (int i = 0; i < unheighted.length; i++) {
     final f = unheighted[i];
     final rawId = f['format_id'].toString();
-    final labelBase = ((f['format_note'] ?? f['resolution'] ?? rawId).toString()).trim();
-    final dedupeKey = '${labelBase.toLowerCase()}_${f['ext'] ?? 'mp4'}_${f['acodec'] == 'none' ? 'm' : 'p'}';
+    final note = (f['format_note']?.toString() ?? '').trim();
+    final res = (f['resolution']?.toString() ?? '').trim();
+    final validNote = note.isNotEmpty && note.toLowerCase() != 'unknown' ? note : '';
+    final validRes = res.isNotEmpty && res.toLowerCase() != 'unknown' ? res : '';
+    final tbr = (f['tbr'] as num?)?.round();
+    final labelBase = validNote.isNotEmpty
+        ? validNote
+        : (validRes.isNotEmpty ? validRes : (tbr != null && tbr > 0 ? '$rawId (${formatBitrate(tbr)})' : rawId));
+    final dedupeKey = '${rawId.toLowerCase()}_${f['ext'] ?? 'mp4'}';
     if (!seenUnheighted.add(dedupeKey)) continue;
 
     final needsMerge = f['acodec'] == 'none' && nativeAudios.isNotEmpty;

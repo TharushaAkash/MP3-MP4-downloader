@@ -120,12 +120,12 @@ class AppController extends ChangeNotifier {
     }
   }
 
-  Future<String> updateYtDlp() async {
+  Future<String> updateYtDlp({bool nightly = false}) async {
     updatingYtDlp = true;
     updateMessage = null;
     notifyListeners();
     try {
-      final msg = await _engine.updateYtDlp();
+      final msg = await _engine.updateYtDlp(nightly: nightly);
       engineStatus = await _engine.initialize();
       updateMessage = msg;
       return msg;

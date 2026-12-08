@@ -118,8 +118,8 @@ class AndroidMediaEngine implements MediaEngine {
   }
 
   @override
-  Future<String> updateYtDlp() async {
-    final res = await _methodChannel.invokeMapMethod<String, dynamic>('updateYtDlp');
+  Future<String> updateYtDlp({bool nightly = false}) async {
+    final res = await _methodChannel.invokeMapMethod<String, dynamic>('updateYtDlp', {'nightly': nightly});
     final status = res?['status']?.toString() ?? 'DONE';
     final ver = res?['version']?.toString() ?? '';
     return '$status${ver.isNotEmpty ? ' ($ver)' : ''}';
