@@ -12,6 +12,7 @@ class AppController extends ChangeNotifier {
 
   final MediaEngine _engine = createMediaEngine();
   StreamSubscription<DownloadProgressEvent>? _progressSub;
+  StreamSubscription<String>? _sharedSub;
 
   EngineStatus? engineStatus;
   bool initializing = true;
@@ -23,6 +24,8 @@ class AppController extends ChangeNotifier {
   String? updateMessage;
 
   String customDownloadDir = '';
+  String currentInputUrl = '';
+  int sharedUrlVersion = 0;
 
   bool extracting = false;
   int _extractSeq = 0;
@@ -34,6 +37,17 @@ class AppController extends ChangeNotifier {
 
   AppController() {
     _progressSub = _engine.progressStream.listen(_onProgress);
+    _sharedSub = _engine.sharedTextStream.listen(_handleIncomingSharedText);
+  }
+
+  void _handleIncomingSharedText(String text) {
+    final urlMatch = RegExp(r'https?://\S+').firstMatch(text);
+    if (urlMatch == null) return;
+    final url = urlMatch.group(0)!.trim();
+    currentInputUrl = url;
+    sharedUrlVersion++;
+    notifyListeners();
+    unawaited(extract(url));
   }
 
   String get effectiveDownloadDir {
@@ -55,10 +69,7 @@ class AppController extends ChangeNotifier {
 
     final shared = await _engine.getInitialSharedText();
     if (shared != null && shared.trim().isNotEmpty) {
-      final urlMatch = RegExp(r'https?://\S+').firstMatch(shared);
-      if (urlMatch != null) {
-        unawaited(extract(urlMatch.group(0)!));
-      }
+      _handleIncomingSharedText(shared);
     }
   }
 
@@ -302,6 +313,7 @@ class AppController extends ChangeNotifier {
   @override
   void dispose() {
     _progressSub?.cancel();
+    _sharedSub?.cancel();
     _engine.dispose();
     super.dispose();
   }

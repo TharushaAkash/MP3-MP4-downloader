@@ -31,6 +31,7 @@ class MainActivity : FlutterActivity() {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val mainHandler = Handler(Looper.getMainLooper())
+    private var methodChannel: MethodChannel? = null
     private var progressSink: EventChannel.EventSink? = null
     @Volatile
     private var initialized = false
@@ -39,17 +40,33 @@ class MainActivity : FlutterActivity() {
 
     override fun onCreate(savedInstanceState: android.os.Bundle?) {
         super.onCreate(savedInstanceState)
-        handleShareIntent(intent)
+        handleShareIntent(intent, deliverLive = false)
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        handleShareIntent(intent)
+        setIntent(intent)
+        handleShareIntent(intent, deliverLive = true)
     }
 
-    private fun handleShareIntent(intent: Intent?) {
-        if (intent?.action == Intent.ACTION_SEND && intent.type == "text/plain") {
-            sharedText = intent.getStringExtra(Intent.EXTRA_TEXT)
+    private fun handleShareIntent(intent: Intent?, deliverLive: Boolean) {
+        if (intent?.action == Intent.ACTION_SEND && (intent.type == null || intent.type?.startsWith("text/") == true)) {
+            val extraText = intent.getStringExtra(Intent.EXTRA_TEXT)
+            val clipText = if (extraText.isNullOrBlank()) {
+                intent.clipData?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this)?.toString()
+            } else {
+                null
+            }
+            val text = extraText?.takeIf { it.isNotBlank() } ?: clipText
+            if (!text.isNullOrBlank()) {
+                if (deliverLive && methodChannel != null) {
+                    mainHandler.post {
+                        methodChannel?.invokeMethod("onSharedText", text)
+                    }
+                } else {
+                    sharedText = text
+                }
+            }
         }
     }
 
@@ -113,8 +130,9 @@ class MainActivity : FlutterActivity() {
                 }
             })
 
-        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, METHOD_CHANNEL)
-            .setMethodCallHandler { call, result ->
+        val channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, METHOD_CHANNEL)
+        methodChannel = channel
+        channel.setMethodCallHandler { call, result ->
                 when (call.method) {
                     "getSharedText" -> {
                         val text = sharedText

@@ -1,3 +1,4 @@
+import 'dart:ui';
 import 'package:flutter/material.dart';
 import '../state/app_controller.dart';
 import 'app_theme.dart';
@@ -16,6 +17,29 @@ class HomeShell extends StatefulWidget {
 
 class _HomeShellState extends State<HomeShell> {
   int _selectedIndex = 0;
+  int _lastSeenSharedVersion = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _lastSeenSharedVersion = widget.controller.sharedUrlVersion;
+    widget.controller.addListener(_onControllerChanged);
+  }
+
+  void _onControllerChanged() {
+    if (widget.controller.sharedUrlVersion != _lastSeenSharedVersion) {
+      _lastSeenSharedVersion = widget.controller.sharedUrlVersion;
+      if (_selectedIndex != 0 && mounted) {
+        setState(() => _selectedIndex = 0);
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.controller.removeListener(_onControllerChanged);
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -34,18 +58,10 @@ class _HomeShellState extends State<HomeShell> {
           SettingsView(controller: widget.controller),
         ];
 
-        Widget downloadsIcon({bool selected = false}) {
-          final icon = Icon(selected ? Icons.download_done_rounded : Icons.download_rounded);
-          if (activeCount == 0) return icon;
-          return Badge.count(
-            count: activeCount,
-            backgroundColor: AppTheme.emerald,
-            child: icon,
-          );
-        }
-
         final pageBody = AnimatedSwitcher(
-          duration: const Duration(milliseconds: 220),
+          duration: const Duration(milliseconds: 240),
+          switchInCurve: Curves.easeOutCubic,
+          switchOutCurve: Curves.easeIn,
           child: KeyedSubtree(
             key: ValueKey(_selectedIndex),
             child: pages[_selectedIndex],
@@ -54,96 +70,326 @@ class _HomeShellState extends State<HomeShell> {
 
         if (isWide) {
           return Scaffold(
-            body: Row(
-              children: [
-                NavigationRail(
-                  selectedIndex: _selectedIndex,
-                  onDestinationSelected: (i) => setState(() => _selectedIndex = i),
-                  labelType: NavigationRailLabelType.all,
-                  leading: Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 18),
-                    child: Column(
-                      children: [
-                        Container(
-                          width: 48,
-                          height: 48,
-                          decoration: BoxDecoration(
-                            borderRadius: BorderRadius.circular(14),
-                            boxShadow: [
-                              BoxShadow(
-                                color: AppTheme.primary.withValues(alpha: 0.35),
-                                blurRadius: 14,
+            body: AmbientBackdrop(
+              child: Row(
+                children: [
+                  // Modern translucent frosted desktop sidebar
+                  Container(
+                    width: 210,
+                    decoration: BoxDecoration(
+                      color: AppTheme.surface.withValues(alpha: 0.72),
+                      border: Border(
+                        right: BorderSide(color: Colors.white.withValues(alpha: 0.07)),
+                      ),
+                    ),
+                    child: SafeArea(
+                      child: Padding(
+                        padding: const EdgeInsets.fromLTRB(14, 22, 14, 20),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            // Brand lockup
+                            Row(
+                              children: [
+                                Container(
+                                  width: 42,
+                                  height: 42,
+                                  decoration: BoxDecoration(
+                                    borderRadius: BorderRadius.circular(13),
+                                    boxShadow: [
+                                      BoxShadow(
+                                        color: AppTheme.primary.withValues(alpha: 0.4),
+                                        blurRadius: 16,
+                                      ),
+                                    ],
+                                  ),
+                                  child: ClipRRect(
+                                    borderRadius: BorderRadius.circular(13),
+                                    child: Image.asset('assets/logo.png', fit: BoxFit.cover),
+                                  ),
+                                ),
+                                const SizedBox(width: 11),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      ShaderMask(
+                                        shaderCallback: (b) => AppTheme.brandTextGradient.createShader(b),
+                                        child: const Text(
+                                          'VeloGrab',
+                                          style: TextStyle(
+                                            fontSize: 18,
+                                            fontWeight: FontWeight.w900,
+                                            color: Colors.white,
+                                            letterSpacing: -0.3,
+                                          ),
+                                        ),
+                                      ),
+                                      const Text(
+                                        'Media Studio',
+                                        style: TextStyle(fontSize: 11, color: AppTheme.textSecondary),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 28),
+                            _SidebarNavItem(
+                              icon: Icons.auto_awesome_rounded,
+                              label: 'Extract',
+                              selected: _selectedIndex == 0,
+                              onTap: () => setState(() => _selectedIndex = 0),
+                            ),
+                            const SizedBox(height: 6),
+                            _SidebarNavItem(
+                              icon: Icons.download_rounded,
+                              label: 'Downloads',
+                              badgeCount: activeCount,
+                              selected: _selectedIndex == 1,
+                              onTap: () => setState(() => _selectedIndex = 1),
+                            ),
+                            const SizedBox(height: 6),
+                            _SidebarNavItem(
+                              icon: Icons.tune_rounded,
+                              label: 'Settings',
+                              selected: _selectedIndex == 2,
+                              onTap: () => setState(() => _selectedIndex = 2),
+                            ),
+                            const Spacer(),
+                            Container(
+                              padding: const EdgeInsets.all(12),
+                              decoration: BoxDecoration(
+                                color: Colors.white.withValues(alpha: 0.04),
+                                borderRadius: BorderRadius.circular(14),
+                                border: Border.all(color: Colors.white.withValues(alpha: 0.07)),
                               ),
-                            ],
-                          ),
-                          child: ClipRRect(
-                            borderRadius: BorderRadius.circular(14),
-                            child: Image.asset('assets/logo.png', fit: BoxFit.cover),
+                              child: Row(
+                                children: [
+                                  Container(
+                                    width: 8,
+                                    height: 8,
+                                    decoration: BoxDecoration(
+                                      color: widget.controller.engineStatus?.ready == true
+                                          ? AppTheme.emerald
+                                          : AppTheme.amber,
+                                      shape: BoxShape.circle,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Expanded(
+                                    child: Text(
+                                      widget.controller.engineStatus?.ready == true
+                                          ? 'yt-dlp ${widget.controller.engineStatus!.ytDlpVersion}'
+                                          : 'Engine setup',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(fontSize: 11.5, color: AppTheme.textSecondary),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                  Expanded(child: pageBody),
+                ],
+              ),
+            ),
+          );
+        }
+
+        // Modern floating frosted glass pill bottom bar for Mobile
+        return Scaffold(
+          extendBody: true,
+          body: AmbientBackdrop(
+            child: SafeArea(
+              bottom: false,
+              child: Padding(
+                padding: const EdgeInsets.only(bottom: 78),
+                child: pageBody,
+              ),
+            ),
+          ),
+          bottomNavigationBar: SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(18, 0, 18, 12),
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(26),
+                child: BackdropFilter(
+                  filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
+                  child: Container(
+                    height: 64,
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                    decoration: BoxDecoration(
+                      color: AppTheme.surface.withValues(alpha: 0.85),
+                      borderRadius: BorderRadius.circular(26),
+                      border: Border.all(color: Colors.white.withValues(alpha: 0.11)),
+                      boxShadow: [
+                        BoxShadow(
+                          color: Colors.black.withValues(alpha: 0.45),
+                          blurRadius: 24,
+                          offset: const Offset(0, 8),
+                        ),
+                      ],
+                    ),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: _FloatingNavPill(
+                            icon: Icons.auto_awesome_rounded,
+                            label: 'Extract',
+                            selected: _selectedIndex == 0,
+                            onTap: () => setState(() => _selectedIndex = 0),
                           ),
                         ),
-                        const SizedBox(height: 6),
-                        const Text(
-                          'VeloGrab',
-                          style: TextStyle(
-                            fontSize: 11,
-                            fontWeight: FontWeight.w800,
-                            color: Color(0xFFA5B4FC),
-                            letterSpacing: 0.3,
+                        Expanded(
+                          child: _FloatingNavPill(
+                            icon: Icons.download_rounded,
+                            label: 'Downloads',
+                            badgeCount: activeCount,
+                            selected: _selectedIndex == 1,
+                            onTap: () => setState(() => _selectedIndex = 1),
+                          ),
+                        ),
+                        Expanded(
+                          child: _FloatingNavPill(
+                            icon: Icons.tune_rounded,
+                            label: 'Settings',
+                            selected: _selectedIndex == 2,
+                            onTap: () => setState(() => _selectedIndex = 2),
                           ),
                         ),
                       ],
                     ),
                   ),
-                  destinations: [
-                    const NavigationRailDestination(
-                      icon: Icon(Icons.explore_outlined),
-                      selectedIcon: Icon(Icons.explore_rounded),
-                      label: Text('Extract'),
-                    ),
-                    NavigationRailDestination(
-                      icon: downloadsIcon(),
-                      selectedIcon: downloadsIcon(selected: true),
-                      label: const Text('Downloads'),
-                    ),
-                    const NavigationRailDestination(
-                      icon: Icon(Icons.tune_outlined),
-                      selectedIcon: Icon(Icons.tune_rounded),
-                      label: Text('Settings'),
-                    ),
-                  ],
                 ),
-                const VerticalDivider(width: 1, color: AppTheme.border),
-                Expanded(child: pageBody),
-              ],
+              ),
             ),
-          );
-        }
-
-        return Scaffold(
-          body: SafeArea(child: pageBody),
-          bottomNavigationBar: NavigationBar(
-            selectedIndex: _selectedIndex,
-            onDestinationSelected: (i) => setState(() => _selectedIndex = i),
-            destinations: [
-              const NavigationDestination(
-                icon: Icon(Icons.explore_outlined),
-                selectedIcon: Icon(Icons.explore_rounded),
-                label: 'Extract',
-              ),
-              NavigationDestination(
-                icon: downloadsIcon(),
-                selectedIcon: downloadsIcon(selected: true),
-                label: 'Downloads',
-              ),
-              const NavigationDestination(
-                icon: Icon(Icons.tune_outlined),
-                selectedIcon: Icon(Icons.tune_rounded),
-                label: 'Settings',
-              ),
-            ],
           ),
         );
       },
+    );
+  }
+}
+
+class _SidebarNavItem extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final int badgeCount;
+  final bool selected;
+  final VoidCallback onTap;
+
+  const _SidebarNavItem({
+    required this.icon,
+    required this.label,
+    this.badgeCount = 0,
+    required this.selected,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(14),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 200),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+        decoration: BoxDecoration(
+          gradient: selected ? AppTheme.primaryGradient : null,
+          color: selected ? null : Colors.transparent,
+          borderRadius: BorderRadius.circular(14),
+          boxShadow: selected
+              ? [BoxShadow(color: AppTheme.primary.withValues(alpha: 0.35), blurRadius: 14)]
+              : null,
+        ),
+        child: Row(
+          children: [
+            Icon(icon, size: 20, color: selected ? Colors.white : AppTheme.textSecondary),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Text(
+                label,
+                style: TextStyle(
+                  fontSize: 14,
+                  fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                  color: selected ? Colors.white : AppTheme.textSecondary,
+                ),
+              ),
+            ),
+            if (badgeCount > 0)
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                decoration: BoxDecoration(
+                  color: selected ? Colors.white.withValues(alpha: 0.25) : AppTheme.emerald,
+                  borderRadius: BorderRadius.circular(99),
+                ),
+                child: Text(
+                  '$badgeCount',
+                  style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: Colors.white),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _FloatingNavPill extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final int badgeCount;
+  final bool selected;
+  final VoidCallback onTap;
+
+  const _FloatingNavPill({
+    required this.icon,
+    required this.label,
+    this.badgeCount = 0,
+    required this.selected,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(20),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 200),
+        decoration: BoxDecoration(
+          gradient: selected ? AppTheme.primaryGradient : null,
+          borderRadius: BorderRadius.circular(20),
+        ),
+        child: Center(
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              badgeCount > 0
+                  ? Badge.count(
+                      count: badgeCount,
+                      backgroundColor: AppTheme.emerald,
+                      child: Icon(icon, size: 20, color: selected ? Colors.white : AppTheme.textSecondary),
+                    )
+                  : Icon(icon, size: 20, color: selected ? Colors.white : AppTheme.textSecondary),
+              const SizedBox(width: 6),
+              Text(
+                label,
+                style: TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                  color: selected ? Colors.white : AppTheme.textSecondary,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }

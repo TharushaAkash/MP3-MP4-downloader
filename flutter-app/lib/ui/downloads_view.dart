@@ -14,27 +14,58 @@ class DownloadsView extends StatelessWidget {
   Widget build(BuildContext context) {
     final items = controller.downloads;
     final hasCompleted = items.any((d) => !d.isActive);
+    final activeCount = items.where((d) => d.isActive).length;
 
     return Align(
       alignment: Alignment.topCenter,
       child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 940),
+        constraints: const BoxConstraints(maxWidth: 960),
         child: Column(
           children: [
             Padding(
-              padding: const EdgeInsets.fromLTRB(18, 22, 18, 12),
+              padding: const EdgeInsets.fromLTRB(18, 22, 18, 14),
               child: Row(
                 children: [
-                  const Expanded(
+                  Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(
-                          'Downloads',
-                          style: TextStyle(fontSize: 24, fontWeight: FontWeight.w800),
+                        Row(
+                          children: [
+                            ShaderMask(
+                              shaderCallback: (bounds) => AppTheme.brandTextGradient.createShader(bounds),
+                              child: const Text(
+                                'Downloads',
+                                style: TextStyle(
+                                  fontSize: 26,
+                                  fontWeight: FontWeight.w900,
+                                  letterSpacing: -0.6,
+                                  color: Colors.white,
+                                ),
+                              ),
+                            ),
+                            if (activeCount > 0) ...[
+                              const SizedBox(width: 10),
+                              Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
+                                decoration: BoxDecoration(
+                                  gradient: AppTheme.primaryGradient,
+                                  borderRadius: BorderRadius.circular(99),
+                                ),
+                                child: Text(
+                                  '$activeCount active',
+                                  style: const TextStyle(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w800,
+                                    color: Colors.white,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ],
                         ),
-                        SizedBox(height: 3),
-                        Text(
+                        const SizedBox(height: 3),
+                        const Text(
                           'Live speed, remaining time, progress & saved files',
                           style: TextStyle(fontSize: 13, color: AppTheme.textSecondary),
                         ),
@@ -49,9 +80,10 @@ class DownloadsView extends StatelessWidget {
                     ),
                   if (hasCompleted) ...[
                     const SizedBox(width: 8),
-                    TextButton(
+                    TextButton.icon(
                       onPressed: controller.clearCompletedHistory,
-                      child: const Text('Clear History'),
+                      icon: const Icon(Icons.cleaning_services_rounded, size: 16),
+                      label: const Text('Clear'),
                     ),
                   ],
                 ],
@@ -59,28 +91,54 @@ class DownloadsView extends StatelessWidget {
             ),
             Expanded(
               child: items.isEmpty
-                  ? const Center(
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(Icons.download_for_offline_outlined, size: 58, color: AppTheme.border),
-                          SizedBox(height: 12),
-                          Text(
-                            'No downloads yet',
-                            style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: AppTheme.textSecondary),
+                  ? Center(
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 24),
+                        child: GlassCard(
+                          padding: const EdgeInsets.symmetric(horizontal: 32, vertical: 34),
+                          radius: 26,
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Container(
+                                width: 64,
+                                height: 64,
+                                decoration: BoxDecoration(
+                                  shape: BoxShape.circle,
+                                  gradient: LinearGradient(
+                                    colors: [
+                                      AppTheme.primary.withValues(alpha: 0.22),
+                                      AppTheme.cyan.withValues(alpha: 0.14),
+                                    ],
+                                  ),
+                                  border: Border.all(color: AppTheme.primary.withValues(alpha: 0.35)),
+                                ),
+                                child: const Icon(
+                                  Icons.download_for_offline_rounded,
+                                  size: 32,
+                                  color: AppTheme.cyan,
+                                ),
+                              ),
+                              const SizedBox(height: 14),
+                              const Text(
+                                'No downloads yet',
+                                style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
+                              ),
+                              const SizedBox(height: 6),
+                              const Text(
+                                'Extract a link or share from YouTube / Facebook\nand pick a quality to start downloading.',
+                                textAlign: TextAlign.center,
+                                style: TextStyle(fontSize: 13, color: AppTheme.textSecondary, height: 1.45),
+                              ),
+                            ],
                           ),
-                          SizedBox(height: 4),
-                          Text(
-                            'Extract a link and pick a quality to start downloading.',
-                            style: TextStyle(fontSize: 13, color: Color(0xFF64748B)),
-                          ),
-                        ],
+                        ),
                       ),
                     )
                   : ListView.separated(
-                      padding: const EdgeInsets.fromLTRB(18, 4, 18, 28),
+                      padding: const EdgeInsets.fromLTRB(18, 4, 18, 108),
                       itemCount: items.length,
-                      separatorBuilder: (_, _) => const SizedBox(height: 10),
+                      separatorBuilder: (_, _) => const SizedBox(height: 12),
                       itemBuilder: (context, index) {
                         final task = items[index];
                         return _DownloadTaskCard(task: task, controller: controller);
@@ -122,154 +180,168 @@ class _DownloadTaskCard extends StatelessWidget {
     final isDesktop = !Platform.isAndroid && !Platform.isIOS;
     final isProcessing = task.status == DownloadStatus.processing;
 
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(14),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                ClipRRect(
-                  borderRadius: BorderRadius.circular(10),
-                  child: SizedBox(
-                    width: 88,
-                    height: 54,
-                    child: Stack(
-                      fit: StackFit.expand,
-                      children: [
-                        if (task.thumbnail != null)
-                          Image.network(
-                            task.thumbnail!,
-                            fit: BoxFit.cover,
-                            errorBuilder: (_, _, _) => Container(
-                              color: AppTheme.surfaceLight,
-                              child: const Icon(Icons.movie_outlined, color: AppTheme.textSecondary),
-                            ),
-                          )
-                        else
-                          Container(
+    return GlassCard(
+      padding: const EdgeInsets.all(15),
+      radius: 22,
+      borderColor: task.isActive
+          ? color.withValues(alpha: 0.38)
+          : Colors.white.withValues(alpha: 0.08),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              ClipRRect(
+                borderRadius: BorderRadius.circular(12),
+                child: SizedBox(
+                  width: 92,
+                  height: 56,
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      if (task.thumbnail != null)
+                        Image.network(
+                          task.thumbnail!,
+                          fit: BoxFit.cover,
+                          errorBuilder: (_, _, _) => Container(
                             color: AppTheme.surfaceLight,
                             child: const Icon(Icons.movie_outlined, color: AppTheme.textSecondary),
                           ),
-                        if (task.isActive)
-                          Container(
-                            color: Colors.black.withValues(alpha: 0.45),
-                            alignment: Alignment.center,
-                            child: Text(
-                              '${task.progress.round()}%',
-                              style: const TextStyle(
-                                color: Colors.white,
-                                fontSize: 13,
-                                fontWeight: FontWeight.w800,
-                              ),
+                        )
+                      else
+                        Container(
+                          color: AppTheme.surfaceLight,
+                          child: const Icon(Icons.movie_outlined, color: AppTheme.textSecondary),
+                        ),
+                      if (task.isActive)
+                        Container(
+                          color: Colors.black.withValues(alpha: 0.52),
+                          alignment: Alignment.center,
+                          child: Text(
+                            '${task.progress.round()}%',
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w900,
                             ),
                           ),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(width: 13),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      task.title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14.5),
+                    ),
+                    const SizedBox(height: 5),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 4,
+                      children: [
+                        if (task.platform.isNotEmpty)
+                          _MetaPill(label: task.platform, color: AppTheme.cyan),
+                        if (task.formatLabel.isNotEmpty)
+                          _MetaPill(label: task.formatLabel, color: AppTheme.primary),
+                        if (task.fileSize > 0)
+                          _MetaPill(label: formatFileSize(task.fileSize), color: AppTheme.textSecondary),
                       ],
                     ),
-                  ),
+                  ],
                 ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        task.title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        [
-                          task.platform,
-                          task.formatLabel,
-                          if (task.fileSize > 0) formatFileSize(task.fileSize),
-                        ].where((s) => s.isNotEmpty).join(' • '),
-                        style: const TextStyle(fontSize: 12, color: AppTheme.textSecondary),
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(width: 8),
-                if (task.isActive)
-                  IconButton(
-                    tooltip: 'Cancel download',
-                    onPressed: () => controller.cancelDownload(task.id),
-                    icon: const Icon(Icons.close_rounded, color: AppTheme.rose),
-                  )
-                else
-                  Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      if (isDesktop && task.status == DownloadStatus.completed && task.filePath != null) ...[
-                        IconButton(
-                          tooltip: 'Play / Open file',
-                          onPressed: () => controller.openFile(task.filePath!),
-                          icon: const Icon(Icons.play_circle_outline_rounded, color: AppTheme.emerald),
-                        ),
-                        IconButton(
-                          tooltip: 'Show in folder',
-                          onPressed: () => controller.openFile(task.filePath!, revealInFolder: true),
-                          icon: const Icon(Icons.folder_open_rounded, color: AppTheme.textSecondary),
-                        ),
-                      ],
+              ),
+              const SizedBox(width: 6),
+              if (task.isActive)
+                IconButton(
+                  tooltip: 'Cancel download',
+                  onPressed: () => controller.cancelDownload(task.id),
+                  icon: const Icon(Icons.close_rounded, color: AppTheme.rose),
+                )
+              else
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (isDesktop && task.status == DownloadStatus.completed && task.filePath != null) ...[
                       IconButton(
-                        tooltip: 'Remove from list',
-                        onPressed: () => controller.removeDownloadRecord(task.id),
-                        icon: const Icon(Icons.delete_outline_rounded, color: AppTheme.textSecondary),
+                        tooltip: 'Play / Open file',
+                        onPressed: () => controller.openFile(task.filePath!),
+                        icon: const Icon(Icons.play_circle_filled_rounded, color: AppTheme.emerald),
+                      ),
+                      IconButton(
+                        tooltip: 'Show in folder',
+                        onPressed: () => controller.openFile(task.filePath!, revealInFolder: true),
+                        icon: const Icon(Icons.folder_open_rounded, color: AppTheme.textSecondary),
                       ),
                     ],
+                    IconButton(
+                      tooltip: 'Remove from list',
+                      onPressed: () => controller.removeDownloadRecord(task.id),
+                      icon: const Icon(Icons.delete_outline_rounded, color: AppTheme.textSecondary),
+                    ),
+                  ],
+                ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          if (task.isActive) ...[
+            ClipRRect(
+              borderRadius: BorderRadius.circular(99),
+              child: LinearProgressIndicator(
+                value: isProcessing ? null : (task.progress / 100.0).clamp(0.0, 1.0),
+                minHeight: 7,
+                backgroundColor: Colors.white.withValues(alpha: 0.08),
+                color: color,
+              ),
+            ),
+            const SizedBox(height: 10),
+            Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              children: [
+                _TelemetryBadge(
+                  icon: isProcessing ? Icons.auto_fix_high_rounded : Icons.downloading_rounded,
+                  label: isProcessing ? task.statusLine : '${task.progress.toStringAsFixed(1)}%',
+                  color: color,
+                ),
+                if (task.speed.isNotEmpty)
+                  _TelemetryBadge(
+                    icon: Icons.speed_rounded,
+                    label: task.speed,
+                    color: AppTheme.cyan,
+                  ),
+                if (task.eta.isNotEmpty)
+                  _TelemetryBadge(
+                    icon: Icons.timer_outlined,
+                    label: '${task.eta} remaining',
+                    color: AppTheme.amber,
+                  ),
+                if (task.totalSizeText.isNotEmpty)
+                  _TelemetryBadge(
+                    icon: Icons.storage_rounded,
+                    label: task.downloadedText.isNotEmpty
+                        ? '${task.downloadedText} / ${task.totalSizeText}'
+                        : task.totalSizeText,
+                    color: AppTheme.textSecondary,
                   ),
               ],
             ),
-            const SizedBox(height: 11),
-            if (task.isActive) ...[
-              ClipRRect(
-                borderRadius: BorderRadius.circular(99),
-                child: LinearProgressIndicator(
-                  value: isProcessing ? null : (task.progress / 100.0).clamp(0.0, 1.0),
-                  minHeight: 7,
-                  backgroundColor: AppTheme.surfaceLight,
-                  color: color,
-                ),
+          ] else ...[
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+              decoration: BoxDecoration(
+                color: color.withValues(alpha: 0.09),
+                borderRadius: BorderRadius.circular(11),
+                border: Border.all(color: color.withValues(alpha: 0.22)),
               ),
-              const SizedBox(height: 9),
-              Wrap(
-                spacing: 8,
-                runSpacing: 6,
-                children: [
-                  _TelemetryBadge(
-                    icon: isProcessing ? Icons.auto_fix_high_rounded : Icons.downloading_rounded,
-                    label: isProcessing ? task.statusLine : '${task.progress.toStringAsFixed(1)}%',
-                    color: color,
-                  ),
-                  if (task.speed.isNotEmpty)
-                    _TelemetryBadge(
-                      icon: Icons.speed_rounded,
-                      label: task.speed,
-                      color: const Color(0xFF38BDF8),
-                    ),
-                  if (task.eta.isNotEmpty)
-                    _TelemetryBadge(
-                      icon: Icons.timer_outlined,
-                      label: '${task.eta} remaining',
-                      color: AppTheme.amber,
-                    ),
-                  if (task.totalSizeText.isNotEmpty)
-                    _TelemetryBadge(
-                      icon: Icons.storage_rounded,
-                      label: task.downloadedText.isNotEmpty
-                          ? '${task.downloadedText} / ${task.totalSizeText}'
-                          : task.totalSizeText,
-                      color: AppTheme.textSecondary,
-                    ),
-                ],
-              ),
-            ] else ...[
-              Row(
+              child: Row(
                 children: [
                   Icon(
                     task.status == DownloadStatus.completed
@@ -278,7 +350,7 @@ class _DownloadTaskCard extends StatelessWidget {
                     size: 16,
                     color: color,
                   ),
-                  const SizedBox(width: 6),
+                  const SizedBox(width: 8),
                   Expanded(
                     child: Text(
                       task.status == DownloadStatus.failed
@@ -286,14 +358,37 @@ class _DownloadTaskCard extends StatelessWidget {
                           : (task.filePath ?? task.statusLine),
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
-                      style: TextStyle(fontSize: 12, color: color),
+                      style: TextStyle(fontSize: 12, color: color, fontWeight: FontWeight.w600),
                     ),
                   ),
                 ],
               ),
-            ],
+            ),
           ],
-        ),
+        ],
+      ),
+    );
+  }
+}
+
+class _MetaPill extends StatelessWidget {
+  final String label;
+  final Color color;
+
+  const _MetaPill({required this.label, required this.color});
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2.5),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.12),
+        borderRadius: BorderRadius.circular(7),
+        border: Border.all(color: color.withValues(alpha: 0.24)),
+      ),
+      child: Text(
+        label,
+        style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: color),
       ),
     );
   }
@@ -309,11 +404,11 @@ class _TelemetryBadge extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4.5),
       decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.12),
-        borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: color.withValues(alpha: 0.3)),
+        color: color.withValues(alpha: 0.13),
+        borderRadius: BorderRadius.circular(9),
+        border: Border.all(color: color.withValues(alpha: 0.28)),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,

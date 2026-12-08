@@ -5,6 +5,7 @@ import 'desktop_engine.dart';
 
 abstract class MediaEngine {
   Stream<DownloadProgressEvent> get progressStream;
+  Stream<String> get sharedTextStream;
 
   Future<EngineStatus> initialize();
 

@@ -26,9 +26,29 @@ class _DownloaderViewState extends State<DownloaderView> {
   String _activeTab = 'Video';
   bool _showErrorDetails = false;
   bool _showDescription = false;
+  int _lastSyncedSharedVersion = -1;
+
+  @override
+  void initState() {
+    super.initState();
+    _syncSharedUrlIfNeeded();
+    widget.controller.addListener(_syncSharedUrlIfNeeded);
+  }
+
+  void _syncSharedUrlIfNeeded() {
+    final c = widget.controller;
+    if (c.sharedUrlVersion != _lastSyncedSharedVersion && c.currentInputUrl.isNotEmpty) {
+      _lastSyncedSharedVersion = c.sharedUrlVersion;
+      if (_urlController.text != c.currentInputUrl) {
+        _urlController.text = c.currentInputUrl;
+      }
+      if (mounted) setState(() {});
+    }
+  }
 
   @override
   void dispose() {
+    widget.controller.removeListener(_syncSharedUrlIfNeeded);
     _urlController.dispose();
     super.dispose();
   }
@@ -120,7 +140,7 @@ class _DownloaderViewState extends State<DownloaderView> {
         return AppTheme.emerald;
       case 'HD':
       case 'High':
-        return const Color(0xFF38BDF8);
+        return AppTheme.cyan;
       default:
         return AppTheme.textSecondary;
     }
@@ -132,248 +152,245 @@ class _DownloaderViewState extends State<DownloaderView> {
     final status = c.engineStatus;
     final media = c.currentMedia;
     final activeDownloads = c.activeDownloads;
+    final isWide = MediaQuery.of(context).size.width >= 760;
 
     return Align(
       alignment: Alignment.topCenter,
       child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 940),
+        constraints: const BoxConstraints(maxWidth: 960),
         child: ListView(
-          padding: const EdgeInsets.fromLTRB(18, 20, 18, 36),
+          padding: const EdgeInsets.fromLTRB(18, 22, 18, 36),
           children: [
-            // Branded Header
+            // Modern Hero Header
             Row(
               children: [
-                Container(
-                  width: 44,
-                  height: 44,
-                  decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(13),
-                    boxShadow: [
-                      BoxShadow(
-                        color: AppTheme.primary.withValues(alpha: 0.3),
-                        blurRadius: 12,
-                      ),
-                    ],
+                if (!isWide) ...[
+                  Container(
+                    width: 44,
+                    height: 44,
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(14),
+                      boxShadow: [
+                        BoxShadow(color: AppTheme.primary.withValues(alpha: 0.4), blurRadius: 16),
+                      ],
+                    ),
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(14),
+                      child: Image.asset('assets/logo.png', fit: BoxFit.cover),
+                    ),
                   ),
-                  child: ClipRRect(
-                    borderRadius: BorderRadius.circular(13),
-                    child: Image.asset('assets/logo.png', fit: BoxFit.cover),
-                  ),
-                ),
-                const SizedBox(width: 12),
+                  const SizedBox(width: 12),
+                ],
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       ShaderMask(
-                        shaderCallback: (bounds) => const LinearGradient(
-                          colors: [Colors.white, Color(0xFFA5B4FC), Color(0xFF38BDF8)],
-                        ).createShader(bounds),
-                        child: const Text(
-                          'VeloGrab',
-                          style: TextStyle(
-                            fontSize: 23,
+                        shaderCallback: (b) => AppTheme.brandTextGradient.createShader(b),
+                        child: Text(
+                          isWide ? 'Extract & Download' : 'VeloGrab',
+                          style: const TextStyle(
+                            fontSize: 26,
                             fontWeight: FontWeight.w900,
                             color: Colors.white,
-                            letterSpacing: -0.4,
+                            letterSpacing: -0.6,
                           ),
                         ),
                       ),
+                      const SizedBox(height: 2),
                       const Text(
-                        'On-Device 4K Video & 320k MP3 Downloader',
-                        style: TextStyle(fontSize: 12, color: AppTheme.textSecondary),
+                        '4K Video & 320 kbps MP3 • Direct on-device engine',
+                        style: TextStyle(fontSize: 12.5, color: AppTheme.textSecondary),
                       ),
                     ],
                   ),
                 ),
-                const SizedBox(width: 8),
+                const SizedBox(width: 10),
                 _EngineStatusPill(initializing: c.initializing, status: status),
               ],
             ),
-            const SizedBox(height: 16),
+            const SizedBox(height: 18),
 
             // Auto-installer banner if desktop tools are missing
             if (!c.initializing && status != null && !status.ready) ...[
-              Card(
-                color: AppTheme.amber.withValues(alpha: 0.10),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(16),
-                  side: BorderSide(color: AppTheme.amber.withValues(alpha: 0.35)),
-                ),
-                child: Padding(
-                  padding: const EdgeInsets.all(14),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        children: [
-                          const Icon(Icons.build_circle_outlined, color: AppTheme.amber),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: Text(
-                              status.missingTools.isNotEmpty
-                                  ? 'Missing required tools: ${status.missingTools.join(', ')}'
-                                  : (status.errorMessage ?? 'Engine needs initialization'),
-                              style: const TextStyle(color: Color(0xFFFDE68A), fontWeight: FontWeight.w600),
-                            ),
+              GlassCard(
+                padding: const EdgeInsets.all(14),
+                tintColor: AppTheme.amber.withValues(alpha: 0.12),
+                borderColor: AppTheme.amber.withValues(alpha: 0.35),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        const Icon(Icons.build_circle_outlined, color: AppTheme.amber),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Text(
+                            status.missingTools.isNotEmpty
+                                ? 'Missing required tools: ${status.missingTools.join(', ')}'
+                                : (status.errorMessage ?? 'Engine needs initialization'),
+                            style: const TextStyle(color: Color(0xFFFDE68A), fontWeight: FontWeight.w600),
                           ),
-                          const SizedBox(width: 10),
-                          FilledButton.icon(
-                            onPressed: c.installingTools ? null : c.installMissingTools,
-                            style: FilledButton.styleFrom(
-                              backgroundColor: AppTheme.amber,
-                              foregroundColor: Colors.black,
-                            ),
-                            icon: c.installingTools
-                                ? const SizedBox(
-                                    width: 14,
-                                    height: 14,
-                                    child: CircularProgressIndicator(strokeWidth: 2, color: Colors.black),
-                                  )
-                                : const Icon(Icons.download_rounded, size: 18),
-                            label: Text(c.installingTools ? 'Installing...' : 'Auto-Install'),
+                        ),
+                        const SizedBox(width: 10),
+                        FilledButton.icon(
+                          onPressed: c.installingTools ? null : c.installMissingTools,
+                          style: FilledButton.styleFrom(
+                            backgroundColor: AppTheme.amber,
+                            foregroundColor: Colors.black,
                           ),
-                        ],
-                      ),
-                      if (c.installingTools && c.installStatusText.isNotEmpty) ...[
-                        const SizedBox(height: 10),
-                        Text(c.installStatusText, style: const TextStyle(fontSize: 12, color: Color(0xFFFDE68A))),
-                        const SizedBox(height: 6),
-                        LinearProgressIndicator(value: c.installProgress, color: AppTheme.amber),
+                          icon: c.installingTools
+                              ? const SizedBox(
+                                  width: 14,
+                                  height: 14,
+                                  child: CircularProgressIndicator(strokeWidth: 2, color: Colors.black),
+                                )
+                              : const Icon(Icons.download_rounded, size: 18),
+                          label: Text(c.installingTools ? 'Installing...' : 'Auto-Install'),
+                        ),
                       ],
+                    ),
+                    if (c.installingTools && c.installStatusText.isNotEmpty) ...[
+                      const SizedBox(height: 10),
+                      Text(c.installStatusText, style: const TextStyle(fontSize: 12, color: Color(0xFFFDE68A))),
+                      const SizedBox(height: 6),
+                      LinearProgressIndicator(value: c.installProgress, color: AppTheme.amber),
                     ],
-                  ),
+                  ],
                 ),
               ),
               const SizedBox(height: 14),
             ],
 
-            // URL Input Card + Browser Sniff (HD) Button
-            Card(
-              child: Padding(
-                padding: const EdgeInsets.all(14),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    LayoutBuilder(
-                      builder: (context, constraints) {
-                        final compact = constraints.maxWidth < 540;
-                        final inputField = TextField(
-                          controller: _urlController,
-                          onChanged: (_) => setState(() {}),
-                          onSubmitted: (_) => _triggerExtract(),
-                          keyboardType: TextInputType.url,
-                          style: const TextStyle(fontSize: 14),
-                          decoration: InputDecoration(
-                            hintText: 'Paste any video or audio link (https://...)',
-                            prefixIcon: const Icon(Icons.link_rounded, color: AppTheme.textSecondary),
-                            suffixIcon: Padding(
-                              padding: const EdgeInsets.only(right: 6),
-                              child: _urlController.text.isNotEmpty
-                                  ? TextButton(
-                                      onPressed: () {
-                                        _urlController.clear();
-                                        setState(() {});
-                                      },
-                                      child: const Text('Clear'),
-                                    )
-                                  : TextButton.icon(
-                                      onPressed: _pasteAndExtract,
-                                      icon: const Icon(Icons.content_paste_rounded, size: 16),
-                                      label: const Text('Paste'),
+            // Modern Frosted Glass Search Dock
+            GlassCard(
+              padding: const EdgeInsets.all(16),
+              borderColor: AppTheme.primary.withValues(alpha: 0.25),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  LayoutBuilder(
+                    builder: (context, constraints) {
+                      final compact = constraints.maxWidth < 540;
+                      final inputField = TextField(
+                        controller: _urlController,
+                        onChanged: (_) => setState(() {}),
+                        onSubmitted: (_) => _triggerExtract(),
+                        keyboardType: TextInputType.url,
+                        style: const TextStyle(fontSize: 14.5),
+                        decoration: InputDecoration(
+                          hintText: 'Paste or Share any video/audio link (https://...)',
+                          prefixIcon: const Icon(Icons.link_rounded, color: Color(0xFFA5B4FC)),
+                          suffixIcon: Padding(
+                            padding: const EdgeInsets.only(right: 6),
+                            child: _urlController.text.isNotEmpty
+                                ? IconButton(
+                                    tooltip: 'Clear',
+                                    onPressed: () {
+                                      _urlController.clear();
+                                      setState(() {});
+                                    },
+                                    icon: const Icon(Icons.close_rounded, size: 18, color: AppTheme.textSecondary),
+                                  )
+                                : TextButton.icon(
+                                    onPressed: _pasteAndExtract,
+                                    icon: const Icon(Icons.content_paste_rounded, size: 16),
+                                    label: const Text('Paste'),
+                                  ),
+                          ),
+                        ),
+                      );
+
+                      final canExtract = !c.extracting && _urlController.text.trim().isNotEmpty;
+                      final extractBtn = SizedBox(
+                        height: 52,
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            gradient: canExtract ? AppTheme.primaryGradient : null,
+                            color: canExtract ? null : AppTheme.surfaceLight,
+                            borderRadius: BorderRadius.circular(16),
+                            boxShadow: canExtract
+                                ? [
+                                    BoxShadow(
+                                      color: AppTheme.primary.withValues(alpha: 0.35),
+                                      blurRadius: 16,
+                                      offset: const Offset(0, 4),
                                     ),
+                                  ]
+                                : null,
+                          ),
+                          child: ElevatedButton.icon(
+                            onPressed: canExtract ? () => _triggerExtract() : null,
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: Colors.transparent,
+                              shadowColor: Colors.transparent,
+                              foregroundColor: Colors.white,
+                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                              padding: const EdgeInsets.symmetric(horizontal: 22),
+                            ),
+                            icon: c.extracting
+                                ? const SizedBox(
+                                    width: 17,
+                                    height: 17,
+                                    child: CircularProgressIndicator(strokeWidth: 2.2, color: Colors.white),
+                                  )
+                                : const Icon(Icons.auto_awesome_rounded, size: 18),
+                            label: Text(
+                              c.extracting ? 'Extracting...' : 'Extract',
+                              style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14.5),
                             ),
                           ),
-                        );
+                        ),
+                      );
 
-                        final extractBtn = SizedBox(
-                          height: 50,
-                          child: DecoratedBox(
-                            decoration: BoxDecoration(
-                              gradient: (c.extracting || _urlController.text.trim().isEmpty)
-                                  ? null
-                                  : const LinearGradient(colors: [AppTheme.primary, AppTheme.secondary]),
-                              color: (c.extracting || _urlController.text.trim().isEmpty)
-                                  ? AppTheme.surfaceLight
-                                  : null,
-                              borderRadius: BorderRadius.circular(14),
-                            ),
-                            child: ElevatedButton.icon(
-                              onPressed: (c.extracting || _urlController.text.trim().isEmpty)
-                                  ? null
-                                  : () => _triggerExtract(),
-                              style: ElevatedButton.styleFrom(
-                                backgroundColor: Colors.transparent,
-                                shadowColor: Colors.transparent,
-                                foregroundColor: Colors.white,
-                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-                                padding: const EdgeInsets.symmetric(horizontal: 20),
-                              ),
-                              icon: c.extracting
-                                  ? const SizedBox(
-                                      width: 17,
-                                      height: 17,
-                                      child: CircularProgressIndicator(strokeWidth: 2.2, color: Colors.white),
-                                    )
-                                  : const Icon(Icons.auto_awesome_rounded, size: 18),
-                              label: Text(
-                                c.extracting ? 'Extracting...' : 'Extract',
-                                style: const TextStyle(fontWeight: FontWeight.w700),
-                              ),
-                            ),
-                          ),
-                        );
-
-                        if (compact) {
-                          return Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [
-                              inputField,
-                              const SizedBox(height: 10),
-                              extractBtn,
-                            ],
-                          );
-                        }
-                        return Row(
+                      if (compact) {
+                        return Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
-                            Expanded(child: inputField),
-                            const SizedBox(width: 10),
+                            inputField,
+                            const SizedBox(height: 10),
                             extractBtn,
                           ],
                         );
-                      },
-                    ),
-                    const SizedBox(height: 10),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            'Encrypted site or missing HD? Use Browser Sniff to capture direct streams.',
-                            style: TextStyle(
-                              fontSize: 11.5,
-                              color: AppTheme.textSecondary.withValues(alpha: 0.85),
-                            ),
-                          ),
+                      }
+                      return Row(
+                        children: [
+                          Expanded(child: inputField),
+                          const SizedBox(width: 10),
+                          extractBtn,
+                        ],
+                      );
+                    },
+                  ),
+                  const SizedBox(height: 12),
+                  Row(
+                    children: [
+                      const Icon(Icons.tips_and_updates_outlined, size: 15, color: AppTheme.emerald),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Text(
+                          'Missing HD on a protected site? Capture the decrypted stream directly:',
+                          style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondary.withValues(alpha: 0.9)),
                         ),
-                        const SizedBox(width: 8),
-                        OutlinedButton.icon(
-                          onPressed: _urlController.text.trim().isEmpty ? null : _launchBrowserSniffer,
-                          style: OutlinedButton.styleFrom(
-                            foregroundColor: AppTheme.emerald,
-                            side: BorderSide(color: AppTheme.emerald.withValues(alpha: 0.45)),
-                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                          ),
-                          icon: const Icon(Icons.radar_rounded, size: 16),
-                          label: const Text('Browser Sniff (HD)', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+                      ),
+                      const SizedBox(width: 8),
+                      OutlinedButton.icon(
+                        onPressed: _urlController.text.trim().isEmpty ? null : _launchBrowserSniffer,
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: AppTheme.emerald,
+                          side: BorderSide(color: AppTheme.emerald.withValues(alpha: 0.45)),
+                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                         ),
-                      ],
-                    ),
-                  ],
-                ),
+                        icon: const Icon(Icons.radar_rounded, size: 16),
+                        label: const Text('Browser Sniff (HD)', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+                      ),
+                    ],
+                  ),
+                ],
               ),
             ),
 
-            // LIVE ACTIVE DOWNLOAD TELEMETRY CARD (Speed, ETA, Size, %) right on home screen!
+            // LIVE ACTIVE DOWNLOAD TELEMETRY BANNER
             if (activeDownloads.isNotEmpty) ...[
               const SizedBox(height: 14),
               _LiveActiveDownloadBanner(
@@ -387,137 +404,134 @@ class _DownloaderViewState extends State<DownloaderView> {
             // Error Card with quick Browser Sniff fallback
             if (c.extractError != null) ...[
               const SizedBox(height: 14),
-              Card(
-                color: AppTheme.rose.withValues(alpha: 0.10),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(16),
-                  side: BorderSide(color: AppTheme.rose.withValues(alpha: 0.35)),
-                ),
-                child: Padding(
-                  padding: const EdgeInsets.all(14),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        children: [
-                          const Icon(Icons.error_outline_rounded, color: AppTheme.rose),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: Text(
-                              c.extractError!,
-                              style: const TextStyle(fontWeight: FontWeight.w600, color: Color(0xFFFECDD3)),
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 10),
-                      Wrap(
-                        spacing: 8,
-                        runSpacing: 8,
-                        children: [
-                          FilledButton.icon(
-                            onPressed: _launchBrowserSniffer,
-                            style: FilledButton.styleFrom(
-                              backgroundColor: AppTheme.emerald,
-                              foregroundColor: Colors.black,
-                            ),
-                            icon: const Icon(Icons.radar_rounded, size: 17),
-                            label: const Text('Try Browser Sniff (HD)', style: TextStyle(fontWeight: FontWeight.w700)),
-                          ),
-                          OutlinedButton.icon(
-                            onPressed: () => _triggerExtract(null, true),
-                            icon: const Icon(Icons.refresh_rounded, size: 16),
-                            label: const Text('Retry'),
-                          ),
-                        ],
-                      ),
-                      if (c.extractErrorDetails != null && c.extractErrorDetails!.isNotEmpty) ...[
-                        const SizedBox(height: 6),
-                        TextButton(
-                          style: TextButton.styleFrom(padding: EdgeInsets.zero),
-                          onPressed: () => setState(() => _showErrorDetails = !_showErrorDetails),
+              GlassCard(
+                padding: const EdgeInsets.all(15),
+                tintColor: AppTheme.rose.withValues(alpha: 0.11),
+                borderColor: AppTheme.rose.withValues(alpha: 0.35),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        const Icon(Icons.error_outline_rounded, color: AppTheme.rose),
+                        const SizedBox(width: 10),
+                        Expanded(
                           child: Text(
-                            _showErrorDetails ? 'Hide technical details' : 'Show technical details',
-                            style: const TextStyle(fontSize: 12, color: Color(0xFFFDA4AF)),
+                            c.extractError!,
+                            style: const TextStyle(fontWeight: FontWeight.w700, color: Color(0xFFFECDD3)),
                           ),
                         ),
-                        if (_showErrorDetails)
-                          Container(
-                            width: double.infinity,
-                            padding: const EdgeInsets.all(10),
-                            decoration: BoxDecoration(
-                              color: Colors.black.withValues(alpha: 0.45),
-                              borderRadius: BorderRadius.circular(10),
-                            ),
-                            child: SelectableText(
-                              c.extractErrorDetails!,
-                              style: const TextStyle(fontSize: 11, fontFamily: 'monospace', color: Color(0xFFFECDD3)),
-                            ),
-                          ),
                       ],
+                    ),
+                    const SizedBox(height: 12),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        FilledButton.icon(
+                          onPressed: _launchBrowserSniffer,
+                          style: FilledButton.styleFrom(
+                            backgroundColor: AppTheme.emerald,
+                            foregroundColor: Colors.black,
+                          ),
+                          icon: const Icon(Icons.radar_rounded, size: 17),
+                          label: const Text('Try Browser Sniff (HD)', style: TextStyle(fontWeight: FontWeight.w700)),
+                        ),
+                        OutlinedButton.icon(
+                          onPressed: () => _triggerExtract(null, true),
+                          icon: const Icon(Icons.refresh_rounded, size: 16),
+                          label: const Text('Retry'),
+                        ),
+                      ],
+                    ),
+                    if (c.extractErrorDetails != null && c.extractErrorDetails!.isNotEmpty) ...[
+                      const SizedBox(height: 6),
+                      TextButton(
+                        style: TextButton.styleFrom(padding: EdgeInsets.zero),
+                        onPressed: () => setState(() => _showErrorDetails = !_showErrorDetails),
+                        child: Text(
+                          _showErrorDetails ? 'Hide technical details' : 'Show technical details',
+                          style: const TextStyle(fontSize: 12, color: Color(0xFFFDA4AF)),
+                        ),
+                      ),
+                      if (_showErrorDetails)
+                        Container(
+                          width: double.infinity,
+                          padding: const EdgeInsets.all(10),
+                          decoration: BoxDecoration(
+                            color: Colors.black.withValues(alpha: 0.45),
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          child: SelectableText(
+                            c.extractErrorDetails!,
+                            style: const TextStyle(fontSize: 11, fontFamily: 'monospace', color: Color(0xFFFECDD3)),
+                          ),
+                        ),
                     ],
-                  ),
+                  ],
                 ),
               ),
             ],
 
-            // Loading State with Cancel + Browser Sniff option
+            // Extracting Loading Card with Cancel + Browser Sniff
             if (c.extracting) ...[
               const SizedBox(height: 18),
-              Card(
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 34, horizontal: 20),
-                  child: Column(
-                    children: [
-                      const CircularProgressIndicator(color: AppTheme.primary),
-                      const SizedBox(height: 16),
-                      const Text(
-                        'Analyzing video & fetching all HD / Audio streams...',
-                        textAlign: TextAlign.center,
-                        style: TextStyle(color: AppTheme.textPrimary, fontWeight: FontWeight.w600),
-                      ),
-                      const SizedBox(height: 6),
-                      const Text(
-                        'Usually takes 5–12 seconds for YouTube HD formats',
-                        textAlign: TextAlign.center,
-                        style: TextStyle(color: AppTheme.textSecondary, fontSize: 12),
-                      ),
-                      const SizedBox(height: 14),
-                      Wrap(
-                        spacing: 10,
-                        runSpacing: 8,
-                        alignment: WrapAlignment.center,
-                        children: [
-                          OutlinedButton.icon(
-                            onPressed: c.cancelExtract,
-                            style: OutlinedButton.styleFrom(
-                              foregroundColor: AppTheme.rose,
-                              side: BorderSide(color: AppTheme.rose.withValues(alpha: 0.45)),
-                            ),
-                            icon: const Icon(Icons.close_rounded, size: 16),
-                            label: const Text('Cancel'),
+              GlassCard(
+                padding: const EdgeInsets.symmetric(vertical: 34, horizontal: 20),
+                child: Column(
+                  children: [
+                    const SizedBox(
+                      width: 42,
+                      height: 42,
+                      child: CircularProgressIndicator(strokeWidth: 3.2, color: AppTheme.primary),
+                    ),
+                    const SizedBox(height: 18),
+                    const Text(
+                      'Analyzing media & fetching all HD / Audio streams...',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(color: AppTheme.textPrimary, fontWeight: FontWeight.w700, fontSize: 15),
+                    ),
+                    const SizedBox(height: 6),
+                    const Text(
+                      'Takes ~6–10 seconds on YouTube HD • Instant when cached',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(color: AppTheme.textSecondary, fontSize: 12),
+                    ),
+                    const SizedBox(height: 16),
+                    Wrap(
+                      spacing: 10,
+                      runSpacing: 8,
+                      alignment: WrapAlignment.center,
+                      children: [
+                        OutlinedButton.icon(
+                          onPressed: c.cancelExtract,
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: AppTheme.rose,
+                            side: BorderSide(color: AppTheme.rose.withValues(alpha: 0.45)),
                           ),
-                          OutlinedButton.icon(
-                            onPressed: () async {
-                              await c.cancelExtract();
-                              await _launchBrowserSniffer();
-                            },
-                            style: OutlinedButton.styleFrom(
-                              foregroundColor: AppTheme.emerald,
-                              side: BorderSide(color: AppTheme.emerald.withValues(alpha: 0.45)),
-                            ),
-                            icon: const Icon(Icons.radar_rounded, size: 16),
-                            label: const Text('Browser Sniff (HD)'),
+                          icon: const Icon(Icons.close_rounded, size: 16),
+                          label: const Text('Cancel'),
+                        ),
+                        OutlinedButton.icon(
+                          onPressed: () async {
+                            await c.cancelExtract();
+                            await _launchBrowserSniffer();
+                          },
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: AppTheme.emerald,
+                            side: BorderSide(color: AppTheme.emerald.withValues(alpha: 0.45)),
                           ),
-                        ],
-                      ),
-                    ],
-                  ),
+                          icon: const Icon(Icons.radar_rounded, size: 16),
+                          label: const Text('Browser Sniff (HD)'),
+                        ),
+                      ],
+                    ),
+                  ],
                 ),
               ),
             ],
 
-            // Rich Welcome / Supported Platforms Showcase when idle
+            // Modern Bento Welcome Showcase when idle
             if (!c.extracting && media == null && c.extractError == null) ...[
               const SizedBox(height: 18),
               _buildWelcomeShowcase(),
@@ -549,54 +563,52 @@ class _DownloaderViewState extends State<DownloaderView> {
     ];
 
     const highlights = [
-      (Icons.hd_rounded, 'Up to 4K & 60fps', 'Auto-merges HD video + AAC audio into faststart MP4'),
-      (Icons.headphones_rounded, 'Studio 320k MP3', 'Instant 320 / 256 / 192 / 128 kbps MP3 & native M4A'),
-      (Icons.radar_rounded, 'Browser Sniff HD', 'Captures decrypted .m3u8 streams on protected sites'),
-      (Icons.bolt_rounded, 'Multi-Thread Speed', '4x parallel chunk downloads directly on your device'),
+      (Icons.hd_rounded, 'Up to 4K & 60fps', 'Lossless HD video + AAC audio remuxed into faststart MP4', AppTheme.primary),
+      (Icons.headphones_rounded, 'Studio 320k MP3', '320 / 256 / 192 / 128 kbps MP3 & zero-reencode M4A/Opus', AppTheme.secondary),
+      (Icons.radar_rounded, 'Browser Sniff HD', 'Captures decrypted .m3u8 streams on protected/mirror sites', AppTheme.emerald),
+      (Icons.share_rounded, 'Instant Share-to-Extract', 'Share directly from YouTube or Facebook app to auto-extract', AppTheme.cyan),
     ];
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Row(
-                  children: [
-                    Icon(Icons.apps_rounded, size: 18, color: Color(0xFFA5B4FC)),
-                    SizedBox(width: 8),
-                    Text('Supported Platforms', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
-                  ],
-                ),
-                const SizedBox(height: 12),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: [
-                    for (final p in platforms)
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFF0B1120),
-                          borderRadius: BorderRadius.circular(10),
-                          border: Border.all(color: AppTheme.border),
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(p.$1, size: 16, color: p.$3),
-                            const SizedBox(width: 6),
-                            Text(p.$2, style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600)),
-                          ],
-                        ),
+        GlassCard(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Row(
+                children: [
+                  Icon(Icons.language_rounded, size: 18, color: Color(0xFFA5B4FC)),
+                  SizedBox(width: 8),
+                  Text('Works Everywhere', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 14)),
+                ],
+              ),
+              const SizedBox(height: 12),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  for (final p in platforms)
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                      decoration: BoxDecoration(
+                        color: p.$3.withValues(alpha: 0.08),
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: p.$3.withValues(alpha: 0.25)),
                       ),
-                  ],
-                ),
-              ],
-            ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(p.$1, size: 16, color: p.$3),
+                          const SizedBox(width: 7),
+                          Text(p.$2, style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600)),
+                        ],
+                      ),
+                    ),
+                ],
+              ),
+            ],
           ),
         ),
         const SizedBox(height: 12),
@@ -609,42 +621,42 @@ class _DownloaderViewState extends State<DownloaderView> {
               physics: const NeverScrollableScrollPhysics(),
               mainAxisSpacing: 10,
               crossAxisSpacing: 10,
-              childAspectRatio: crossAxisCount == 2 ? 3.5 : 4.2,
+              childAspectRatio: crossAxisCount == 2 ? 3.4 : 4.0,
               children: [
                 for (final h in highlights)
-                  Card(
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                      child: Row(
-                        children: [
-                          Container(
-                            width: 40,
-                            height: 40,
-                            decoration: BoxDecoration(
-                              color: AppTheme.primary.withValues(alpha: 0.14),
-                              borderRadius: BorderRadius.circular(11),
-                            ),
-                            child: Icon(h.$1, color: const Color(0xFFA5B4FC), size: 22),
+                  GlassCard(
+                    radius: 18,
+                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                    child: Row(
+                      children: [
+                        Container(
+                          width: 44,
+                          height: 44,
+                          decoration: BoxDecoration(
+                            color: h.$4.withValues(alpha: 0.16),
+                            borderRadius: BorderRadius.circular(13),
+                            border: Border.all(color: h.$4.withValues(alpha: 0.3)),
                           ),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              children: [
-                                Text(h.$2, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5)),
-                                const SizedBox(height: 2),
-                                Text(
-                                  h.$3,
-                                  maxLines: 2,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(fontSize: 11.5, color: AppTheme.textSecondary),
-                                ),
-                              ],
-                            ),
+                          child: Icon(h.$1, color: h.$4, size: 22),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Text(h.$2, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13.5)),
+                              const SizedBox(height: 3),
+                              Text(
+                                h.$3,
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(fontSize: 11.5, color: AppTheme.textSecondary, height: 1.3),
+                              ),
+                            ],
                           ),
-                        ],
-                      ),
+                        ),
+                      ],
                     ),
                   ),
               ],
@@ -661,168 +673,182 @@ class _DownloaderViewState extends State<DownloaderView> {
     final comments = formatCompactCount(media.commentCount, 'comments');
     final uploadDate = formatUploadDate(media.uploadDate);
 
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            LayoutBuilder(
-              builder: (context, constraints) {
-                final wide = constraints.maxWidth >= 560;
-                final thumb = ClipRRect(
-                  borderRadius: BorderRadius.circular(14),
-                  child: AspectRatio(
-                    aspectRatio: 16 / 9,
-                    child: Stack(
-                      fit: StackFit.expand,
-                      children: [
-                        Container(color: AppTheme.surfaceLight),
-                        if (media.thumbnail != null)
-                          Image.network(
-                            media.thumbnail!,
-                            fit: BoxFit.cover,
-                            errorBuilder: (_, _, _) => const Center(
-                              child: Icon(Icons.movie_outlined, size: 42, color: AppTheme.textSecondary),
-                            ),
-                          )
-                        else
-                          const Center(
+    return GlassCard(
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final wide = constraints.maxWidth >= 560;
+              final thumb = ClipRRect(
+                borderRadius: BorderRadius.circular(16),
+                child: AspectRatio(
+                  aspectRatio: 16 / 9,
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      Container(color: AppTheme.surfaceLight),
+                      if (media.thumbnail != null)
+                        Image.network(
+                          media.thumbnail!,
+                          fit: BoxFit.cover,
+                          errorBuilder: (_, _, _) => const Center(
                             child: Icon(Icons.movie_outlined, size: 42, color: AppTheme.textSecondary),
                           ),
-                        Positioned(top: 8, left: 8, child: _OverlayPill(text: media.platform)),
-                        if (media.maxResolution != null)
-                          Positioned(
-                            top: 8,
-                            right: 8,
-                            child: _OverlayPill(
-                              text: media.maxResolution!,
-                              color: AppTheme.primary.withValues(alpha: 0.92),
+                        )
+                      else
+                        const Center(
+                          child: Icon(Icons.movie_outlined, size: 42, color: AppTheme.textSecondary),
+                        ),
+                      // Subtle bottom vignette for readable overlay pills
+                      Positioned.fill(
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            gradient: LinearGradient(
+                              begin: Alignment.topCenter,
+                              end: Alignment.bottomCenter,
+                              colors: [
+                                Colors.black.withValues(alpha: 0.2),
+                                Colors.transparent,
+                                Colors.black.withValues(alpha: 0.55),
+                              ],
                             ),
                           ),
-                        if (media.durationString.isNotEmpty)
-                          Positioned(bottom: 8, right: 8, child: _OverlayPill(text: media.durationString)),
-                      ],
+                        ),
+                      ),
+                      Positioned(top: 9, left: 9, child: _OverlayPill(text: media.platform)),
+                      if (media.maxResolution != null)
+                        Positioned(
+                          top: 9,
+                          right: 9,
+                          child: _OverlayPill(
+                            text: media.maxResolution!,
+                            color: AppTheme.primary.withValues(alpha: 0.92),
+                          ),
+                        ),
+                      if (media.durationString.isNotEmpty)
+                        Positioned(bottom: 9, right: 9, child: _OverlayPill(text: media.durationString)),
+                    ],
+                  ),
+                ),
+              );
+
+              final infoColumn = Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    media.title,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 17,
+                      fontWeight: FontWeight.w800,
+                      color: AppTheme.textPrimary,
+                      height: 1.3,
                     ),
                   ),
-                );
-
-                final infoColumn = Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      media.title,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        fontSize: 16,
-                        fontWeight: FontWeight.w700,
-                        color: AppTheme.textPrimary,
-                        height: 1.3,
-                      ),
-                    ),
-                    if (media.uploader.isNotEmpty) ...[
-                      const SizedBox(height: 6),
-                      Row(
-                        children: [
-                          const Icon(Icons.person_outline_rounded, size: 15, color: Color(0xFFA5B4FC)),
-                          const SizedBox(width: 5),
-                          Expanded(
-                            child: Text(
-                              media.uploader,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                fontSize: 13,
-                                fontWeight: FontWeight.w600,
-                                color: Color(0xFFA5B4FC),
-                              ),
+                  if (media.uploader.isNotEmpty) ...[
+                    const SizedBox(height: 6),
+                    Row(
+                      children: [
+                        const Icon(Icons.verified_user_outlined, size: 15, color: Color(0xFFA5B4FC)),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: Text(
+                            media.uploader,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w700,
+                              color: Color(0xFFA5B4FC),
                             ),
                           ),
-                        ],
-                      ),
-                    ],
-                    const SizedBox(height: 10),
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      children: [
-                        if (views != null) _MetaChip(icon: Icons.visibility_outlined, label: views),
-                        if (likes != null) _MetaChip(icon: Icons.thumb_up_outlined, label: likes),
-                        if (comments != null) _MetaChip(icon: Icons.comment_outlined, label: comments),
-                        if (media.durationString.isNotEmpty)
-                          _MetaChip(icon: Icons.schedule_rounded, label: media.durationString),
-                        if (uploadDate != null) _MetaChip(icon: Icons.calendar_today_outlined, label: uploadDate),
-                      ],
-                    ),
-                    const SizedBox(height: 12),
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      children: [
-                        if (media.cached)
-                          const _MetaChip(
-                            icon: Icons.bolt_rounded,
-                            label: 'Instant cache',
-                            highlight: AppTheme.emerald,
-                          ),
-                        OutlinedButton.icon(
-                          onPressed: () => _triggerExtract(media.url, true, media.referer, media.userAgent),
-                          icon: const Icon(Icons.refresh_rounded, size: 16),
-                          label: const Text('Refresh', style: TextStyle(fontSize: 12)),
                         ),
-                        OutlinedButton.icon(
-                          onPressed: () async {
-                            final uri = Uri.tryParse(media.webpageUrl);
-                            if (uri != null) {
-                              await launchUrl(uri, mode: LaunchMode.externalApplication);
-                            }
-                          },
-                          icon: const Icon(Icons.open_in_new_rounded, size: 16),
-                          label: const Text('Source', style: TextStyle(fontSize: 12)),
-                        ),
-                        if (media.description != null)
-                          OutlinedButton(
-                            onPressed: () => setState(() => _showDescription = !_showDescription),
-                            child: Text(
-                              _showDescription ? 'Hide Info' : 'Description',
-                              style: const TextStyle(fontSize: 12),
-                            ),
-                          ),
                       ],
                     ),
                   ],
-                );
-
-                if (wide) {
-                  return Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
+                  const SizedBox(height: 11),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
                     children: [
-                      SizedBox(width: 260, child: thumb),
-                      const SizedBox(width: 18),
-                      Expanded(child: infoColumn),
+                      if (views != null) _MetaChip(icon: Icons.visibility_outlined, label: views),
+                      if (likes != null) _MetaChip(icon: Icons.thumb_up_outlined, label: likes),
+                      if (comments != null) _MetaChip(icon: Icons.comment_outlined, label: comments),
+                      if (media.durationString.isNotEmpty)
+                        _MetaChip(icon: Icons.schedule_rounded, label: media.durationString),
+                      if (uploadDate != null) _MetaChip(icon: Icons.calendar_today_outlined, label: uploadDate),
                     ],
-                  );
-                }
-                return Column(
+                  ),
+                  const SizedBox(height: 13),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      if (media.cached)
+                        const _MetaChip(
+                          icon: Icons.bolt_rounded,
+                          label: 'Instant cache',
+                          highlight: AppTheme.emerald,
+                        ),
+                      OutlinedButton.icon(
+                        onPressed: () => _triggerExtract(media.url, true, media.referer, media.userAgent),
+                        icon: const Icon(Icons.refresh_rounded, size: 16),
+                        label: const Text('Refresh', style: TextStyle(fontSize: 12)),
+                      ),
+                      OutlinedButton.icon(
+                        onPressed: () async {
+                          final uri = Uri.tryParse(media.webpageUrl);
+                          if (uri != null) {
+                            await launchUrl(uri, mode: LaunchMode.externalApplication);
+                          }
+                        },
+                        icon: const Icon(Icons.open_in_new_rounded, size: 16),
+                        label: const Text('Source', style: TextStyle(fontSize: 12)),
+                      ),
+                      if (media.description != null)
+                        OutlinedButton(
+                          onPressed: () => setState(() => _showDescription = !_showDescription),
+                          child: Text(
+                            _showDescription ? 'Hide Info' : 'Description',
+                            style: const TextStyle(fontSize: 12),
+                          ),
+                        ),
+                    ],
+                  ),
+                ],
+              );
+
+              if (wide) {
+                return Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    thumb,
-                    const SizedBox(height: 14),
-                    infoColumn,
+                    SizedBox(width: 270, child: thumb),
+                    const SizedBox(width: 18),
+                    Expanded(child: infoColumn),
                   ],
                 );
-              },
+              }
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  thumb,
+                  const SizedBox(height: 14),
+                  infoColumn,
+                ],
+              );
+            },
+          ),
+          if (_showDescription && media.description != null) ...[
+            Divider(height: 24, color: Colors.white.withValues(alpha: 0.08)),
+            Text(
+              media.description!,
+              style: const TextStyle(fontSize: 13, color: AppTheme.textSecondary, height: 1.45),
             ),
-            if (_showDescription && media.description != null) ...[
-              const Divider(height: 24, color: AppTheme.border),
-              Text(
-                media.description!,
-                style: const TextStyle(fontSize: 13, color: AppTheme.textSecondary, height: 1.45),
-              ),
-            ],
           ],
-        ),
+        ],
       ),
     );
   }
@@ -834,13 +860,12 @@ class _DownloaderViewState extends State<DownloaderView> {
         media.videoFormats.every((v) => v.height > 0 ? v.height <= 480 : true) &&
         media.videoFormats.length <= 2;
 
-    return Card(
-      clipBehavior: Clip.antiAlias,
+    return GlassCard(
       child: Column(
         children: [
           Container(
             padding: const EdgeInsets.all(8),
-            color: const Color(0xFF0B1120),
+            color: const Color(0xFF070C1A).withValues(alpha: 0.7),
             child: Row(
               children: [
                 Expanded(
@@ -849,7 +874,7 @@ class _DownloaderViewState extends State<DownloaderView> {
                     icon: Icons.videocam_rounded,
                     label: 'Video',
                     count: media.videoFormats.length,
-                    activeColor: AppTheme.primary,
+                    gradient: const LinearGradient(colors: [AppTheme.primary, Color(0xFF4F46E5)]),
                     onTap: () => setState(() => _activeTab = 'Video'),
                   ),
                 ),
@@ -860,7 +885,7 @@ class _DownloaderViewState extends State<DownloaderView> {
                     icon: Icons.music_note_rounded,
                     label: 'Audio',
                     count: media.audioFormats.length,
-                    activeColor: AppTheme.secondary,
+                    gradient: const LinearGradient(colors: [AppTheme.secondary, Color(0xFF7E22CE)]),
                     onTap: () => setState(() => _activeTab = 'Audio'),
                   ),
                 ),
@@ -922,28 +947,32 @@ class _DownloaderViewState extends State<DownloaderView> {
               shrinkWrap: true,
               physics: const NeverScrollableScrollPhysics(),
               itemCount: formats.length,
-              separatorBuilder: (_, _) => const Divider(height: 1, color: AppTheme.border),
+              separatorBuilder: (_, _) => Divider(height: 1, color: Colors.white.withValues(alpha: 0.06)),
               itemBuilder: (context, index) {
                 final f = formats[index];
                 final badgeColor = _badgeColor(f.badge);
                 final bitrateText = formatBitrate(f.bitrate);
                 final sizeText = formatFileSize(f.filesize, estimated: f.filesizeEstimated);
+                final isVideo = f.type == 'Video';
 
                 return Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
+                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
                   child: Row(
                     children: [
                       Container(
-                        width: 40,
-                        height: 40,
+                        width: 44,
+                        height: 44,
                         decoration: BoxDecoration(
-                          color: (f.type == 'Video' ? AppTheme.primary : AppTheme.secondary).withValues(alpha: 0.14),
-                          borderRadius: BorderRadius.circular(11),
+                          color: (isVideo ? AppTheme.primary : AppTheme.secondary).withValues(alpha: 0.14),
+                          borderRadius: BorderRadius.circular(13),
+                          border: Border.all(
+                            color: (isVideo ? AppTheme.primary : AppTheme.secondary).withValues(alpha: 0.25),
+                          ),
                         ),
                         child: Icon(
-                          f.type == 'Video' ? Icons.movie_creation_outlined : Icons.graphic_eq_rounded,
-                          color: f.type == 'Video' ? const Color(0xFFA5B4FC) : const Color(0xFFD8B4FE),
-                          size: 20,
+                          isVideo ? Icons.movie_creation_outlined : Icons.graphic_eq_rounded,
+                          color: isVideo ? const Color(0xFFA5B4FC) : const Color(0xFFD8B4FE),
+                          size: 21,
                         ),
                       ),
                       const SizedBox(width: 12),
@@ -966,17 +995,17 @@ class _DownloaderViewState extends State<DownloaderView> {
                                 ),
                                 if (f.badge.isNotEmpty)
                                   Container(
-                                    padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
                                     decoration: BoxDecoration(
                                       color: badgeColor.withValues(alpha: 0.16),
-                                      borderRadius: BorderRadius.circular(6),
+                                      borderRadius: BorderRadius.circular(7),
                                       border: Border.all(color: badgeColor.withValues(alpha: 0.4)),
                                     ),
                                     child: Text(
                                       f.badge,
                                       style: TextStyle(
                                         fontSize: 11,
-                                        fontWeight: FontWeight.w700,
+                                        fontWeight: FontWeight.w800,
                                         color: badgeColor,
                                       ),
                                     ),
@@ -992,9 +1021,9 @@ class _DownloaderViewState extends State<DownloaderView> {
                                 Container(
                                   padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                                   decoration: BoxDecoration(
-                                    color: AppTheme.surfaceLight,
+                                    color: Colors.white.withValues(alpha: 0.06),
                                     borderRadius: BorderRadius.circular(5),
-                                    border: Border.all(color: AppTheme.border),
+                                    border: Border.all(color: Colors.white.withValues(alpha: 0.1)),
                                   ),
                                   child: Text(
                                     f.ext.toUpperCase(),
@@ -1022,7 +1051,7 @@ class _DownloaderViewState extends State<DownloaderView> {
                                   Text('• ${f.vcodec}', style: const TextStyle(fontSize: 12, color: AppTheme.textSecondary)),
                                 if (f.acodec.isNotEmpty)
                                   Text(
-                                    '• ${f.type == 'Video' ? 'Audio: ${f.acodec}' : f.acodec}',
+                                    '• ${isVideo ? 'Audio: ${f.acodec}' : f.acodec}',
                                     style: const TextStyle(fontSize: 12, color: AppTheme.textSecondary),
                                   ),
                               ],
@@ -1037,16 +1066,16 @@ class _DownloaderViewState extends State<DownloaderView> {
                           Container(
                             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                             decoration: BoxDecoration(
-                              color: const Color(0xFF0B1120),
-                              borderRadius: BorderRadius.circular(7),
-                              border: Border.all(color: AppTheme.border),
+                              color: const Color(0xFF070C1A),
+                              borderRadius: BorderRadius.circular(8),
+                              border: Border.all(color: Colors.white.withValues(alpha: 0.1)),
                             ),
                             child: Text(
                               sizeText,
                               style: const TextStyle(
                                 fontSize: 12,
                                 fontFamily: 'monospace',
-                                fontWeight: FontWeight.w600,
+                                fontWeight: FontWeight.w700,
                                 color: AppTheme.textPrimary,
                               ),
                             ),
@@ -1056,12 +1085,12 @@ class _DownloaderViewState extends State<DownloaderView> {
                             onPressed: () => _startDownload(media, f),
                             style: FilledButton.styleFrom(
                               backgroundColor: Colors.white,
-                              foregroundColor: const Color(0xFF090D1A),
+                              foregroundColor: const Color(0xFF050814),
                               padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(11)),
                             ),
                             icon: const Icon(Icons.download_rounded, size: 17),
-                            label: const Text('Download', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12.5)),
+                            label: const Text('Download', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 12.5)),
                           ),
                         ],
                       ),
@@ -1092,113 +1121,105 @@ class _LiveActiveDownloadBanner extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final isProcessing = task.status == DownloadStatus.processing;
-    return Card(
-      color: AppTheme.primary.withValues(alpha: 0.11),
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(16),
-        side: BorderSide(color: AppTheme.primary.withValues(alpha: 0.4)),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.all(14),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                SizedBox(
-                  width: 34,
-                  height: 34,
-                  child: Stack(
-                    alignment: Alignment.center,
-                    children: [
-                      CircularProgressIndicator(
-                        value: isProcessing ? null : (task.progress / 100.0).clamp(0.0, 1.0),
-                        strokeWidth: 3.2,
-                        backgroundColor: AppTheme.surfaceLight,
-                        color: isProcessing ? AppTheme.secondary : AppTheme.emerald,
-                      ),
-                      Text(
-                        '${task.progress.round()}%',
-                        style: const TextStyle(fontSize: 9.5, fontWeight: FontWeight.w800),
-                      ),
-                    ],
-                  ),
+    return GlassCard(
+      padding: const EdgeInsets.all(14),
+      tintColor: AppTheme.primary.withValues(alpha: 0.13),
+      borderColor: AppTheme.primary.withValues(alpha: 0.42),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              SizedBox(
+                width: 36,
+                height: 36,
+                child: Stack(
+                  alignment: Alignment.center,
+                  children: [
+                    CircularProgressIndicator(
+                      value: isProcessing ? null : (task.progress / 100.0).clamp(0.0, 1.0),
+                      strokeWidth: 3.4,
+                      backgroundColor: AppTheme.surfaceLight,
+                      color: isProcessing ? AppTheme.secondary : AppTheme.emerald,
+                    ),
+                    Text(
+                      '${task.progress.round()}%',
+                      style: const TextStyle(fontSize: 9.5, fontWeight: FontWeight.w800),
+                    ),
+                  ],
                 ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        task.title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        isProcessing
-                            ? task.statusLine
-                            : '${task.formatLabel}${extraCount > 0 ? ' (+$extraCount more)' : ''}',
-                        style: const TextStyle(fontSize: 11.5, color: AppTheme.textSecondary),
-                      ),
-                    ],
-                  ),
-                ),
-                TextButton(
-                  onPressed: onOpenDownloads,
-                  child: const Text('View'),
-                ),
-                IconButton(
-                  tooltip: 'Cancel',
-                  onPressed: onCancel,
-                  icon: const Icon(Icons.close_rounded, size: 18, color: AppTheme.rose),
-                ),
-              ],
-            ),
-            const SizedBox(height: 10),
-            ClipRRect(
-              borderRadius: BorderRadius.circular(99),
-              child: LinearProgressIndicator(
-                value: isProcessing ? null : (task.progress / 100.0).clamp(0.0, 1.0),
-                minHeight: 6,
-                backgroundColor: AppTheme.surfaceLight,
-                color: isProcessing ? AppTheme.secondary : AppTheme.emerald,
               ),
-            ),
-            const SizedBox(height: 8),
-            Wrap(
-              spacing: 10,
-              runSpacing: 6,
-              children: [
-                _MetaChip(
-                  icon: Icons.percent_rounded,
-                  label: '${task.progress.toStringAsFixed(1)}%',
-                  highlight: AppTheme.emerald,
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      task.title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      isProcessing
+                          ? task.statusLine
+                          : '${task.formatLabel}${extraCount > 0 ? ' (+$extraCount more)' : ''}',
+                      style: const TextStyle(fontSize: 11.5, color: AppTheme.textSecondary),
+                    ),
+                  ],
                 ),
-                if (task.speed.isNotEmpty)
-                  _MetaChip(
-                    icon: Icons.speed_rounded,
-                    label: task.speed,
-                    highlight: const Color(0xFF38BDF8),
-                  ),
-                if (task.eta.isNotEmpty)
-                  _MetaChip(
-                    icon: Icons.timer_outlined,
-                    label: '${task.eta} remaining',
-                    highlight: AppTheme.amber,
-                  ),
-                if (task.totalSizeText.isNotEmpty)
-                  _MetaChip(
-                    icon: Icons.storage_rounded,
-                    label: task.downloadedText.isNotEmpty
-                        ? '${task.downloadedText} / ${task.totalSizeText}'
-                        : task.totalSizeText,
-                  ),
-              ],
+              ),
+              TextButton(onPressed: onOpenDownloads, child: const Text('View')),
+              IconButton(
+                tooltip: 'Cancel',
+                onPressed: onCancel,
+                icon: const Icon(Icons.close_rounded, size: 18, color: AppTheme.rose),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(99),
+            child: LinearProgressIndicator(
+              value: isProcessing ? null : (task.progress / 100.0).clamp(0.0, 1.0),
+              minHeight: 6,
+              backgroundColor: AppTheme.surfaceLight,
+              color: isProcessing ? AppTheme.secondary : AppTheme.emerald,
             ),
-          ],
-        ),
+          ),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            children: [
+              _MetaChip(
+                icon: Icons.percent_rounded,
+                label: '${task.progress.toStringAsFixed(1)}%',
+                highlight: AppTheme.emerald,
+              ),
+              if (task.speed.isNotEmpty)
+                _MetaChip(
+                  icon: Icons.speed_rounded,
+                  label: task.speed,
+                  highlight: AppTheme.cyan,
+                ),
+              if (task.eta.isNotEmpty)
+                _MetaChip(
+                  icon: Icons.timer_outlined,
+                  label: '${task.eta} remaining',
+                  highlight: AppTheme.amber,
+                ),
+              if (task.totalSizeText.isNotEmpty)
+                _MetaChip(
+                  icon: Icons.storage_rounded,
+                  label: task.downloadedText.isNotEmpty
+                      ? '${task.downloadedText} / ${task.totalSizeText}'
+                      : task.totalSizeText,
+                ),
+            ],
+          ),
+        ],
       ),
     );
   }
@@ -1217,9 +1238,9 @@ class _EngineStatusPill extends StatelessWidget {
     final label = initializing ? 'Starting...' : (ready ? 'Ready' : 'Setup');
 
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
       decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.12),
+        color: color.withValues(alpha: 0.14),
         borderRadius: BorderRadius.circular(99),
         border: Border.all(color: color.withValues(alpha: 0.35)),
       ),
@@ -1232,7 +1253,7 @@ class _EngineStatusPill extends StatelessWidget {
             decoration: BoxDecoration(color: color, shape: BoxShape.circle),
           ),
           const SizedBox(width: 6),
-          Text(label, style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: color)),
+          Text(label, style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800, color: color)),
         ],
       ),
     );
@@ -1248,10 +1269,11 @@ class _OverlayPill extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3.5),
       decoration: BoxDecoration(
         color: color ?? Colors.black.withValues(alpha: 0.78),
-        borderRadius: BorderRadius.circular(6),
+        borderRadius: BorderRadius.circular(7),
+        border: Border.all(color: Colors.white.withValues(alpha: 0.14)),
       ),
       child: Text(
         text,
@@ -1272,11 +1294,13 @@ class _MetaChip extends StatelessWidget {
   Widget build(BuildContext context) {
     final fg = highlight ?? AppTheme.textSecondary;
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4.5),
       decoration: BoxDecoration(
-        color: (highlight ?? AppTheme.surfaceLight).withValues(alpha: highlight != null ? 0.14 : 1.0),
-        borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: highlight != null ? highlight!.withValues(alpha: 0.35) : AppTheme.border),
+        color: highlight != null ? highlight!.withValues(alpha: 0.14) : Colors.white.withValues(alpha: 0.05),
+        borderRadius: BorderRadius.circular(9),
+        border: Border.all(
+          color: highlight != null ? highlight!.withValues(alpha: 0.35) : Colors.white.withValues(alpha: 0.09),
+        ),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
@@ -1295,7 +1319,7 @@ class _TabButton extends StatelessWidget {
   final IconData icon;
   final String label;
   final int count;
-  final Color activeColor;
+  final Gradient gradient;
   final VoidCallback onTap;
 
   const _TabButton({
@@ -1303,7 +1327,7 @@ class _TabButton extends StatelessWidget {
     required this.icon,
     required this.label,
     required this.count,
-    required this.activeColor,
+    required this.gradient,
     required this.onTap,
   });
 
@@ -1311,12 +1335,13 @@ class _TabButton extends StatelessWidget {
   Widget build(BuildContext context) {
     return InkWell(
       onTap: onTap,
-      borderRadius: BorderRadius.circular(12),
-      child: Container(
+      borderRadius: BorderRadius.circular(14),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 200),
         padding: const EdgeInsets.symmetric(vertical: 11),
         decoration: BoxDecoration(
-          color: selected ? activeColor : Colors.transparent,
-          borderRadius: BorderRadius.circular(12),
+          gradient: selected ? gradient : null,
+          borderRadius: BorderRadius.circular(14),
         ),
         child: Row(
           mainAxisAlignment: MainAxisAlignment.center,
@@ -1326,13 +1351,13 @@ class _TabButton extends StatelessWidget {
             Text(
               label,
               style: TextStyle(
-                fontWeight: FontWeight.w700,
+                fontWeight: FontWeight.w800,
                 color: selected ? Colors.white : AppTheme.textSecondary,
               ),
             ),
             const SizedBox(width: 7),
             Container(
-              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 1),
+              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 1.5),
               decoration: BoxDecoration(
                 color: Colors.black.withValues(alpha: 0.28),
                 borderRadius: BorderRadius.circular(99),
@@ -1341,7 +1366,7 @@ class _TabButton extends StatelessWidget {
                 '$count',
                 style: TextStyle(
                   fontSize: 11,
-                  fontWeight: FontWeight.w700,
+                  fontWeight: FontWeight.w800,
                   color: selected ? Colors.white : AppTheme.textSecondary,
                 ),
               ),

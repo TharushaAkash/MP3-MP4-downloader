@@ -23,6 +23,9 @@ class DesktopMediaEngine implements MediaEngine {
   @override
   Stream<DownloadProgressEvent> get progressStream => _progressController.stream;
 
+  @override
+  Stream<String> get sharedTextStream => const Stream<String>.empty();
+
   String get _exeSuffix => Platform.isWindows ? '.exe' : '';
 
   Future<String> _ensureBinDir() async {

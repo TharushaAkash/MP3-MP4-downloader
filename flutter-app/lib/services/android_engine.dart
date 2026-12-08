@@ -10,12 +10,22 @@ class AndroidMediaEngine implements MediaEngine {
   static const _progressChannel = EventChannel('com.tharusha.mediadownloader/progress');
 
   final _progressController = StreamController<DownloadProgressEvent>.broadcast();
+  final _sharedTextController = StreamController<String>.broadcast();
   StreamSubscription? _eventSub;
   String? _activeExtractId;
 
   final Map<String, ({MediaInfo info, DateTime expiresAt})> _cache = {};
 
   AndroidMediaEngine() {
+    _methodChannel.setMethodCallHandler((call) async {
+      if (call.method == 'onSharedText' && call.arguments is String) {
+        final text = (call.arguments as String).trim();
+        if (text.isNotEmpty && !_sharedTextController.isClosed) {
+          _sharedTextController.add(text);
+        }
+      }
+    });
+
     _eventSub = _progressChannel.receiveBroadcastStream().listen((event) {
       if (event is Map) {
         final processId = event['processId']?.toString() ?? '';
@@ -43,6 +53,9 @@ class AndroidMediaEngine implements MediaEngine {
 
   @override
   Stream<DownloadProgressEvent> get progressStream => _progressController.stream;
+
+  @override
+  Stream<String> get sharedTextStream => _sharedTextController.stream;
 
   @override
   Future<EngineStatus> initialize() async {
@@ -207,5 +220,6 @@ class AndroidMediaEngine implements MediaEngine {
   void dispose() {
     _eventSub?.cancel();
     _progressController.close();
+    _sharedTextController.close();
   }
 }

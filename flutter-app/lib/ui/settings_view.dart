@@ -24,163 +24,249 @@ class SettingsView extends StatelessWidget {
     return Align(
       alignment: Alignment.topCenter,
       child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 920),
+        constraints: const BoxConstraints(maxWidth: 940),
         child: ListView(
-          padding: const EdgeInsets.fromLTRB(18, 22, 18, 36),
+          padding: const EdgeInsets.fromLTRB(18, 22, 18, 108),
           children: [
-            const Text(
-              'Settings & Engine',
-              style: TextStyle(fontSize: 24, fontWeight: FontWeight.w800),
+            ShaderMask(
+              shaderCallback: (bounds) => AppTheme.brandTextGradient.createShader(bounds),
+              child: const Text(
+                'Engine & Settings',
+                style: TextStyle(
+                  fontSize: 26,
+                  fontWeight: FontWeight.w900,
+                  letterSpacing: -0.6,
+                  color: Colors.white,
+                ),
+              ),
             ),
             const SizedBox(height: 4),
             const Text(
-              'Manage local yt-dlp / FFmpeg binaries and download folder',
+              'Manage local yt-dlp / FFmpeg binaries, updates & download folder',
               style: TextStyle(fontSize: 13, color: AppTheme.textSecondary),
             ),
             const SizedBox(height: 18),
 
             // Save Location Card
-            Card(
-              child: Padding(
-                padding: const EdgeInsets.all(16),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Text(
-                      'Download Location',
-                      style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
-                    ),
-                    const SizedBox(height: 8),
-                    Container(
-                      width: double.infinity,
-                      padding: const EdgeInsets.all(12),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFF0B1120),
-                        borderRadius: BorderRadius.circular(10),
-                        border: Border.all(color: AppTheme.border),
+            GlassCard(
+              padding: const EdgeInsets.all(18),
+              radius: 22,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Row(
+                    children: [
+                      Icon(Icons.folder_special_rounded, size: 19, color: AppTheme.cyan),
+                      SizedBox(width: 9),
+                      Text(
+                        'Download Location',
+                        style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w800),
                       ),
-                      child: SelectableText(
-                        controller.effectiveDownloadDir.isEmpty
-                            ? 'Default Downloads folder'
-                            : controller.effectiveDownloadDir,
-                        style: const TextStyle(fontSize: 12.5, fontFamily: 'monospace', color: AppTheme.textSecondary),
+                    ],
+                  ),
+                  const SizedBox(height: 11),
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 12),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF060A16).withValues(alpha: 0.9),
+                      borderRadius: BorderRadius.circular(13),
+                      border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
+                    ),
+                    child: SelectableText(
+                      controller.effectiveDownloadDir.isEmpty
+                          ? 'Default Downloads folder'
+                          : controller.effectiveDownloadDir,
+                      style: const TextStyle(
+                        fontSize: 12.5,
+                        fontFamily: 'monospace',
+                        color: AppTheme.textSecondary,
                       ),
                     ),
-                    const SizedBox(height: 12),
-                    Wrap(
-                      spacing: 10,
-                      runSpacing: 8,
-                      children: [
-                        FilledButton.icon(
-                          onPressed: () => _pickFolder(context),
-                          icon: const Icon(Icons.folder_rounded, size: 18),
-                          label: const Text('Choose Folder'),
+                  ),
+                  const SizedBox(height: 13),
+                  Wrap(
+                    spacing: 10,
+                    runSpacing: 8,
+                    children: [
+                      FilledButton.icon(
+                        onPressed: () => _pickFolder(context),
+                        icon: const Icon(Icons.folder_rounded, size: 18),
+                        label: const Text('Choose Folder'),
+                      ),
+                      if (controller.customDownloadDir.isNotEmpty)
+                        OutlinedButton(
+                          onPressed: () => controller.setDownloadDir(''),
+                          child: const Text('Reset to Default'),
                         ),
-                        if (controller.customDownloadDir.isNotEmpty)
-                          OutlinedButton(
-                            onPressed: () => controller.setDownloadDir(''),
-                            child: const Text('Reset to Default'),
-                          ),
-                      ],
-                    ),
-                  ],
-                ),
+                    ],
+                  ),
+                ],
               ),
             ),
             const SizedBox(height: 14),
 
             // Engine & Updates Card
-            Card(
-              child: Padding(
-                padding: const EdgeInsets.all(16),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
+            GlassCard(
+              padding: const EdgeInsets.all(18),
+              radius: 22,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      const Icon(Icons.memory_rounded, size: 19, color: AppTheme.primary),
+                      const SizedBox(width: 9),
+                      Expanded(
+                        child: Text(
+                          status?.platformName ?? 'On-Device Engine',
+                          style: const TextStyle(fontSize: 15.5, fontWeight: FontWeight.w800),
+                        ),
+                      ),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3.5),
+                        decoration: BoxDecoration(
+                          color: (status?.ready == true ? AppTheme.emerald : AppTheme.amber)
+                              .withValues(alpha: 0.14),
+                          borderRadius: BorderRadius.circular(99),
+                          border: Border.all(
+                            color: (status?.ready == true ? AppTheme.emerald : AppTheme.amber)
+                                .withValues(alpha: 0.35),
+                          ),
+                        ),
+                        child: Text(
+                          status?.ready == true ? 'Ready' : 'Setup Needed',
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w800,
+                            color: status?.ready == true ? AppTheme.emerald : AppTheme.amber,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 14),
+                  _StatusRow(
+                    label: 'yt-dlp Core',
+                    ok: status?.hasYtDlp == true,
+                    value: status?.ytDlpVersion ?? 'Checking...',
+                  ),
+                  Divider(height: 20, color: Colors.white.withValues(alpha: 0.08)),
+                  _StatusRow(
+                    label: 'FFmpeg (MP3 & HD Merge)',
+                    ok: status?.hasFfmpeg == true,
+                    value: status?.hasFfmpeg == true ? 'Ready' : 'Not installed',
+                  ),
+                  Divider(height: 20, color: Colors.white.withValues(alpha: 0.08)),
+                  _StatusRow(
+                    label: 'Deno JS Runtime (Desktop)',
+                    ok: status?.hasDeno == true,
+                    value: status?.hasDeno == true ? 'Ready' : 'Optional / Android bundled',
+                  ),
+                  const SizedBox(height: 18),
+                  Wrap(
+                    spacing: 10,
+                    runSpacing: 10,
+                    children: [
+                      FilledButton.icon(
+                        onPressed: controller.updatingYtDlp
+                            ? null
+                            : () async {
+                                final messenger = ScaffoldMessenger.of(context);
+                                try {
+                                  final msg = await controller.updateYtDlp(nightly: false);
+                                  messenger.showSnackBar(SnackBar(content: Text('yt-dlp update: $msg')));
+                                } catch (e) {
+                                  messenger.showSnackBar(SnackBar(content: Text('Update failed: $e')));
+                                }
+                              },
+                        icon: controller.updatingYtDlp
+                            ? const SizedBox(
+                                width: 16,
+                                height: 16,
+                                child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                              )
+                            : const Icon(Icons.system_update_alt_rounded, size: 18),
+                        label: Text(controller.updatingYtDlp ? 'Updating yt-dlp...' : 'Update yt-dlp (Stable)'),
+                      ),
+                      FilledButton.tonalIcon(
+                        onPressed: controller.updatingYtDlp
+                            ? null
+                            : () async {
+                                final messenger = ScaffoldMessenger.of(context);
+                                try {
+                                  final msg = await controller.updateYtDlp(nightly: true);
+                                  messenger.showSnackBar(SnackBar(content: Text('yt-dlp nightly: $msg')));
+                                } catch (e) {
+                                  messenger.showSnackBar(SnackBar(content: Text('Nightly update failed: $e')));
+                                }
+                              },
+                        icon: const Icon(Icons.bolt_rounded, size: 18),
+                        label: const Text('Update yt-dlp (Nightly)'),
+                      ),
+                      OutlinedButton.icon(
+                        onPressed: controller.installingTools ? null : controller.installMissingTools,
+                        icon: const Icon(Icons.download_for_offline_outlined, size: 18),
+                        label: Text(controller.installingTools ? 'Installing...' : 'Auto-Install / Repair Tools'),
+                      ),
+                    ],
+                  ),
+                  if (controller.installingTools && controller.installStatusText.isNotEmpty) ...[
+                    const SizedBox(height: 14),
                     Text(
-                      status?.platformName ?? 'On-Device Engine',
-                      style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
+                      controller.installStatusText,
+                      style: const TextStyle(fontSize: 12, color: AppTheme.amber, fontWeight: FontWeight.w600),
                     ),
+                    const SizedBox(height: 7),
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(99),
+                      child: LinearProgressIndicator(
+                        value: controller.installProgress,
+                        minHeight: 6,
+                        backgroundColor: Colors.white.withValues(alpha: 0.08),
+                      ),
+                    ),
+                  ],
+                  if (controller.updateMessage != null) ...[
                     const SizedBox(height: 12),
-                    _StatusRow(
-                      label: 'yt-dlp',
-                      ok: status?.hasYtDlp == true,
-                      value: status?.ytDlpVersion ?? 'Checking...',
+                    Text(
+                      controller.updateMessage!,
+                      style: const TextStyle(fontSize: 12, color: AppTheme.textSecondary),
                     ),
-                    const Divider(height: 18, color: AppTheme.border),
-                    _StatusRow(
-                      label: 'FFmpeg (MP3 & HD Merge)',
-                      ok: status?.hasFfmpeg == true,
-                      value: status?.hasFfmpeg == true ? 'Ready' : 'Not installed',
-                    ),
-                    const Divider(height: 18, color: AppTheme.border),
-                    _StatusRow(
-                      label: 'Deno JS Runtime (Desktop)',
-                      ok: status?.hasDeno == true,
-                      value: status?.hasDeno == true ? 'Ready' : 'Optional / Android bundled',
-                    ),
-                    const SizedBox(height: 16),
-                    Wrap(
-                      spacing: 10,
-                      runSpacing: 10,
+                  ],
+                ],
+              ),
+            ),
+            const SizedBox(height: 14),
+
+            // Quick Share Tip Card
+            GlassCard(
+              padding: const EdgeInsets.all(18),
+              radius: 22,
+              tintColor: AppTheme.primary.withValues(alpha: 0.11),
+              borderColor: AppTheme.primary.withValues(alpha: 0.25),
+              child: const Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Icon(Icons.share_rounded, size: 22, color: AppTheme.cyan),
+                  SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        FilledButton.icon(
-                          onPressed: controller.updatingYtDlp
-                              ? null
-                              : () async {
-                                  final messenger = ScaffoldMessenger.of(context);
-                                  try {
-                                    final msg = await controller.updateYtDlp(nightly: false);
-                                    messenger.showSnackBar(SnackBar(content: Text('yt-dlp update: $msg')));
-                                  } catch (e) {
-                                    messenger.showSnackBar(SnackBar(content: Text('Update failed: $e')));
-                                  }
-                                },
-                          icon: controller.updatingYtDlp
-                              ? const SizedBox(
-                                  width: 16,
-                                  height: 16,
-                                  child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
-                                )
-                              : const Icon(Icons.system_update_alt_rounded, size: 18),
-                          label: Text(controller.updatingYtDlp ? 'Updating yt-dlp...' : 'Update yt-dlp (Stable)'),
+                        Text(
+                          'Instant Share-to-Extract (Android)',
+                          style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w800),
                         ),
-                        FilledButton.tonalIcon(
-                          onPressed: controller.updatingYtDlp
-                              ? null
-                              : () async {
-                                  final messenger = ScaffoldMessenger.of(context);
-                                  try {
-                                    final msg = await controller.updateYtDlp(nightly: true);
-                                    messenger.showSnackBar(SnackBar(content: Text('yt-dlp nightly: $msg')));
-                                  } catch (e) {
-                                    messenger.showSnackBar(SnackBar(content: Text('Nightly update failed: $e')));
-                                  }
-                                },
-                          icon: const Icon(Icons.bolt_rounded, size: 18),
-                          label: const Text('Update yt-dlp (Nightly)'),
-                        ),
-                        OutlinedButton.icon(
-                          onPressed: controller.installingTools ? null : controller.installMissingTools,
-                          icon: const Icon(Icons.download_for_offline_outlined, size: 18),
-                          label: Text(controller.installingTools ? 'Installing...' : 'Auto-Install / Repair Tools'),
+                        SizedBox(height: 4),
+                        Text(
+                          'Tap Share in YouTube, Facebook, TikTok, Instagram, or Chrome and select VeloGrab — your link automatically pastes and starts extracting right away.',
+                          style: TextStyle(fontSize: 12.5, color: AppTheme.textSecondary, height: 1.45),
                         ),
                       ],
                     ),
-                    if (controller.installingTools && controller.installStatusText.isNotEmpty) ...[
-                      const SizedBox(height: 12),
-                      Text(controller.installStatusText, style: const TextStyle(fontSize: 12, color: AppTheme.amber)),
-                      const SizedBox(height: 6),
-                      LinearProgressIndicator(value: controller.installProgress),
-                    ],
-                    if (controller.updateMessage != null) ...[
-                      const SizedBox(height: 12),
-                      Text(
-                        controller.updateMessage!,
-                        style: const TextStyle(fontSize: 12, color: AppTheme.textSecondary),
-                      ),
-                    ],
-                  ],
-                ),
+                  ),
+                ],
               ),
             ),
           ],
@@ -207,8 +293,19 @@ class _StatusRow extends StatelessWidget {
           color: ok ? AppTheme.emerald : AppTheme.amber,
         ),
         const SizedBox(width: 10),
-        Expanded(child: Text(label, style: const TextStyle(fontWeight: FontWeight.w600))),
-        Text(value, style: const TextStyle(fontSize: 12.5, color: AppTheme.textSecondary)),
+        Expanded(child: Text(label, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5))),
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3.5),
+          decoration: BoxDecoration(
+            color: Colors.white.withValues(alpha: 0.05),
+            borderRadius: BorderRadius.circular(8),
+            border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
+          ),
+          child: Text(
+            value,
+            style: const TextStyle(fontSize: 12, color: AppTheme.textSecondary, fontWeight: FontWeight.w600),
+          ),
+        ),
       ],
     );
   }
