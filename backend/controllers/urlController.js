@@ -136,6 +136,21 @@ function prepareTempCookiesFile({ skipCookies = false } = {}) {
     return { cookiesPath: tempCookiesPath, cookieHash, usedCookies: true, cleanup };
 }
 
+let proxyRoundRobin = 0;
+
+function pickProxy() {
+    const listRaw = process.env.YTDLP_PROXIES?.trim();
+    if (listRaw) {
+        const proxies = listRaw.split(/[\n,]+/).map((p) => p.trim()).filter(Boolean);
+        if (proxies.length > 0) {
+            const chosen = proxies[proxyRoundRobin % proxies.length];
+            proxyRoundRobin += 1;
+            return chosen;
+        }
+    }
+    return process.env.YTDLP_PROXY?.trim() || null;
+}
+
 function buildYtDlpArgs(cookiesPath, url = '', options = {}) {
     const args = [
         '--no-update',
@@ -151,8 +166,9 @@ function buildYtDlpArgs(cookiesPath, url = '', options = {}) {
         args.push('--cookies', cookiesPath);
     }
 
-    if (process.env.YTDLP_PROXY?.trim()) {
-        args.push('--proxy', process.env.YTDLP_PROXY.trim());
+    const proxy = pickProxy();
+    if (proxy) {
+        args.push('--proxy', proxy);
     }
 
     // Only apply YouTube-specific extractor args for YouTube URLs so other platforms stay untouched
@@ -165,10 +181,6 @@ function buildYtDlpArgs(cookiesPath, url = '', options = {}) {
         } else if (HAS_BGUTIL) {
             // Use 2 lean clients (mweb + default) with bgutil PO Token to unlock HD formats while minimizing 429 rate limits
             youtubeExtractorArgs.push('player_client=mweb,default');
-        }
-
-        if (options.skipWebpage) {
-            youtubeExtractorArgs.push('player_skip=webpage,configs');
         }
 
         if (process.env.YTDLP_PO_TOKEN?.trim()) {
@@ -633,10 +645,10 @@ export async function proxyThumbnail(req, res) {
     }
 }
 
-function runYtDlpInfo(url, { skipCookies = false, skipWebpage = false, playerClients = null } = {}) {
+function runYtDlpInfo(url, { skipCookies = false, playerClients = null } = {}) {
     return new Promise((resolve, reject) => {
         const cookies = prepareTempCookiesFile({ skipCookies });
-        const baseArgs = buildYtDlpArgs(cookies.cookiesPath, url, { skipWebpage, playerClients });
+        const baseArgs = buildYtDlpArgs(cookies.cookiesPath, url, { playerClients });
 
         const ytDlp = spawn(YTDLP_BIN, [...baseArgs, '--skip-download', '-J', url]);
         let stdoutData = '';
@@ -695,31 +707,29 @@ export default async function getInfo(req, res) {
             return res.status(500).json({ error: "Failed to start yt-dlp. Is it installed on the server?", details: String(err) });
         }
 
-        // Automatic recovery for YouTube when cookies were rotated/expired or webpage hit HTTP 429
+        // Automatic recovery for YouTube when cookies were rotated/expired or web/mweb clients hit 403/429
         if (result.code !== 0 && isYouTubeUrl(url)) {
             const cookiesRotated = /cookies are no longer valid|rotated in the browser/i.test(result.stderr);
             const rateLimited = /HTTP Error 429|Too Many Requests/i.test(result.stderr);
-            const blockedWithCookies = result.usedCookies && (cookiesRotated || /HTTP Error 403|Failed to extract any player response/i.test(result.stderr));
+            const blockedClient = /HTTP Error 403|Failed to extract any player response/i.test(result.stderr);
 
             if (cookiesRotated && result.cookieHash) {
-                console.warn("YouTube cookies rotated/invalid; temporarily bypassing cookies and using bgutil PO Token fallback.");
+                console.warn("YouTube cookies rotated/invalid; temporarily bypassing cookies and trying alternative clients.");
                 markCookiesInvalid(result.cookieHash);
             }
 
-            if (blockedWithCookies || rateLimited) {
+            if (cookiesRotated || blockedClient || rateLimited) {
                 try {
                     const fallback = await runYtDlpInfo(url, {
                         skipCookies: true,
-                        skipWebpage: rateLimited,
-                        playerClients: 'mweb,web_safari',
+                        playerClients: 'android_vr,tv_embedded,web_embedded,ios',
                     });
                     if (fallback.code === 0) {
                         result = fallback;
                     } else {
-                        // Preserve primary error context alongside fallback details
                         result = {
                             ...fallback,
-                            stderr: `${result.stderr}\n--- Cookieless fallback ---\n${fallback.stderr}`,
+                            stderr: `${result.stderr}\n--- Alternative clients fallback ---\n${fallback.stderr}`,
                         };
                     }
                 } catch (fallbackErr) {
