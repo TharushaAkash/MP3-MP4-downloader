@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:isolate';
 import 'package:flutter/services.dart';
 import '../models/media_info.dart';
 import 'format_parser.dart';
@@ -11,6 +12,7 @@ class AndroidMediaEngine implements MediaEngine {
 
   final _progressController = StreamController<DownloadProgressEvent>.broadcast();
   StreamSubscription? _eventSub;
+  String? _activeExtractId;
 
   final Map<String, ({MediaInfo info, DateTime expiresAt})> _cache = {};
 
@@ -85,21 +87,49 @@ class AndroidMediaEngine implements MediaEngine {
       }
     }
 
-    final rawJson = await _methodChannel.invokeMethod<String>('extractInfo', {
-      'url': trimmed,
-      'referer': referer ?? '',
-      'userAgent': userAgent ?? '',
-    });
+    await cancelExtract();
+    final processId = 'extract_${DateTime.now().millisecondsSinceEpoch}';
+    _activeExtractId = processId;
+
+    String? rawJson;
+    try {
+      rawJson = await _methodChannel
+          .invokeMethod<String>('extractInfo', {
+            'url': trimmed,
+            'processId': processId,
+            'referer': referer ?? '',
+            'userAgent': userAgent ?? '',
+          })
+          .timeout(const Duration(seconds: 45), onTimeout: () async {
+            await cancelExtract();
+            throw TimeoutException('Extraction timed out after 45s. Try again or use Browser Sniff (HD).');
+          });
+    } finally {
+      if (_activeExtractId == processId) _activeExtractId = null;
+    }
+
     if (rawJson == null || rawJson.trim().isEmpty) {
       throw Exception('yt-dlp returned empty output.');
     }
 
-    final parsed = parseYtDlpJson(rawJson, trimmed).copyWith(
+    final nonNullJson = rawJson;
+    final parsed = (await Isolate.run(() => parseYtDlpJson(nonNullJson, trimmed))).copyWith(
       referer: referer,
       userAgent: userAgent,
     );
     _cache[trimmed] = (info: parsed, expiresAt: DateTime.now().add(const Duration(minutes: 15)));
     return parsed;
+  }
+
+  @override
+  Future<void> cancelExtract() async {
+    final id = _activeExtractId;
+    _activeExtractId = null;
+    if (id != null) {
+      try {
+        await _methodChannel.invokeMethod('cancel', {'processId': id});
+      } catch (_) {}
+    }
   }
 
   @override

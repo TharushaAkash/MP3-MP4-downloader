@@ -42,6 +42,7 @@ class AppController extends ChangeNotifier {
   String customDownloadDir = '';
 
   bool extracting = false;
+  int _extractSeq = 0;
   MediaInfo? currentMedia;
   String? extractError;
   String? extractErrorDetails;
@@ -181,6 +182,13 @@ class AppController extends ChangeNotifier {
     return _engine.openNativeSniffer(url);
   }
 
+  Future<void> cancelExtract() async {
+    _extractSeq++;
+    extracting = false;
+    notifyListeners();
+    await _engine.cancelExtract();
+  }
+
   Future<void> extract(
     String rawUrl, {
     bool forceRefresh = false,
@@ -195,6 +203,7 @@ class AppController extends ChangeNotifier {
       return;
     }
 
+    final mySeq = ++_extractSeq;
     extracting = true;
     extractError = null;
     extractErrorDetails = null;
@@ -207,6 +216,7 @@ class AppController extends ChangeNotifier {
         referer: referer,
         userAgent: userAgent,
       );
+      if (mySeq != _extractSeq) return;
       currentMedia = info;
       if (referer == null) {
         await _saveRecent(RecentMediaEntry(
@@ -216,12 +226,15 @@ class AppController extends ChangeNotifier {
         ));
       }
     } catch (e) {
+      if (mySeq != _extractSeq) return;
       final raw = e.toString().replaceFirst('Exception: ', '');
       extractError = 'Could not extract video details directly.';
       extractErrorDetails = raw;
     } finally {
-      extracting = false;
-      notifyListeners();
+      if (mySeq == _extractSeq) {
+        extracting = false;
+        notifyListeners();
+      }
     }
   }
 

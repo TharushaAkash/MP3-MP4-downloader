@@ -193,6 +193,7 @@ class MainActivity : FlutterActivity() {
 
                     "extractInfo" -> {
                         val url = call.argument<String>("url")
+                        val processId = call.argument<String>("processId") ?: "extract_${System.currentTimeMillis()}"
                         val referer = call.argument<String>("referer")
                         val userAgent = call.argument<String>("userAgent")
                         if (url.isNullOrBlank()) {
@@ -206,12 +207,14 @@ class MainActivity : FlutterActivity() {
                                     addOption("--no-playlist")
                                     addOption("--skip-download")
                                     addOption("--no-warnings")
-                                    addOption("--socket-timeout", "15")
+                                    addOption("--socket-timeout", "12")
+                                    addOption("--retries", "1")
+                                    addOption("--extractor-retries", "1")
                                     if (!referer.isNullOrBlank()) addOption("--referer", referer)
                                     if (!userAgent.isNullOrBlank()) addOption("--user-agent", userAgent)
                                     addOption("-J")
                                 }
-                                val response = YoutubeDL.getInstance().execute(request, null, null)
+                                val response = YoutubeDL.getInstance().execute(request, processId, null)
                                 withContext(Dispatchers.Main) {
                                     result.success(response.out)
                                 }

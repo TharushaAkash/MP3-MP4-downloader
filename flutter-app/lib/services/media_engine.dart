@@ -15,6 +15,8 @@ abstract class MediaEngine {
     String? userAgent,
   });
 
+  Future<void> cancelExtract();
+
   Future<DownloadResult> download({
     required String processId,
     required MediaInfo media,

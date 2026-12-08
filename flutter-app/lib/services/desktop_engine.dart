@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 import 'package:archive/archive.dart';
 import 'package:http/http.dart' as http;
 import 'package:path/path.dart' as p;
@@ -13,6 +14,7 @@ class DesktopMediaEngine implements MediaEngine {
   final _progressController = StreamController<DownloadProgressEvent>.broadcast();
   final Map<String, Process> _activeProcesses = {};
   final Map<String, ({MediaInfo info, DateTime expiresAt})> _cache = {};
+  Process? _activeExtractProc;
 
   String? _binDir;
   String? _ytDlpPath;
@@ -109,8 +111,14 @@ class DesktopMediaEngine implements MediaEngine {
     final args = <String>[
       '--no-update',
       '--no-playlist',
+      '--encoding',
+      'utf-8',
       '--socket-timeout',
-      '15',
+      '12',
+      '--retries',
+      '1',
+      '--extractor-retries',
+      '1',
     ];
     if (_ffmpegPath != null) {
       args.addAll(['--ffmpeg-location', p.dirname(_ffmpegPath!)]);
@@ -144,27 +152,63 @@ class DesktopMediaEngine implements MediaEngine {
 
     _ytDlpPath ??= await _findExecutable('yt-dlp');
     if (_ytDlpPath == null) {
-      throw Exception('yt-dlp is not installed yet. Click "Auto-Install Tools" in Settings or the top banner.');
+      throw Exception('yt-dlp is not installed yet. Click "Auto-Install" in Settings or the top banner.');
     }
 
-    final result = await Process.run(
+    await cancelExtract();
+
+    final proc = await Process.start(
       _ytDlpPath!,
       [..._commonArgs(referer: referer, userAgent: userAgent), '--skip-download', '--no-warnings', '-J', trimmed],
-      stdoutEncoding: utf8,
-      stderrEncoding: utf8,
     );
+    _activeExtractProc = proc;
 
-    if (result.exitCode != 0) {
-      final err = result.stderr.toString().trim();
-      throw Exception(err.isNotEmpty ? err : 'yt-dlp failed (exit ${result.exitCode})');
+    final stdoutBuf = StringBuffer();
+    final stderrBuf = StringBuffer();
+    final outDone = proc.stdout.transform(const Utf8Decoder(allowMalformed: true)).listen(stdoutBuf.write).asFuture<void>();
+    final errDone = proc.stderr.transform(const Utf8Decoder(allowMalformed: true)).listen(stderrBuf.write).asFuture<void>();
+
+    int exitCode;
+    try {
+      exitCode = await proc.exitCode.timeout(
+        const Duration(seconds: 45),
+        onTimeout: () {
+          proc.kill(ProcessSignal.sigkill);
+          throw TimeoutException('Extraction timed out after 45s. Try again or use Browser Sniff (HD).');
+        },
+      );
+      await Future.wait([outDone, errDone]).timeout(const Duration(seconds: 3), onTimeout: () => []);
+    } finally {
+      if (_activeExtractProc == proc) _activeExtractProc = null;
     }
 
-    final parsed = parseYtDlpJson(result.stdout.toString(), trimmed).copyWith(
+    if (exitCode != 0) {
+      final err = stderrBuf.toString().trim();
+      throw Exception(err.isNotEmpty ? err : 'yt-dlp failed (exit $exitCode)');
+    }
+
+    final rawJson = stdoutBuf.toString();
+    if (rawJson.trim().isEmpty) {
+      throw Exception('yt-dlp returned empty output.');
+    }
+
+    final parsed = (await Isolate.run(() => parseYtDlpJson(rawJson, trimmed))).copyWith(
       referer: referer,
       userAgent: userAgent,
     );
     _cache[trimmed] = (info: parsed, expiresAt: DateTime.now().add(const Duration(minutes: 15)));
     return parsed;
+  }
+
+  @override
+  Future<void> cancelExtract() async {
+    final proc = _activeExtractProc;
+    _activeExtractProc = null;
+    if (proc != null) {
+      try {
+        proc.kill(ProcessSignal.sigkill);
+      } catch (_) {}
+    }
   }
 
   @override
@@ -463,6 +507,8 @@ class DesktopMediaEngine implements MediaEngine {
 
   @override
   void dispose() {
+    _activeExtractProc?.kill(ProcessSignal.sigkill);
+    _activeExtractProc = null;
     for (final proc in _activeProcesses.values) {
       proc.kill();
     }

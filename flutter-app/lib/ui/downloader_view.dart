@@ -489,19 +489,55 @@ class _DownloaderViewState extends State<DownloaderView> {
               ),
             ],
 
-            // Loading State
+            // Loading State with Cancel + Browser Sniff option
             if (c.extracting) ...[
               const SizedBox(height: 18),
-              const Card(
+              Card(
                 child: Padding(
-                  padding: EdgeInsets.symmetric(vertical: 44, horizontal: 20),
+                  padding: const EdgeInsets.symmetric(vertical: 34, horizontal: 20),
                   child: Column(
                     children: [
-                      CircularProgressIndicator(color: AppTheme.primary),
-                      SizedBox(height: 16),
-                      Text(
+                      const CircularProgressIndicator(color: AppTheme.primary),
+                      const SizedBox(height: 16),
+                      const Text(
                         'Analyzing video & fetching all HD / Audio streams...',
-                        style: TextStyle(color: AppTheme.textSecondary, fontWeight: FontWeight.w500),
+                        textAlign: TextAlign.center,
+                        style: TextStyle(color: AppTheme.textPrimary, fontWeight: FontWeight.w600),
+                      ),
+                      const SizedBox(height: 6),
+                      const Text(
+                        'Usually takes 5–12 seconds for YouTube HD formats',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(color: AppTheme.textSecondary, fontSize: 12),
+                      ),
+                      const SizedBox(height: 14),
+                      Wrap(
+                        spacing: 10,
+                        runSpacing: 8,
+                        alignment: WrapAlignment.center,
+                        children: [
+                          OutlinedButton.icon(
+                            onPressed: c.cancelExtract,
+                            style: OutlinedButton.styleFrom(
+                              foregroundColor: AppTheme.rose,
+                              side: BorderSide(color: AppTheme.rose.withValues(alpha: 0.45)),
+                            ),
+                            icon: const Icon(Icons.close_rounded, size: 16),
+                            label: const Text('Cancel'),
+                          ),
+                          OutlinedButton.icon(
+                            onPressed: () async {
+                              await c.cancelExtract();
+                              await _launchBrowserSniffer();
+                            },
+                            style: OutlinedButton.styleFrom(
+                              foregroundColor: AppTheme.emerald,
+                              side: BorderSide(color: AppTheme.emerald.withValues(alpha: 0.45)),
+                            ),
+                            icon: const Icon(Icons.radar_rounded, size: 16),
+                            label: const Text('Browser Sniff (HD)'),
+                          ),
+                        ],
                       ),
                     ],
                   ),
