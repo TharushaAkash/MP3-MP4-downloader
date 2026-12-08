@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:isolate';
 import 'package:flutter/services.dart';
 import '../models/media_info.dart';
 import 'format_parser.dart';
@@ -112,8 +111,7 @@ class AndroidMediaEngine implements MediaEngine {
       throw Exception('yt-dlp returned empty output.');
     }
 
-    final nonNullJson = rawJson;
-    final parsed = (await Isolate.run(() => parseYtDlpJson(nonNullJson, trimmed))).copyWith(
+    final parsed = (await parseYtDlpJsonAsync(rawJson, trimmed)).copyWith(
       referer: referer,
       userAgent: userAgent,
     );

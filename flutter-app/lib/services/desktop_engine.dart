@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
 import 'package:archive/archive.dart';
 import 'package:http/http.dart' as http;
 import 'package:path/path.dart' as p;
@@ -192,7 +191,7 @@ class DesktopMediaEngine implements MediaEngine {
       throw Exception('yt-dlp returned empty output.');
     }
 
-    final parsed = (await Isolate.run(() => parseYtDlpJson(rawJson, trimmed))).copyWith(
+    final parsed = (await parseYtDlpJsonAsync(rawJson, trimmed)).copyWith(
       referer: referer,
       userAgent: userAgent,
     );

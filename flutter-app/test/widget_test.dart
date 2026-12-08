@@ -63,4 +63,27 @@ void main() {
     expect(info.audioFormats.length, 5); // 4 MP3 bitrates + Original M4A
     expect(info.audioFormats.first.mp3Bitrate, 320);
   });
+
+  test('parseYtDlpJsonAsync runs cleanly in background Isolate without capturing enclosing handles', () async {
+    final sample = jsonEncode({
+      'id': 'iso123',
+      'title': 'Isolate Test Video',
+      'extractor_key': 'Youtube',
+      'duration': 60,
+      'formats': [
+        {
+          'format_id': '18',
+          'ext': 'mp4',
+          'height': 360,
+          'vcodec': 'avc1.42001E',
+          'acodec': 'mp4a.40.2',
+          'filesize': 5000000,
+        },
+      ],
+    });
+
+    final info = await parseYtDlpJsonAsync(sample, 'https://www.youtube.com/watch?v=iso123');
+    expect(info.title, 'Isolate Test Video');
+    expect(info.videoFormats.length, 1);
+  });
 }

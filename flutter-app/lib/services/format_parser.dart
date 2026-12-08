@@ -1,5 +1,12 @@
 import 'dart:convert';
+import 'dart:isolate';
 import '../models/media_info.dart';
+
+/// Top-level helper so Isolate.run() only captures pure String arguments,
+/// never an enclosing class instance or dart:io Process handle.
+Future<MediaInfo> parseYtDlpJsonAsync(String rawJson, String originalUrl) {
+  return Isolate.run(() => parseYtDlpJson(rawJson, originalUrl));
+}
 
 const _audioOnlyExts = {'mp3', 'm4a', 'aac', 'opus', 'ogg', 'wav', 'flac', 'weba'};
 
