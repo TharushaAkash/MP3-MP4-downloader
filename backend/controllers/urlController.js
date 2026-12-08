@@ -1,4 +1,5 @@
 import { spawn } from "child_process";
+import crypto from "crypto";
 import fs from "fs";
 import os from "os";
 import path from "path";
@@ -6,6 +7,28 @@ import path from "path";
 const YTDLP_BIN = process.env.YTDLP_PATH?.trim() || 'yt-dlp';
 const BGUTIL_SCRIPT = '/opt/bgutil/server/build/main.js';
 const HAS_BGUTIL = fs.existsSync(BGUTIL_SCRIPT);
+
+// If YouTube reports that the configured cookies were rotated/invalidated, skip them temporarily
+// and let bgutil PO Token provider handle requests cleanly instead of failing with 403.
+const INVALID_COOKIES_COOLDOWN_MS = 30 * 60 * 1000;
+let invalidCookiesHash = null;
+let invalidCookiesUntil = 0;
+
+function markCookiesInvalid(cookieHash) {
+    if (!cookieHash) return;
+    invalidCookiesHash = cookieHash;
+    invalidCookiesUntil = Date.now() + INVALID_COOKIES_COOLDOWN_MS;
+}
+
+function areCookiesMarkedInvalid(cookieHash) {
+    if (!cookieHash || cookieHash !== invalidCookiesHash) return false;
+    if (Date.now() > invalidCookiesUntil) {
+        invalidCookiesHash = null;
+        invalidCookiesUntil = 0;
+        return false;
+    }
+    return true;
+}
 
 // In-memory LRU-style metadata cache (15 min TTL, max 100 URLs) for instant repeat lookups
 const INFO_CACHE_TTL_MS = 15 * 60 * 1000;
@@ -55,7 +78,11 @@ function isPrivateHost(hostname = '') {
  * and writes a writable per-invocation copy in os.tmpdir() so read-only secret mounts and
  * concurrent yt-dlp processes never conflict.
  */
-function prepareTempCookiesFile() {
+function prepareTempCookiesFile({ skipCookies = false } = {}) {
+    if (skipCookies) {
+        return { cookiesPath: null, cookieHash: null, usedCookies: false, cleanup: () => {} };
+    }
+
     let cookieContent = null;
 
     if (process.env.YOUTUBE_COOKIES_BASE64?.trim()) {
@@ -79,7 +106,12 @@ function prepareTempCookiesFile() {
     }
 
     if (!cookieContent || !cookieContent.trim()) {
-        return { cookiesPath: null, cleanup: () => {} };
+        return { cookiesPath: null, cookieHash: null, usedCookies: false, cleanup: () => {} };
+    }
+
+    const cookieHash = crypto.createHash('sha256').update(cookieContent).digest('hex');
+    if (areCookiesMarkedInvalid(cookieHash)) {
+        return { cookiesPath: null, cookieHash, usedCookies: false, cleanup: () => {} };
     }
 
     const tempCookiesPath = path.join(
@@ -101,10 +133,10 @@ function prepareTempCookiesFile() {
         }
     };
 
-    return { cookiesPath: tempCookiesPath, cleanup };
+    return { cookiesPath: tempCookiesPath, cookieHash, usedCookies: true, cleanup };
 }
 
-function buildYtDlpArgs(cookiesPath, url = '') {
+function buildYtDlpArgs(cookiesPath, url = '', options = {}) {
     const args = [
         '--no-update',
         '--no-playlist',
@@ -126,11 +158,17 @@ function buildYtDlpArgs(cookiesPath, url = '') {
     // Only apply YouTube-specific extractor args for YouTube URLs so other platforms stay untouched
     if (isYouTubeUrl(url)) {
         const youtubeExtractorArgs = [];
-        if (process.env.YTDLP_PLAYER_CLIENTS?.trim()) {
+        if (options.playerClients) {
+            youtubeExtractorArgs.push(`player_client=${options.playerClients}`);
+        } else if (process.env.YTDLP_PLAYER_CLIENTS?.trim()) {
             youtubeExtractorArgs.push(`player_client=${process.env.YTDLP_PLAYER_CLIENTS.trim()}`);
         } else if (HAS_BGUTIL) {
-            // With bgutil PO Token provider running locally, default + mweb + web_safari unlocks full HD (144p-4K) & audio streams
-            youtubeExtractorArgs.push('player_client=default,mweb,web_safari');
+            // Use 2 lean clients (mweb + default) with bgutil PO Token to unlock HD formats while minimizing 429 rate limits
+            youtubeExtractorArgs.push('player_client=mweb,default');
+        }
+
+        if (options.skipWebpage) {
+            youtubeExtractorArgs.push('player_skip=webpage,configs');
         }
 
         if (process.env.YTDLP_PO_TOKEN?.trim()) {
@@ -595,8 +633,42 @@ export async function proxyThumbnail(req, res) {
     }
 }
 
+function runYtDlpInfo(url, { skipCookies = false, skipWebpage = false, playerClients = null } = {}) {
+    return new Promise((resolve, reject) => {
+        const cookies = prepareTempCookiesFile({ skipCookies });
+        const baseArgs = buildYtDlpArgs(cookies.cookiesPath, url, { skipWebpage, playerClients });
+
+        const ytDlp = spawn(YTDLP_BIN, [...baseArgs, '--skip-download', '-J', url]);
+        let stdoutData = '';
+        let stderrData = '';
+
+        ytDlp.on('error', (err) => {
+            cookies.cleanup();
+            reject(err);
+        });
+
+        ytDlp.stdout.on('data', (data) => {
+            stdoutData += data.toString();
+        });
+
+        ytDlp.stderr.on('data', (data) => {
+            stderrData += data.toString();
+        });
+
+        ytDlp.on('close', (code) => {
+            cookies.cleanup();
+            resolve({
+                code,
+                stdout: stdoutData,
+                stderr: stderrData,
+                usedCookies: cookies.usedCookies,
+                cookieHash: cookies.cookieHash,
+            });
+        });
+    });
+}
+
 export default async function getInfo(req, res) {
-    let cleanupCookies = () => {};
     try {
         const rawUrl = req.body?.url;
         const forceRefresh = Boolean(req.body?.forceRefresh);
@@ -615,57 +687,70 @@ export default async function getInfo(req, res) {
             }
         }
 
-        const cookies = prepareTempCookiesFile();
-        cleanupCookies = cookies.cleanup;
-        const baseArgs = buildYtDlpArgs(cookies.cookiesPath, url);
-
-        // Using spawn prevents command injection vulnerabilities
-        const ytDlp = spawn(YTDLP_BIN, [...baseArgs, '--skip-download', '-J', url]);
-        let stdoutData = '';
-        let stderrData = '';
-
-        ytDlp.on('error', (err) => {
-            cleanupCookies();
+        let result;
+        try {
+            result = await runYtDlpInfo(url);
+        } catch (err) {
             console.error(`Subprocess error: ${err}`);
-            if (!res.headersSent) {
-                res.status(500).json({ error: "Failed to start yt-dlp. Is it installed on the server?", details: String(err) });
-            }
-        });
+            return res.status(500).json({ error: "Failed to start yt-dlp. Is it installed on the server?", details: String(err) });
+        }
 
-        ytDlp.stdout.on('data', (data) => {
-            stdoutData += data.toString();
-        });
+        // Automatic recovery for YouTube when cookies were rotated/expired or webpage hit HTTP 429
+        if (result.code !== 0 && isYouTubeUrl(url)) {
+            const cookiesRotated = /cookies are no longer valid|rotated in the browser/i.test(result.stderr);
+            const rateLimited = /HTTP Error 429|Too Many Requests/i.test(result.stderr);
+            const blockedWithCookies = result.usedCookies && (cookiesRotated || /HTTP Error 403|Failed to extract any player response/i.test(result.stderr));
 
-        ytDlp.stderr.on('data', (data) => {
-            stderrData += data.toString();
-        });
-
-        ytDlp.on('close', (code) => {
-            cleanupCookies();
-            if (res.headersSent) return;
-
-            if (code !== 0) {
-                console.error("yt-dlp error:", stderrData);
-                const isBotBlocked = /Sign in to confirm you'?re not a bot/i.test(stderrData);
-                const errorMessage = isBotBlocked
-                    ? "YouTube blocked this request (bot check). Server cookies are missing or expired — please update YouTube cookies on the server."
-                    : "yt-dlp failed to fetch video info";
-                return res.status(500).json({ error: errorMessage, details: stderrData });
+            if (cookiesRotated && result.cookieHash) {
+                console.warn("YouTube cookies rotated/invalid; temporarily bypassing cookies and using bgutil PO Token fallback.");
+                markCookiesInvalid(result.cookieHash);
             }
 
-            try {
-                const data = JSON.parse(stdoutData);
-                const payload = buildCuratedResponse(data, url);
-                setCachedInfo(url, payload);
-                res.status(201).json({ ...payload, cached: false });
-            } catch (err) {
-                console.error("JSON Parse Error:", err);
-                res.status(500).json({ error: "Failed to parse video data" });
+            if (blockedWithCookies || rateLimited) {
+                try {
+                    const fallback = await runYtDlpInfo(url, {
+                        skipCookies: true,
+                        skipWebpage: rateLimited,
+                        playerClients: 'mweb,web_safari',
+                    });
+                    if (fallback.code === 0) {
+                        result = fallback;
+                    } else {
+                        // Preserve primary error context alongside fallback details
+                        result = {
+                            ...fallback,
+                            stderr: `${result.stderr}\n--- Cookieless fallback ---\n${fallback.stderr}`,
+                        };
+                    }
+                } catch (fallbackErr) {
+                    console.error("Fallback yt-dlp error:", fallbackErr);
+                }
             }
-        });
+        }
 
+        if (result.code !== 0) {
+            console.error("yt-dlp error:", result.stderr);
+            let errorMessage = "yt-dlp failed to fetch video info";
+            if (/cookies are no longer valid|rotated in the browser/i.test(result.stderr)) {
+                errorMessage = "YouTube rejected the server's cookies because they were rotated/expired. Please export fresh cookies from an incognito window and update Render.";
+            } else if (/Sign in to confirm you'?re not a bot/i.test(result.stderr)) {
+                errorMessage = "YouTube blocked this request (bot check). Server cookies are missing or expired — please update YouTube cookies on Render.";
+            } else if (/HTTP Error 429|Too Many Requests/i.test(result.stderr)) {
+                errorMessage = "YouTube temporarily rate-limited the server IP (HTTP 429). Please retry in a moment or refresh server cookies.";
+            }
+            return res.status(500).json({ error: errorMessage, details: result.stderr });
+        }
+
+        try {
+            const data = JSON.parse(result.stdout);
+            const payload = buildCuratedResponse(data, url);
+            setCachedInfo(url, payload);
+            res.status(201).json({ ...payload, cached: false });
+        } catch (err) {
+            console.error("JSON Parse Error:", err);
+            res.status(500).json({ error: "Failed to parse video data" });
+        }
     } catch (err) {
-        cleanupCookies();
         console.log(err.message);
         if (!res.headersSent) {
             res.status(500).json({ message: err.message });
