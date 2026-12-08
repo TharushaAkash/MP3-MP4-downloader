@@ -313,6 +313,22 @@ function scoreVideoCandidate(format) {
     return score;
 }
 
+const AUDIO_ONLY_EXTS = new Set(['mp3', 'm4a', 'aac', 'opus', 'ogg', 'wav', 'flac', 'weba']);
+
+function isAudioOnlyFormat(f) {
+    if (f.vcodec === 'none') return true;
+    if (typeof f.resolution === 'string' && /audio only/i.test(f.resolution)) return true;
+    if (!f.vcodec && !f.height && !f.width && AUDIO_ONLY_EXTS.has(String(f.ext || '').toLowerCase())) return true;
+    return false;
+}
+
+function isVideoFormat(f) {
+    if (isAudioOnlyFormat(f)) return false;
+    if (f.vcodec && f.vcodec !== 'none') return true;
+    if (f.height || f.width || f.fps) return true;
+    return !AUDIO_ONLY_EXTS.has(String(f.ext || '').toLowerCase());
+}
+
 function buildCuratedResponse(data, url) {
     const duration = Number(data.duration) || 0;
 
@@ -323,7 +339,7 @@ function buildCuratedResponse(data, url) {
             ? [{
                 format_id: data.format_id || 'best',
                 ext: data.ext || 'mp4',
-                vcodec: data.vcodec || (data.ext === 'mp3' || data.ext === 'm4a' ? 'none' : 'h264'),
+                vcodec: data.vcodec || (AUDIO_ONLY_EXTS.has(String(data.ext || '').toLowerCase()) ? 'none' : 'h264'),
                 acodec: data.acodec || 'aac',
                 height: data.height,
                 width: data.width,
@@ -335,25 +351,27 @@ function buildCuratedResponse(data, url) {
                 filesize_approx: data.filesize_approx,
                 format_note: data.format_note || data.resolution,
                 resolution: data.resolution,
+                protocol: data.protocol,
             }]
             : []);
 
-    // Filter out storyboards, image-only, and DRM-protected streams
+    // Filter out storyboards, image-only, and DRM-protected streams.
+    // Note: Many non-YouTube extractors omit vcodec/acodec (undefined, not 'none'), so never drop undefined codecs!
     const usableFormats = rawFormats.filter((f) => {
         if (!f || !f.format_id) return false;
         if (f.ext === 'mhtml' || f.ext === 'jpg' || f.ext === 'jpeg' || f.ext === 'png' || f.ext === 'webp') return false;
         if (f.format_note && /storyboard/i.test(f.format_note)) return false;
         if (f.has_drm) return false;
-        if ((!f.vcodec || f.vcodec === 'none') && (!f.acodec || f.acodec === 'none')) return false;
+        if (f.vcodec === 'none' && f.acodec === 'none') return false;
         return true;
     });
 
     // Separate native audio streams to estimate merged sizes & offer fastest native audio options
     const nativeAudioStreams = usableFormats
-        .filter((f) => (!f.vcodec || f.vcodec === 'none') && f.acodec && f.acodec !== 'none')
+        .filter((f) => isAudioOnlyFormat(f) && f.acodec !== 'none')
         .sort((a, b) => (b.abr || b.tbr || 0) - (a.abr || a.tbr || 0));
 
-    const bestM4aAudio = nativeAudioStreams.find((f) => f.ext === 'm4a' || String(f.acodec).startsWith('mp4a'));
+    const bestM4aAudio = nativeAudioStreams.find((f) => f.ext === 'm4a' || String(f.acodec || '').startsWith('mp4a'));
     const bestAudioForMerge = bestM4aAudio || nativeAudioStreams[0] || null;
     const bestAudioSize = bestAudioForMerge ? getFormatSizeInfo(bestAudioForMerge, duration) : { bytes: null, estimated: true };
 
@@ -362,7 +380,7 @@ function buildCuratedResponse(data, url) {
     const unheightedVideos = [];
 
     for (const f of usableFormats) {
-        if (!f.vcodec || f.vcodec === 'none') continue;
+        if (!isVideoFormat(f)) continue;
         const height = parseHeight(f);
         if (height > 0) {
             const fpsTier = f.fps && Number(f.fps) >= 50 ? 'highfps' : 'std';
@@ -387,7 +405,8 @@ function buildCuratedResponse(data, url) {
 
     for (const [, f] of sortedBucketEntries) {
         const height = parseHeight(f);
-        const needsMerge = !f.acodec || f.acodec === 'none';
+        const needsMerge = f.acodec === 'none' && nativeAudioStreams.length > 0;
+        const isHls = /m3u8/i.test(String(f.protocol || ''));
         const fps = f.fps ? Math.round(Number(f.fps)) : null;
         const videoSize = getFormatSizeInfo(f, duration);
         const totalBytes = videoSize.bytes
@@ -398,8 +417,12 @@ function buildCuratedResponse(data, url) {
         const qualityTag = fps && fps >= 50 ? `${height}p${fps}` : `${height}p`;
         const bitrateKbps = f.tbr ? Math.round(f.tbr) : (f.vbr ? Math.round(f.vbr) : null);
 
+        const formatId = needsMerge
+            ? `${f.format_id}_merged`
+            : (isHls ? `${f.format_id}_hls` : f.format_id);
+
         videoFormats.push({
-            format_id: needsMerge ? `${f.format_id}_merged` : f.format_id,
+            format_id: formatId,
             quality: qualityTag,
             label: `${tier.label} (${qualityTag})`,
             badge: tier.badge,
@@ -407,19 +430,19 @@ function buildCuratedResponse(data, url) {
             height,
             fps,
             bitrate: bitrateKbps,
-            ext: needsMerge ? 'mp4' : (f.ext || 'mp4'),
+            ext: needsMerge || isHls ? 'mp4' : (f.ext || 'mp4'),
             type: 'Video',
-            vcodec: friendlyCodec(f.vcodec),
-            acodec: needsMerge ? (friendlyCodec(bestAudioForMerge?.acodec) || 'AAC') : friendlyCodec(f.acodec),
+            vcodec: friendlyCodec(f.vcodec) || 'H.264',
+            acodec: needsMerge ? (friendlyCodec(bestAudioForMerge?.acodec) || 'AAC') : (friendlyCodec(f.acodec) || 'AAC'),
             filesize: totalBytes,
             filesizeEstimated,
             hasAudio: true,
-            needsMerge,
-            instant: !needsMerge,
+            needsMerge: needsMerge || isHls,
+            instant: !needsMerge && !isHls,
         });
     }
 
-    // Include ALL distinct non-heighted video qualities (common on Facebook HD/SD, TikTok, Instagram, X/Twitter)
+    // Include ALL distinct non-heighted video qualities (common on Facebook HD/SD, TikTok, Instagram, X/Twitter, HLS sites)
     const seenUnheightedKeys = new Set();
     unheightedVideos
         .sort((a, b) => scoreVideoCandidate(b) - scoreVideoCandidate(a))
@@ -429,14 +452,18 @@ function buildCuratedResponse(data, url) {
             if (seenUnheightedKeys.has(dedupeKey)) return;
             seenUnheightedKeys.add(dedupeKey);
 
-            const needsMerge = !f.acodec || f.acodec === 'none';
+            const needsMerge = f.acodec === 'none' && nativeAudioStreams.length > 0;
+            const isHls = /m3u8/i.test(String(f.protocol || ''));
             const sizeInfo = getFormatSizeInfo(f, duration);
             const totalBytes = sizeInfo.bytes
                 ? sizeInfo.bytes + (needsMerge && bestAudioSize.bytes ? bestAudioSize.bytes : 0)
                 : null;
+            const formatId = needsMerge
+                ? `${f.format_id}_merged`
+                : (isHls ? `${f.format_id}_hls` : f.format_id);
 
             videoFormats.push({
-                format_id: needsMerge ? `${f.format_id}_merged` : f.format_id,
+                format_id: formatId,
                 quality: labelBase,
                 label: labelBase,
                 badge: idx === 0 ? 'HD' : (labelBase.toUpperCase() === 'SD' ? 'SD' : ''),
@@ -444,15 +471,15 @@ function buildCuratedResponse(data, url) {
                 height: 0,
                 fps: f.fps ? Math.round(Number(f.fps)) : null,
                 bitrate: f.tbr ? Math.round(f.tbr) : null,
-                ext: needsMerge ? 'mp4' : (f.ext || 'mp4'),
+                ext: needsMerge || isHls ? 'mp4' : (f.ext || 'mp4'),
                 type: 'Video',
-                vcodec: friendlyCodec(f.vcodec),
-                acodec: needsMerge ? (friendlyCodec(bestAudioForMerge?.acodec) || 'AAC') : friendlyCodec(f.acodec),
+                vcodec: friendlyCodec(f.vcodec) || 'H.264',
+                acodec: needsMerge ? (friendlyCodec(bestAudioForMerge?.acodec) || 'AAC') : (friendlyCodec(f.acodec) || 'AAC'),
                 filesize: totalBytes,
                 filesizeEstimated: sizeInfo.estimated,
                 hasAudio: true,
-                needsMerge,
-                instant: !needsMerge,
+                needsMerge: needsMerge || isHls,
+                instant: !needsMerge && !isHls,
             });
         });
 
@@ -795,10 +822,9 @@ export async function download(req, res) {
         const formatIdStr = String(format_id || '');
         const mp3Match = formatIdStr.match(/^mp3_(\d+)$/i);
         const isMp3Request = Boolean(mp3Match) || ext === 'mp3' || formatIdStr === 'bestaudio';
-        const needsMerge = formatIdStr.endsWith('_merged') || formatIdStr === 'best';
-        const realFormatId = formatIdStr.endsWith('_merged')
-            ? formatIdStr.replace(/_merged$/, '')
-            : formatIdStr;
+        const isHlsRemux = formatIdStr.endsWith('_hls');
+        const needsMerge = formatIdStr.endsWith('_merged') || formatIdStr === 'best' || isHlsRemux;
+        const realFormatId = formatIdStr.replace(/(_merged|_hls)$/, '');
 
         const cookies = prepareTempCookiesFile();
         cleanupCookies = cookies.cleanup;
@@ -897,14 +923,16 @@ export async function download(req, res) {
 
             const formatSelector = formatIdStr === 'best'
                 ? 'bestvideo[vcodec^=avc1]+bestaudio[ext=m4a]/bestvideo[ext=mp4]+bestaudio[ext=m4a]/bestvideo+bestaudio/best'
-                : `${realFormatId}+bestaudio[ext=m4a]/${realFormatId}+bestaudio/best`;
+                : (isHlsRemux
+                    ? `${realFormatId}/best`
+                    : `${realFormatId}+bestaudio[ext=m4a]/${realFormatId}+bestaudio/best`);
 
             const args = [
                 ...baseArgs,
                 '-N', '4',
                 '--http-chunk-size', '10M',
                 '-f', formatSelector,
-                '--merge-output-format', 'mp4',
+                ...(isHlsRemux ? ['--remux-video', 'mp4'] : ['--merge-output-format', 'mp4']),
                 '--postprocessor-args', 'Merger+ffmpeg:-movflags +faststart',
                 '-o', tempFilePathTemplate,
                 url,
