@@ -31,7 +31,7 @@ object SilentHdSniffer {
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
             "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 
-    private val M3U8_REGEX = Regex("""(\.m3u8(\?|$)|master\.m3u8|index\.m3u8|/hls/)""", RegexOption.IGNORE_CASE)
+    private val M3U8_REGEX = Regex("""(\.m3u8(\?|$)|master\.m3u8|index\.m3u8|/hls/|/get_file/[^"'\s]*[?&]res=)""", RegexOption.IGNORE_CASE)
     private val IGNORE_REGEX = Regex(
         """(\.ts(\?|$)|\.m4s(\?|$)|\.jpg|\.jpeg|\.png|\.webp|\.gif|\.css|\.js(\?|$)|favicon|doubleclick|googlesyndication|analytics|preview|sprite|thumb)""",
         RegexOption.IGNORE_CASE
@@ -242,12 +242,19 @@ object SilentHdSniffer {
                                   } catch(e) {}
                                 }
 
-                                // Fallback: check any <video> or <source> tags
+                                // Fallback: check any <video> or <source> tags (including type="application/x-mpegURL")
                                 var vids = document.querySelectorAll('video, video source');
                                 for (var v = 0; v < vids.length; v++) {
                                   var s = vids[v].src || vids[v].getAttribute('src') || '';
+                                  var t = String(vids[v].getAttribute('type') || '').toLowerCase();
+                                  var isHlsSource = s.indexOf('.m3u8') !== -1 || t.indexOf('mpegurl') !== -1;
                                   if (s && s.indexOf('http') === 0) {
-                                    out.push({ url: s, quality: '', isHls: s.indexOf('.m3u8') !== -1, isMaster: s.indexOf('master.m3u8') !== -1 });
+                                    out.push({
+                                      url: s,
+                                      quality: '',
+                                      isHls: isHlsSource,
+                                      isMaster: isHlsSource
+                                    });
                                   }
                                 }
 

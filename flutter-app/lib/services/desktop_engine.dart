@@ -21,6 +21,8 @@ class DesktopMediaEngine implements MediaEngine {
   String? _ytDlpPath;
   String? _ffmpegPath;
   String? _denoPath;
+  String _browserCookies = '';
+  String _cookiesFilePath = '';
 
   @override
   Stream<DownloadProgressEvent> get progressStream => _progressController.stream;
@@ -111,19 +113,42 @@ class DesktopMediaEngine implements MediaEngine {
     );
   }
 
-  List<String> _commonArgs({String? referer, String? userAgent, bool noPlaylist = true}) {
+  bool _shouldAttachCookies(String url) {
+    final lower = url.toLowerCase();
+    return lower.contains('instagram.com') ||
+        lower.contains('facebook.com') ||
+        lower.contains('fb.watch') ||
+        lower.contains('threads.net') ||
+        lower.contains('tiktok.com') ||
+        lower.contains('x.com') ||
+        lower.contains('twitter.com');
+  }
+
+  List<String> _commonArgs({
+    String? referer,
+    String? userAgent,
+    bool noPlaylist = true,
+    bool forDownload = false,
+    String? targetUrl,
+  }) {
     final args = <String>[
       '--no-update',
       if (noPlaylist) '--no-playlist',
       '--encoding',
       'utf-8',
       '--socket-timeout',
-      '12',
+      forDownload ? '30' : '15',
       '--retries',
-      '1',
-      '--extractor-retries',
-      '1',
+      forDownload ? '10' : '2',
+      if (forDownload) ...['--fragment-retries', '10'] else ...['--extractor-retries', '2'],
     ];
+    if (targetUrl != null && _shouldAttachCookies(targetUrl)) {
+      if (_cookiesFilePath.isNotEmpty && File(_cookiesFilePath).existsSync()) {
+        args.addAll(['--cookies', _cookiesFilePath]);
+      } else if (_browserCookies.isNotEmpty) {
+        args.addAll(['--cookies-from-browser', _browserCookies]);
+      }
+    }
     if (_ffmpegPath != null) {
       args.addAll(['--ffmpeg-location', p.dirname(_ffmpegPath!)]);
     }
@@ -163,7 +188,13 @@ class DesktopMediaEngine implements MediaEngine {
 
     final proc = await Process.start(
       _ytDlpPath!,
-      [..._commonArgs(referer: referer, userAgent: userAgent), '--skip-download', '--no-warnings', '-J', trimmed],
+      [
+        ..._commonArgs(referer: referer, userAgent: userAgent, targetUrl: trimmed),
+        '--skip-download',
+        '--no-warnings',
+        '-J',
+        trimmed,
+      ],
     );
     _activeExtractProc = proc;
 
@@ -335,8 +366,17 @@ class DesktopMediaEngine implements MediaEngine {
         : sanitizeFileName(media.title);
     final outputTemplate = p.join(outputDir, '$safeName.%(ext)s');
 
+    final targetUrl = (format.directUrl != null && format.directUrl!.isNotEmpty)
+        ? format.directUrl!
+        : media.url;
+
     final args = <String>[
-      ..._commonArgs(referer: media.referer, userAgent: media.userAgent),
+      ..._commonArgs(
+        referer: media.referer,
+        userAgent: media.userAgent,
+        forDownload: true,
+        targetUrl: targetUrl,
+      ),
       '--continue',
       '--no-mtime',
       '--newline',
@@ -381,9 +421,6 @@ class DesktopMediaEngine implements MediaEngine {
       }
     }
 
-    final targetUrl = (format.directUrl != null && format.directUrl!.isNotEmpty)
-        ? format.directUrl!
-        : media.url;
     args.addAll(['-o', outputTemplate, '--print', 'after_move:filepath', targetUrl]);
 
     final process = await Process.start(_ytDlpPath!, args);
@@ -441,11 +478,11 @@ class DesktopMediaEngine implements MediaEngine {
       }
     }
 
-    final subOut = process.stdout.transform(utf8.decoder).transform(const LineSplitter()).listen((line) {
+    final subOut = process.stdout.transform(const Utf8Decoder(allowMalformed: true)).transform(const LineSplitter()).listen((line) {
       stdoutLines.add(line);
       handleLine(line);
     });
-    final subErr = process.stderr.transform(utf8.decoder).transform(const LineSplitter()).listen((line) {
+    final subErr = process.stderr.transform(const Utf8Decoder(allowMalformed: true)).transform(const LineSplitter()).listen((line) {
       stderrLines.add(line);
       handleLine(line);
     });
@@ -692,6 +729,27 @@ class DesktopMediaEngine implements MediaEngine {
         await Process.start('notify-send', [title, body]);
       }
     } catch (_) {}
+  }
+
+  @override
+  void configureDesktopCookies({String browser = '', String cookiesFilePath = ''}) {
+    _browserCookies = browser.trim().toLowerCase();
+    _cookiesFilePath = cookiesFilePath.trim();
+    _cache.clear();
+  }
+
+  @override
+  Future<bool> openSocialCookieLogin({String? url, String? title}) async => false;
+
+  @override
+  Future<bool> hasSocialCookies() async =>
+      _browserCookies.isNotEmpty || (_cookiesFilePath.isNotEmpty && File(_cookiesFilePath).existsSync());
+
+  @override
+  Future<void> clearSocialCookies() async {
+    _browserCookies = '';
+    _cookiesFilePath = '';
+    _cache.clear();
   }
 
   @override

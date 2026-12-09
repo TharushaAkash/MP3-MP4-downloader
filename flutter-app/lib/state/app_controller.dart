@@ -16,6 +16,8 @@ class AppController extends ChangeNotifier {
   static const _speedLimitKey = 'download_speed_limit_v1';
   static const _accentPresetKey = 'accent_preset_v1';
   static const _embedMp3MetadataKey = 'embed_mp3_metadata_v1';
+  static const _desktopBrowserCookiesKey = 'desktop_browser_cookies_v1';
+  static const _customCookiesFileKey = 'custom_cookies_file_v1';
 
   final MediaEngine _engine = createMediaEngine();
   final _completedController = StreamController<DownloadTask>.broadcast();
@@ -46,6 +48,9 @@ class AppController extends ChangeNotifier {
   String speedLimit = ''; // '' = Unlimited, else '1M', '2M', '5M', '10M', '20M'
   AccentPreset accentPreset = AccentPreset.indigo;
   bool embedMp3Metadata = true;
+  String desktopBrowserCookies = '';
+  String customCookiesFile = '';
+  bool androidCookiesConnected = false;
 
   String currentInputUrl = '';
   int sharedUrlVersion = 0;
@@ -95,6 +100,7 @@ class AppController extends ChangeNotifier {
 
     await _loadPrefs();
     engineStatus = await _engine.initialize();
+    androidCookiesConnected = await _engine.hasSocialCookies();
     initializing = false;
     notifyListeners();
 
@@ -172,6 +178,12 @@ class AppController extends ChangeNotifier {
       accentPreset = AccentPreset.fromId(prefs.getString(_accentPresetKey));
       AppTheme.setAccent(accentPreset);
       embedMp3Metadata = prefs.getBool(_embedMp3MetadataKey) ?? true;
+      desktopBrowserCookies = prefs.getString(_desktopBrowserCookiesKey) ?? '';
+      customCookiesFile = prefs.getString(_customCookiesFileKey) ?? '';
+      _engine.configureDesktopCookies(
+        browser: desktopBrowserCookies,
+        cookiesFilePath: customCookiesFile,
+      );
 
       final rawHistory = prefs.getString(_historyKey);
       if (rawHistory != null && rawHistory.isNotEmpty) {
@@ -249,6 +261,56 @@ class AppController extends ChangeNotifier {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setBool(_embedMp3MetadataKey, enabled);
     } catch (_) {}
+  }
+
+  Future<void> setDesktopBrowserCookies(String browser) async {
+    desktopBrowserCookies = browser.trim().toLowerCase();
+    _engine.configureDesktopCookies(
+      browser: desktopBrowserCookies,
+      cookiesFilePath: customCookiesFile,
+    );
+    notifyListeners();
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      if (desktopBrowserCookies.isEmpty) {
+        await prefs.remove(_desktopBrowserCookiesKey);
+      } else {
+        await prefs.setString(_desktopBrowserCookiesKey, desktopBrowserCookies);
+      }
+    } catch (_) {}
+  }
+
+  Future<void> setCustomCookiesFile(String path) async {
+    customCookiesFile = path.trim();
+    _engine.configureDesktopCookies(
+      browser: desktopBrowserCookies,
+      cookiesFilePath: customCookiesFile,
+    );
+    notifyListeners();
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      if (customCookiesFile.isEmpty) {
+        await prefs.remove(_customCookiesFileKey);
+      } else {
+        await prefs.setString(_customCookiesFileKey, customCookiesFile);
+      }
+    } catch (_) {}
+  }
+
+  Future<bool> connectSocialCookies({
+    String url = 'https://www.instagram.com/accounts/login/',
+    String title = 'Sign in to Instagram',
+  }) async {
+    final connected = await _engine.openSocialCookieLogin(url: url, title: title);
+    androidCookiesConnected = connected || await _engine.hasSocialCookies();
+    notifyListeners();
+    return androidCookiesConnected;
+  }
+
+  Future<void> clearSocialCookies() async {
+    await _engine.clearSocialCookies();
+    androidCookiesConnected = false;
+    notifyListeners();
   }
 
   Future<AppUpdateInfo?> checkForAppUpdate({bool silent = false}) async {

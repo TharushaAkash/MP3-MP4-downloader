@@ -287,8 +287,10 @@ class SmartWebExtractor {
       final meta = _extractPageMeta(html, pageUrl, fallbackMeta);
       final foundFormats = <DiscoveredStream>[];
 
-      // 1. Collect all .m3u8 URLs from HTML / JSON / preload links
-      final m3u8Urls = _findMediaUrls(html, ext: 'm3u8');
+      // 1. Collect all .m3u8 URLs AND <source type="application/x-mpegURL"> HLS URLs
+      //    (e.g. teenxy.com serves an HLS master playlist from .../12633_360p.mp4/?res=360p,720p)
+      final m3u8Urls = _findMediaUrls(html, ext: 'm3u8')
+        ..addAll(_findHtml5HlsSourceUrls(html, uri));
       // 2. Collect any direct .mp4 URLs (non-m3u8)
       final mp4Urls = _findMediaUrls(html, ext: 'mp4');
       if (meta.ldContentUrl != null && meta.ldContentUrl!.isNotEmpty) {
@@ -603,6 +605,28 @@ class SmartWebExtractor {
           .trim();
       if (cleaned.startsWith('http://') || cleaned.startsWith('https://')) {
         results.add(cleaned);
+      }
+    }
+    return results;
+  }
+
+  /// Finds HTML5 `<source src="..." type="application/x-mpegURL">` or
+  /// `application/vnd.apple.mpegurl` URLs even when the URL doesn't end in `.m3u8`.
+  static Set<String> _findHtml5HlsSourceUrls(String html, Uri baseUri) {
+    final results = <String>{};
+    final sourceTagRegex = RegExp(r'<source\b[^>]*>', caseSensitive: false);
+    final hlsTypeRegex = RegExp(r'''type\s*=\s*["'][^"']*(?:x-mpegurl|mpegurl)[^"']*["']''', caseSensitive: false);
+    final srcRegex = RegExp(r'''src\s*=\s*["']([^"']+)["']''', caseSensitive: false);
+
+    for (final tagMatch in sourceTagRegex.allMatches(html)) {
+      final tag = tagMatch.group(0)!;
+      if (!hlsTypeRegex.hasMatch(tag)) continue;
+      final srcMatch = srcRegex.firstMatch(tag);
+      final rawSrc = srcMatch?.group(1)?.replaceAll('&amp;', '&').trim() ?? '';
+      if (rawSrc.isEmpty) continue;
+      final resolved = baseUri.resolve(rawSrc).toString();
+      if (resolved.startsWith('http://') || resolved.startsWith('https://')) {
+        results.add(resolved);
       }
     }
     return results;

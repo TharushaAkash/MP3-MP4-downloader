@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import '../state/app_controller.dart';
@@ -16,6 +17,26 @@ class SettingsView extends StatelessWidget {
     ('10M', '10 MB/s'),
     ('20M', '20 MB/s'),
   ];
+
+  static const _browserCookieOptions = <(String, String)>[
+    ('', 'Off'),
+    ('firefox', 'Firefox'),
+    ('edge', 'Edge'),
+    ('chrome', 'Chrome'),
+    ('brave', 'Brave'),
+  ];
+
+  Future<void> _pickCookiesFile(BuildContext context) async {
+    final result = await FilePicker.platform.pickFiles(
+      dialogTitle: 'Select Netscape cookies.txt File',
+      type: FileType.custom,
+      allowedExtensions: const ['txt'],
+    );
+    final path = result?.files.single.path;
+    if (path != null && path.trim().isNotEmpty) {
+      await controller.setCustomCookiesFile(path);
+    }
+  }
 
   Future<void> _pickFolder(BuildContext context) async {
     final selected = await FilePicker.platform.getDirectoryPath(
@@ -269,6 +290,170 @@ class SettingsView extends StatelessWidget {
                       ),
                     ],
                   ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 14),
+
+            // Instagram & Social Login Cookies Card
+            GlassCard(
+              padding: const EdgeInsets.all(18),
+              radius: 22,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      const Icon(Icons.camera_alt_rounded, size: 19, color: Color(0xFFE1306C)),
+                      const SizedBox(width: 9),
+                      const Expanded(
+                        child: Text(
+                          'Instagram & Social Login Cookies',
+                          style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w800),
+                        ),
+                      ),
+                      if (Platform.isAndroid)
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3.5),
+                          decoration: BoxDecoration(
+                            color: (controller.androidCookiesConnected ? AppTheme.emerald : AppTheme.textSecondary)
+                                .withValues(alpha: 0.14),
+                            borderRadius: BorderRadius.circular(99),
+                            border: Border.all(
+                              color: (controller.androidCookiesConnected ? AppTheme.emerald : AppTheme.textSecondary)
+                                  .withValues(alpha: 0.35),
+                            ),
+                          ),
+                          child: Text(
+                            controller.androidCookiesConnected ? 'Connected' : 'Not Connected',
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w800,
+                              color: controller.androidCookiesConnected ? AppTheme.emerald : AppTheme.textSecondary,
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  const Text(
+                    'Unlocks Instagram Reels, Posts & login-walled social videos. Cookies stay 100% locally on your device.',
+                    style: TextStyle(fontSize: 12, color: AppTheme.textSecondary, height: 1.4),
+                  ),
+                  const SizedBox(height: 13),
+                  if (Platform.isAndroid)
+                    Wrap(
+                      spacing: 10,
+                      runSpacing: 8,
+                      children: [
+                        FilledButton.icon(
+                          onPressed: () async {
+                            final messenger = ScaffoldMessenger.of(context);
+                            final ok = await controller.connectSocialCookies();
+                            messenger.showSnackBar(
+                              SnackBar(
+                                behavior: SnackBarBehavior.floating,
+                                content: Text(
+                                  ok
+                                      ? 'Instagram cookies saved locally! You can now download Reels & posts.'
+                                      : 'No login cookies detected. Log in first, then tap Save & Done.',
+                                ),
+                              ),
+                            );
+                          },
+                          icon: const Icon(Icons.login_rounded, size: 18),
+                          label: Text(
+                            controller.androidCookiesConnected ? 'Reconnect Instagram' : 'Connect Instagram',
+                          ),
+                        ),
+                        if (controller.androidCookiesConnected)
+                          OutlinedButton.icon(
+                            onPressed: () async {
+                              await controller.clearSocialCookies();
+                              if (context.mounted) {
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  const SnackBar(
+                                    behavior: SnackBarBehavior.floating,
+                                    content: Text('Saved social cookies cleared.'),
+                                  ),
+                                );
+                              }
+                            },
+                            icon: const Icon(Icons.logout_rounded, size: 17, color: AppTheme.rose),
+                            label: const Text('Clear Cookies'),
+                          ),
+                      ],
+                    )
+                  else ...[
+                    const Text(
+                      'Read Cookies From Installed Browser',
+                      style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: AppTheme.textSecondary),
+                    ),
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: _browserCookieOptions.map((opt) {
+                        final selected = controller.desktopBrowserCookies == opt.$1;
+                        return InkWell(
+                          onTap: () => controller.setDesktopBrowserCookies(opt.$1),
+                          borderRadius: BorderRadius.circular(11),
+                          child: AnimatedContainer(
+                            duration: const Duration(milliseconds: 160),
+                            padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 8),
+                            decoration: BoxDecoration(
+                              gradient: selected ? AppTheme.primaryGradient : null,
+                              color: selected ? null : Colors.white.withValues(alpha: 0.04),
+                              borderRadius: BorderRadius.circular(11),
+                              border: Border.all(
+                                color: selected ? Colors.transparent : Colors.white.withValues(alpha: 0.10),
+                              ),
+                            ),
+                            child: Text(
+                              opt.$2,
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: selected ? FontWeight.w800 : FontWeight.w600,
+                                color: selected ? Colors.white : AppTheme.textSecondary,
+                              ),
+                            ),
+                          ),
+                        );
+                      }).toList(),
+                    ),
+                    const SizedBox(height: 12),
+                    Wrap(
+                      spacing: 10,
+                      runSpacing: 8,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        OutlinedButton.icon(
+                          onPressed: () => _pickCookiesFile(context),
+                          icon: const Icon(Icons.upload_file_rounded, size: 17),
+                          label: Text(
+                            controller.customCookiesFile.isNotEmpty
+                                ? 'Change cookies.txt'
+                                : 'Import cookies.txt (Optional)',
+                          ),
+                        ),
+                        if (controller.customCookiesFile.isNotEmpty)
+                          OutlinedButton.icon(
+                            onPressed: () => controller.setCustomCookiesFile(''),
+                            icon: const Icon(Icons.close_rounded, size: 16, color: AppTheme.rose),
+                            label: const Text('Remove File'),
+                          ),
+                      ],
+                    ),
+                    if (controller.customCookiesFile.isNotEmpty) ...[
+                      const SizedBox(height: 8),
+                      Text(
+                        'Active file: ${controller.customCookiesFile}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontSize: 11.5, fontFamily: 'monospace', color: AppTheme.emerald),
+                      ),
+                    ],
+                  ],
                 ],
               ),
             ),

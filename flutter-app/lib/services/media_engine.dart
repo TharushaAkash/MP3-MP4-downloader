@@ -52,6 +52,14 @@ abstract class MediaEngine {
     required String body,
   });
 
+  void configureDesktopCookies({String browser = '', String cookiesFilePath = ''});
+
+  Future<bool> openSocialCookieLogin({String? url, String? title});
+
+  Future<bool> hasSocialCookies();
+
+  Future<void> clearSocialCookies();
+
   void dispose();
 }
 

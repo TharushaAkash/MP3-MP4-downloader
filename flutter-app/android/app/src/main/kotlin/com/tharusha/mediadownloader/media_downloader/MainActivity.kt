@@ -38,6 +38,7 @@ class MainActivity : FlutterActivity() {
         private const val NOTIF_CHANNEL_ID = "velograb_downloads"
         private const val REQ_SNIFFER = 9041
         private const val REQ_POST_NOTIF = 9042
+        private const val REQ_COOKIE_LOGIN = 9043
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -48,6 +49,7 @@ class MainActivity : FlutterActivity() {
     private var initialized = false
     private var sharedText: String? = null
     private var pendingSnifferResult: MethodChannel.Result? = null
+    private var pendingCookieLoginResult: MethodChannel.Result? = null
     private val activeDownloadsCount = AtomicInteger(0)
     @Volatile
     private var lastProgressNotifMs = 0L
@@ -180,7 +182,38 @@ class MainActivity : FlutterActivity() {
             }
             return
         }
+        if (requestCode == REQ_COOKIE_LOGIN) {
+            val cb = pendingCookieLoginResult
+            pendingCookieLoginResult = null
+            if (resultCode == Activity.RESULT_OK) {
+                val count = data?.getIntExtra(CookieLoginActivity.EXTRA_COOKIE_COUNT, 0) ?: 0
+                cb?.success(mapOf("connected" to (count > 0), "cookieCount" to count))
+            } else {
+                cb?.success(mapOf("connected" to hasSavedCookies(), "cookieCount" to 0))
+            }
+            return
+        }
         super.onActivityResult(requestCode, resultCode, data)
+    }
+
+    private fun getCookiesFile(): File = File(filesDir, CookieLoginActivity.COOKIES_FILE_NAME)
+
+    private fun hasSavedCookies(): Boolean {
+        val f = getCookiesFile()
+        if (!f.exists() || f.length() < 40L) return false
+        return try {
+            f.readLines().any { !it.startsWith("#") && it.contains("\t") }
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    private fun shouldAttachCookies(url: String): Boolean {
+        val lower = url.lowercase()
+        return lower.contains("instagram.com") ||
+            lower.contains("facebook.com") ||
+            lower.contains("fb.watch") ||
+            lower.contains("threads.net")
     }
 
     private fun ensureInitialized() {
@@ -266,6 +299,32 @@ class MainActivity : FlutterActivity() {
                         SilentHdSniffer.sniff(this, url) { json ->
                             result.success(json)
                         }
+                    }
+
+                    "openCookieLogin" -> {
+                        val url = call.argument<String>("url") ?: "https://www.instagram.com/accounts/login/"
+                        val title = call.argument<String>("title") ?: "Sign in to Instagram"
+                        pendingCookieLoginResult = result
+                        val intent = Intent(this, CookieLoginActivity::class.java).apply {
+                            putExtra(CookieLoginActivity.EXTRA_URL, url)
+                            putExtra(CookieLoginActivity.EXTRA_TITLE, title)
+                        }
+                        @Suppress("DEPRECATION")
+                        startActivityForResult(intent, REQ_COOKIE_LOGIN)
+                    }
+
+                    "getCookieStatus" -> {
+                        result.success(hasSavedCookies())
+                    }
+
+                    "clearCookies" -> {
+                        try {
+                            val f = getCookiesFile()
+                            if (f.exists()) f.delete()
+                            android.webkit.CookieManager.getInstance().removeAllCookies(null)
+                            android.webkit.CookieManager.getInstance().flush()
+                        } catch (_: Throwable) {}
+                        result.success(true)
                     }
 
                     "init" -> {
@@ -355,9 +414,12 @@ class MainActivity : FlutterActivity() {
                                     addOption("--no-playlist")
                                     addOption("--skip-download")
                                     addOption("--no-warnings")
-                                    addOption("--socket-timeout", "12")
-                                    addOption("--retries", "1")
-                                    addOption("--extractor-retries", "1")
+                                    addOption("--socket-timeout", "15")
+                                    addOption("--retries", "2")
+                                    addOption("--extractor-retries", "2")
+                                    if (hasSavedCookies() && shouldAttachCookies(url)) {
+                                        addOption("--cookies", getCookiesFile().absolutePath)
+                                    }
                                     if (!referer.isNullOrBlank()) addOption("--referer", referer)
                                     if (!userAgent.isNullOrBlank()) addOption("--user-agent", userAgent)
                                     addOption("-J")
@@ -442,7 +504,12 @@ class MainActivity : FlutterActivity() {
                                     addOption("--no-mtime")
                                     addOption("--newline")
                                     addOption("-N", "4")
-                                    addOption("--socket-timeout", "20")
+                                    addOption("--socket-timeout", "30")
+                                    addOption("--retries", "10")
+                                    addOption("--fragment-retries", "10")
+                                    if (hasSavedCookies() && shouldAttachCookies(url)) {
+                                        addOption("--cookies", getCookiesFile().absolutePath)
+                                    }
                                     if (!speedLimit.isNullOrBlank()) addOption("--limit-rate", speedLimit)
                                     if (!referer.isNullOrBlank()) addOption("--referer", referer)
                                     if (!userAgent.isNullOrBlank()) addOption("--user-agent", userAgent)

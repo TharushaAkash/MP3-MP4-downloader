@@ -153,12 +153,19 @@ class AndroidMediaEngine implements MediaEngine {
       }
     }
 
-    // Automatic Android Chromium HD unlock: when yt-dlp on Android lacks curl_cffi
-    // (e.g. Pornhub returning only <= 360p fallback), silently sniff real 720p/1080p
-    // streams via invisible Chromium WebView without touching YouTube or working HD sites.
+    // Automatic Android HD unlock:
+    // 1) Try fast pure-Dart SmartWebExtractor (handles xhaccess.com, teenxy.com <source type="application/x-mpegURL">, etc.)
+    // 2) If still <= 360p (e.g. Pornhub missing curl_cffi TLS), silently sniff real 720p/1080p via invisible Chromium WebView.
     final platformLower = parsed.platform.toLowerCase();
     final isExemptPlatform = platformLower.contains('youtube') || platformLower.contains('soundcloud');
-    final currentMaxH = SmartWebExtractor.maxVideoHeight(parsed);
+    int currentMaxH = SmartWebExtractor.maxVideoHeight(parsed);
+    if (referer == null && !isExemptPlatform && currentMaxH <= 360) {
+      final smart = await SmartWebExtractor.extract(trimmed, fallbackMeta: parsed);
+      if (smart != null && SmartWebExtractor.maxVideoHeight(smart) > currentMaxH) {
+        parsed = smart;
+        currentMaxH = SmartWebExtractor.maxVideoHeight(parsed);
+      }
+    }
     if (referer == null && !isExemptPlatform && currentMaxH <= 360) {
       final hdInfo = await _trySilentSniffHd(trimmed, fallbackMeta: parsed);
       if (hdInfo != null && SmartWebExtractor.maxVideoHeight(hdInfo) > currentMaxH) {
@@ -350,6 +357,40 @@ class AndroidMediaEngine implements MediaEngine {
         'title': title,
         'body': body,
       });
+    } catch (_) {}
+  }
+
+  @override
+  void configureDesktopCookies({String browser = '', String cookiesFilePath = ''}) {}
+
+  @override
+  Future<bool> openSocialCookieLogin({String? url, String? title}) async {
+    try {
+      final res = await _methodChannel.invokeMapMethod<String, dynamic>('openCookieLogin', {
+        'url': url ?? 'https://www.instagram.com/accounts/login/',
+        'title': title ?? 'Sign in to Instagram',
+      });
+      _cache.clear();
+      return res?['connected'] == true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  @override
+  Future<bool> hasSocialCookies() async {
+    try {
+      return await _methodChannel.invokeMethod<bool>('getCookieStatus') == true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  @override
+  Future<void> clearSocialCookies() async {
+    try {
+      await _methodChannel.invokeMethod('clearCookies');
+      _cache.clear();
     } catch (_) {}
   }
 
