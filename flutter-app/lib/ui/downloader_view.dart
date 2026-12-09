@@ -497,9 +497,11 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
                         const SizedBox(width: 10),
                         Expanded(
                           child: Text(
-                            status.missingTools.isNotEmpty
-                                ? 'Missing required tools: ${status.missingTools.join(', ')}'
-                                : (status.errorMessage ?? 'Engine needs initialization'),
+                            (status.errorMessage != null && status.errorMessage!.isNotEmpty)
+                                ? status.errorMessage!
+                                : (status.missingTools.isNotEmpty
+                                    ? 'Missing required tools: ${status.missingTools.join(', ')}'
+                                    : 'Engine needs initialization'),
                             style: const TextStyle(color: Color(0xFFFDE68A), fontWeight: FontWeight.w600),
                           ),
                         ),
@@ -517,7 +519,13 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
                                   child: CircularProgressIndicator(strokeWidth: 2, color: Colors.black),
                                 )
                               : const Icon(Icons.download_rounded, size: 18),
-                          label: Text(c.installingTools ? 'Installing...' : 'Auto-Install'),
+                          label: Text(
+                            c.installingTools
+                                ? 'Working...'
+                                : (status.errorMessage != null && status.errorMessage!.isNotEmpty
+                                    ? 'Retry'
+                                    : 'Auto-Install'),
+                          ),
                         ),
                       ],
                     ),

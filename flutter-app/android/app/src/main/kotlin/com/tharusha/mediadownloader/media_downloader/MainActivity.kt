@@ -200,16 +200,22 @@ class MainActivity : FlutterActivity() {
 
     private fun resolveDownloadDir(customDir: String?): File {
         if (!customDir.isNullOrBlank()) {
-            val dir = File(customDir)
-            if (dir.exists() || dir.mkdirs()) return dir
+            try {
+                val dir = File(customDir)
+                if ((dir.exists() || dir.mkdirs()) && dir.canWrite()) return dir
+            } catch (_: Throwable) {}
         }
-        val publicDownloads = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
-        val target = File(publicDownloads, "VeloGrab")
-        if (target.exists() || target.mkdirs()) {
-            return target
-        }
+        try {
+            val publicDownloads = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+            val target = File(publicDownloads, "VeloGrab")
+            if ((target.exists() || target.mkdirs()) && target.canWrite()) {
+                return target
+            }
+        } catch (_: Throwable) {}
         val appDownloads = getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: filesDir
-        if (!appDownloads.exists()) appDownloads.mkdirs()
+        try {
+            if (!appDownloads.exists()) appDownloads.mkdirs()
+        } catch (_: Throwable) {}
         return appDownloads
     }
 
@@ -255,7 +261,11 @@ class MainActivity : FlutterActivity() {
                         scope.launch {
                             try {
                                 ensureInitialized()
-                                val ver = YoutubeDL.getInstance().version(applicationContext) ?: "bundled"
+                                val ver = try {
+                                    YoutubeDL.getInstance().version(applicationContext) ?: "bundled"
+                                } catch (_: Throwable) {
+                                    "bundled"
+                                }
                                 val defaultDir = resolveDownloadDir(null).absolutePath
                                 withContext(Dispatchers.Main) {
                                     result.success(
@@ -268,8 +278,20 @@ class MainActivity : FlutterActivity() {
                                     )
                                 }
                             } catch (e: Throwable) {
+                                val detail = buildString {
+                                    append(e::class.java.simpleName)
+                                    append(": ")
+                                    append(e.message ?: e.toString())
+                                    e.cause?.let { c ->
+                                        append(" (")
+                                        append(c::class.java.simpleName)
+                                        append(": ")
+                                        append(c.message ?: c.toString())
+                                        append(")")
+                                    }
+                                }
                                 withContext(Dispatchers.Main) {
-                                    result.error("INIT_FAILED", e.message ?: e.toString(), null)
+                                    result.error("INIT_FAILED", detail, null)
                                 }
                             }
                         }

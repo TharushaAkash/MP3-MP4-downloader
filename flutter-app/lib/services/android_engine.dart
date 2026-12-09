@@ -270,8 +270,11 @@ class AndroidMediaEngine implements MediaEngine {
 
   @override
   Future<void> installMissingTools(void Function(String status, double? progress) onProgress) async {
-    onProgress('Initializing Android yt-dlp + FFmpeg...', null);
-    await initialize();
+    onProgress('Initializing bundled Android yt-dlp + FFmpeg...', null);
+    final status = await initialize();
+    if (!status.ready) {
+      throw Exception(status.errorMessage ?? 'Android engine initialization failed.');
+    }
     onProgress('Ready!', 1.0);
   }
 
