@@ -183,6 +183,11 @@ class SnifferActivity : Activity() {
         }
 
         webView.webViewClient = object : WebViewClient() {
+            override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
+                val u = request?.url?.toString()?.lowercase() ?: return true
+                return !(u.startsWith("http://") || u.startsWith("https://"))
+            }
+
             override fun onPageFinished(view: WebView?, url: String?) {
                 if (!url.isNullOrBlank()) currentPageUrl = url
             }

@@ -211,6 +211,8 @@ class MainActivity : FlutterActivity() {
     private fun shouldAttachCookies(url: String): Boolean {
         val lower = url.lowercase()
         return lower.contains("instagram.com") ||
+            lower.contains("instagr.am") ||
+            lower.contains("ig.me") ||
             lower.contains("facebook.com") ||
             lower.contains("fb.watch") ||
             lower.contains("threads.net")
