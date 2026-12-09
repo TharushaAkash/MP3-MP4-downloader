@@ -257,6 +257,17 @@ class MainActivity : FlutterActivity() {
                         startActivityForResult(intent, REQ_SNIFFER)
                     }
 
+                    "silentSniffHd" -> {
+                        val url = call.argument<String>("url")
+                        if (url.isNullOrBlank()) {
+                            result.success("{}")
+                            return@setMethodCallHandler
+                        }
+                        SilentHdSniffer.sniff(this, url) { json ->
+                            result.success(json)
+                        }
+                    }
+
                     "init" -> {
                         scope.launch {
                             try {

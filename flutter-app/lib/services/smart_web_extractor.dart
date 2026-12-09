@@ -19,6 +19,241 @@ class SmartWebExtractor {
     return info.videoFormats.every((v) => v.height <= 0);
   }
 
+  /// Highest resolved video height (0 if none).
+  static int maxVideoHeight(MediaInfo info) {
+    int maxH = 0;
+    for (final v in info.videoFormats) {
+      if (v.height > maxH) maxH = v.height;
+    }
+    return maxH;
+  }
+
+  /// Builds a full MediaInfo (expanding any master .m3u8 playlists) from streams
+  /// captured by Android's silent Chromium WebView sniffer (e.g. Pornhub 720p/1080p).
+  static Future<MediaInfo?> extractFromSniffedResult(
+    String pageUrl,
+    Map<String, dynamic> sniffed, {
+    MediaInfo? fallbackMeta,
+  }) async {
+    final rawStreams = sniffed['streams'];
+    if (rawStreams is! List || rawStreams.isEmpty) return null;
+
+    final referer = (sniffed['referer'] as String?)?.trim().isNotEmpty == true
+        ? (sniffed['referer'] as String).trim()
+        : pageUrl;
+    final ua = (sniffed['userAgent'] as String?)?.trim().isNotEmpty == true
+        ? (sniffed['userAgent'] as String).trim()
+        : browserUserAgent;
+    final cookie = (sniffed['cookie'] as String?)?.trim() ?? '';
+    final duration = fallbackMeta?.duration ?? 0;
+
+    final foundFormats = <DiscoveredStream>[];
+    final client = http.Client();
+    try {
+      for (final item in rawStreams) {
+        if (item is! Map) continue;
+        final u = (item['url']?.toString() ?? '').trim();
+        if (!u.startsWith('http')) continue;
+        final qualityStr = (item['quality']?.toString() ?? '').trim();
+        final isHls = item['isHls'] == true || u.toLowerCase().contains('.m3u8');
+        final isMaster = item['isMaster'] == true ||
+            u.toLowerCase().contains('master.m3u8') ||
+            (isHls && qualityStr.isEmpty);
+
+        if (isHls && isMaster) {
+          final masterUri = Uri.tryParse(u);
+          if (masterUri != null) {
+            try {
+              final resp = await client.get(
+                masterUri,
+                headers: {
+                  'User-Agent': ua,
+                  'Referer': referer,
+                  if (cookie.isNotEmpty) 'Cookie': cookie,
+                  'Accept': '*/*',
+                },
+              ).timeout(const Duration(seconds: 12));
+              if (resp.statusCode >= 200 && resp.statusCode < 400) {
+                final text = utf8.decode(resp.bodyBytes, allowMalformed: true);
+                if (text.contains('#EXTM3U')) {
+                  final expanded = parseMasterM3u8(text, masterUri);
+                  if (expanded.isNotEmpty) {
+                    foundFormats.addAll(expanded);
+                    continue;
+                  }
+                }
+              }
+            } catch (_) {}
+          }
+        }
+
+        // Direct resolution stream (e.g., Pornhub get_media explicit 1080 / 720 / 480 entry)
+        final qMatch = RegExp(r'(\d{3,4})').firstMatch(qualityStr) ??
+            RegExp(r'(\d{3,4})p', caseSensitive: false).firstMatch(u);
+        final height = qMatch != null ? (int.tryParse(qMatch.group(1)!) ?? 0) : 0;
+        if (height >= 144) {
+          foundFormats.add(DiscoveredStream(
+            url: u,
+            height: height,
+            width: (height * 16) ~/ 9,
+            bandwidthBps: null,
+            fps: null,
+            vcodec: _detectCodecFromUrl(u),
+            isHls: isHls,
+          ));
+        }
+      }
+    } finally {
+      client.close();
+    }
+
+    if (foundFormats.isEmpty) return null;
+
+    final byHeight = <int, DiscoveredStream>{};
+    for (final s in foundFormats) {
+      final existing = byHeight[s.height];
+      if (existing == null || _scoreStream(s) > _scoreStream(existing)) {
+        byHeight[s.height] = s;
+      }
+    }
+    final sorted = byHeight.values.toList()..sort((a, b) => b.height.compareTo(a.height));
+
+    final videoFormats = <MediaFormat>[];
+    for (int i = 0; i < sorted.length; i++) {
+      final s = sorted[i];
+      final tier = _tierForHeight(s.height);
+      final qualityTag = s.height > 0 ? '${s.height}p' : 'HD';
+      final resolution = (s.width > 0 && s.height > 0)
+          ? '${s.width}x${s.height}'
+          : qualityTag;
+      final kbps = s.bandwidthBps != null && s.bandwidthBps! > 0
+          ? (s.bandwidthBps! / 1000).round()
+          : null;
+      final estBytes = (s.bandwidthBps != null && s.bandwidthBps! > 0 && duration > 0)
+          ? ((s.bandwidthBps! * duration) / 8).round()
+          : null;
+
+      videoFormats.add(MediaFormat(
+        formatId: 'sniff_${s.height}_${s.isHls ? 'hls' : 'mp4'}_$i',
+        formatSelector: 'best',
+        quality: qualityTag,
+        label: s.height > 0 ? '${tier.label} ($qualityTag)' : 'Direct Video',
+        badge: tier.badge,
+        resolution: resolution,
+        height: s.height,
+        fps: s.fps,
+        bitrate: kbps,
+        ext: 'mp4',
+        type: 'Video',
+        vcodec: s.vcodec,
+        acodec: 'AAC',
+        filesize: estBytes,
+        filesizeEstimated: true,
+        needsMerge: false,
+        isHls: s.isHls,
+        isMp3: false,
+        directUrl: s.url,
+      ));
+    }
+
+    if (videoFormats.length > 1) {
+      final top = videoFormats.first;
+      videoFormats.insert(
+        0,
+        MediaFormat(
+          formatId: 'sniff_best_auto',
+          formatSelector: 'best',
+          quality: 'Best (${top.quality})',
+          label: 'Best Quality • ${top.label}',
+          badge: 'Recommended',
+          resolution: top.resolution,
+          height: top.height,
+          fps: top.fps,
+          bitrate: top.bitrate,
+          ext: 'mp4',
+          type: 'Video',
+          vcodec: top.vcodec,
+          acodec: top.acodec,
+          filesize: top.filesize,
+          filesizeEstimated: true,
+          needsMerge: false,
+          isHls: top.isHls,
+          isMp3: false,
+          directUrl: top.directUrl,
+        ),
+      );
+    }
+
+    final audioSource = sorted.last;
+    int? estMp3(int kbps) => duration > 0 ? ((duration * kbps * 1000) / 8).round() : null;
+    final audioFormats = (fallbackMeta != null && fallbackMeta.audioFormats.isNotEmpty)
+        ? fallbackMeta.audioFormats
+        : <MediaFormat>[
+            for (final entry in const [
+              (320, 'MP3 Studio Quality (320 kbps)', 'Best MP3'),
+              (256, 'MP3 Ultra High (256 kbps)', 'High'),
+              (192, 'MP3 High Quality (192 kbps)', 'Recommended'),
+              (128, 'MP3 Standard (128 kbps)', 'Compact'),
+            ])
+              MediaFormat(
+                formatId: 'sniff_mp3_${entry.$1}',
+                formatSelector: 'bestaudio/best',
+                quality: '${entry.$1} kbps',
+                label: entry.$2,
+                badge: entry.$3,
+                resolution: '',
+                height: 0,
+                fps: null,
+                bitrate: entry.$1,
+                ext: 'mp3',
+                type: 'Audio',
+                vcodec: '',
+                acodec: 'MP3',
+                filesize: estMp3(entry.$1),
+                filesizeEstimated: true,
+                needsMerge: false,
+                isHls: false,
+                isMp3: true,
+                mp3Bitrate: entry.$1,
+                directUrl: audioSource.url,
+              ),
+          ];
+
+    final topReal = videoFormats.where((v) => v.formatId != 'sniff_best_auto').firstOrNull ??
+        videoFormats.firstOrNull;
+    final host = Uri.tryParse(pageUrl)?.host.replaceFirst(RegExp(r'^www\.'), '') ?? 'Web';
+
+    final sniffTitle = (sniffed['title'] as String?)?.trim() ?? '';
+    final sniffThumb = (sniffed['thumbnail'] as String?)?.trim() ?? '';
+
+    return MediaInfo(
+      url: pageUrl,
+      webpageUrl: fallbackMeta?.webpageUrl ?? pageUrl,
+      id: fallbackMeta?.id,
+      title: (fallbackMeta?.title.isNotEmpty == true)
+          ? fallbackMeta!.title
+          : (sniffTitle.isNotEmpty ? sniffTitle : 'Untitled Video'),
+      thumbnail: (fallbackMeta?.thumbnail?.isNotEmpty == true)
+          ? fallbackMeta!.thumbnail
+          : (sniffThumb.isNotEmpty ? sniffThumb : null),
+      duration: duration,
+      durationString: fallbackMeta?.durationString ?? formatDuration(duration),
+      uploader: fallbackMeta?.uploader ?? '',
+      channelUrl: fallbackMeta?.channelUrl ?? '',
+      viewCount: fallbackMeta?.viewCount,
+      likeCount: fallbackMeta?.likeCount,
+      commentCount: fallbackMeta?.commentCount,
+      uploadDate: fallbackMeta?.uploadDate,
+      description: fallbackMeta?.description,
+      maxResolution: topReal?.quality,
+      platform: (fallbackMeta != null && fallbackMeta.platform.isNotEmpty) ? fallbackMeta.platform : host,
+      videoFormats: videoFormats,
+      audioFormats: audioFormats,
+      referer: referer,
+      userAgent: ua,
+    );
+  }
+
   /// Fetches the webpage HTML, parses embedded metadata + video streams,
   /// expands any master .m3u8 playlists into selectable HD/4K resolutions,
   /// and returns a MediaInfo ready for direct yt-dlp/FFmpeg download.

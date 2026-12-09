@@ -132,6 +132,11 @@ class AndroidMediaEngine implements MediaEngine {
           _cache[trimmed] = (info: smart, expiresAt: DateTime.now().add(const Duration(minutes: 15)));
           return smart;
         }
+        final sniffed = await _trySilentSniffHd(trimmed);
+        if (sniffed != null) {
+          _cache[trimmed] = (info: sniffed, expiresAt: DateTime.now().add(const Duration(minutes: 15)));
+          return sniffed;
+        }
       }
       if (extractErr != null) throw extractErr;
       throw Exception('yt-dlp returned empty output.');
@@ -147,8 +152,40 @@ class AndroidMediaEngine implements MediaEngine {
         parsed = enriched;
       }
     }
+
+    // Automatic Android Chromium HD unlock: when yt-dlp on Android lacks curl_cffi
+    // (e.g. Pornhub returning only <= 360p fallback), silently sniff real 720p/1080p
+    // streams via invisible Chromium WebView without touching YouTube or working HD sites.
+    final platformLower = parsed.platform.toLowerCase();
+    final isExemptPlatform = platformLower.contains('youtube') || platformLower.contains('soundcloud');
+    final currentMaxH = SmartWebExtractor.maxVideoHeight(parsed);
+    if (referer == null && !isExemptPlatform && currentMaxH <= 360) {
+      final hdInfo = await _trySilentSniffHd(trimmed, fallbackMeta: parsed);
+      if (hdInfo != null && SmartWebExtractor.maxVideoHeight(hdInfo) > currentMaxH) {
+        parsed = hdInfo;
+      }
+    }
+
     _cache[trimmed] = (info: parsed, expiresAt: DateTime.now().add(const Duration(minutes: 15)));
     return parsed;
+  }
+
+  Future<MediaInfo?> _trySilentSniffHd(String url, {MediaInfo? fallbackMeta}) async {
+    try {
+      final rawSniff = await _methodChannel
+          .invokeMethod<String>('silentSniffHd', {'url': url})
+          .timeout(const Duration(seconds: 16), onTimeout: () => '{}');
+      if (rawSniff == null || rawSniff.isEmpty) return null;
+      final decoded = jsonDecode(rawSniff);
+      if (decoded is! Map<String, dynamic>) return null;
+      return await SmartWebExtractor.extractFromSniffedResult(
+        url,
+        decoded,
+        fallbackMeta: fallbackMeta,
+      );
+    } catch (_) {
+      return null;
+    }
   }
 
   @override
