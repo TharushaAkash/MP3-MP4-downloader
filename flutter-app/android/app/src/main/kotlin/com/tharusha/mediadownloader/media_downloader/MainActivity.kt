@@ -503,6 +503,7 @@ class MainActivity : FlutterActivity() {
                                     addOption("--continue")
                                     addOption("--no-mtime")
                                     addOption("--newline")
+                                    addOption("--progress")
                                     addOption("-N", "4")
                                     addOption("--socket-timeout", "30")
                                     addOption("--retries", "10")
@@ -532,16 +533,18 @@ class MainActivity : FlutterActivity() {
                                         }
                                     }
                                     addOption("-o", outputTemplate)
-                                    addOption("--print", "after_move:filepath")
                                 }
 
-                                val response = YoutubeDL.getInstance().execute(request, processId) { progress, etaInSeconds, line ->
+                                YoutubeDL.getInstance().execute(request, processId) { progress, etaInSeconds, line ->
+                                    val rawLine = line ?: ""
+                                    val pctFromLine = Regex("""(\d+(?:\.\d+)?)%""").find(rawLine)?.groupValues?.getOrNull(1)?.toDoubleOrNull()
+                                    val effectiveProgress = if (progress >= 0f) progress.toDouble() else (pctFromLine ?: -1.0)
                                     val now = System.currentTimeMillis()
-                                    if (now - lastProgressNotifMs >= 450L) {
+                                    if (effectiveProgress >= 0.0 && now - lastProgressNotifMs >= 450L) {
                                         lastProgressNotifMs = now
-                                        val pct = progress.toInt().coerceIn(0, 100)
+                                        val pct = effectiveProgress.toInt().coerceIn(0, 100)
                                         val speedRegex = Regex("""at\s+([^\s]+/s)""")
-                                        val speedStr = speedRegex.find(line ?: "")?.groupValues?.getOrNull(1) ?: ""
+                                        val speedStr = speedRegex.find(rawLine)?.groupValues?.getOrNull(1) ?: ""
                                         val etaStr = if (etaInSeconds >= 0) "${etaInSeconds}s left" else ""
                                         val parts = listOf("$pct%", speedStr, etaStr).filter { it.isNotBlank() }
                                         val activeCnt = activeDownloadsCount.get()
@@ -550,26 +553,36 @@ class MainActivity : FlutterActivity() {
                                             updateForegroundProgress(notifTitle, parts.joinToString(" • "), pct, false)
                                         }
                                     }
-                                    mainHandler.post {
-                                        progressSink?.success(
-                                            mapOf(
-                                                "processId" to processId,
-                                                "progress" to progress.toDouble(),
-                                                "eta" to etaInSeconds,
-                                                "line" to (line ?: ""),
+                                    if (effectiveProgress >= 0.0 ||
+                                        rawLine.startsWith("[Merger]") ||
+                                        rawLine.startsWith("[ExtractAudio]") ||
+                                        rawLine.startsWith("[VideoRemuxer]") ||
+                                        rawLine.startsWith("[EmbedThumbnail]") ||
+                                        rawLine.startsWith("[Metadata]")
+                                    ) {
+                                        mainHandler.post {
+                                            progressSink?.success(
+                                                mapOf(
+                                                    "processId" to processId,
+                                                    "progress" to effectiveProgress,
+                                                    "eta" to etaInSeconds,
+                                                    "line" to rawLine,
+                                                )
                                             )
-                                        )
+                                        }
                                     }
                                 }
 
-                                val finalPath = response.out
-                                    .lines()
-                                    .map { it.trim() }
-                                    .lastOrNull { it.isNotEmpty() && File(it).exists() }
-                                    ?: dir.listFiles()
-                                        ?.filter { it.name.startsWith(fileName) }
-                                        ?.maxByOrNull { it.lastModified() }
-                                        ?.absolutePath
+                                val finalPath = dir.listFiles()
+                                    ?.filter {
+                                        it.isFile &&
+                                            it.name.startsWith(fileName) &&
+                                            !it.name.endsWith(".part") &&
+                                            !it.name.endsWith(".ytdl") &&
+                                            !it.name.contains(".part-")
+                                    }
+                                    ?.maxByOrNull { it.lastModified() }
+                                    ?.absolutePath
                                     ?: outputTemplate
 
                                 if (File(finalPath).exists()) {

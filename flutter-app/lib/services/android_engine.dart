@@ -31,21 +31,56 @@ class AndroidMediaEngine implements MediaEngine {
     _eventSub = _progressChannel.receiveBroadcastStream().listen((event) {
       if (event is Map) {
         final processId = event['processId']?.toString() ?? '';
-        final progress = (event['progress'] as num?)?.toDouble() ?? 0.0;
+        final rawProgress = (event['progress'] as num?)?.toDouble() ?? -1.0;
         final etaSec = (event['eta'] as num?)?.toInt() ?? -1;
-        final line = event['line']?.toString() ?? '';
+        final line = (event['line']?.toString() ?? '').trim();
 
+        if (line.startsWith('[Merger]') ||
+            line.startsWith('[ExtractAudio]') ||
+            line.startsWith('[VideoRemuxer]') ||
+            line.startsWith('[EmbedThumbnail]') ||
+            line.startsWith('[Metadata]')) {
+          _progressController.add(DownloadProgressEvent(
+            processId: processId,
+            progress: 99.0,
+            line: line.startsWith('[EmbedThumbnail]') || line.startsWith('[Metadata]')
+                ? 'Embedding MP3 cover art & tags...'
+                : (line.startsWith('[ExtractAudio]')
+                    ? 'Converting to MP3...'
+                    : 'Merging HD video + audio...'),
+          ));
+          return;
+        }
+
+        if (rawProgress < 0) return;
+
+        final pct = rawProgress.clamp(0.0, 100.0);
         final speedMatch = RegExp(r'at\s+([^\s]+/s)').firstMatch(line);
         final sizeMatch = RegExp(r'of\s+(~?[\d.]+\s*[KMGTP]?i?B)', caseSensitive: false).firstMatch(line);
+        final etaMatch = RegExp(r'ETA\s+([0-9:]+)').firstMatch(line);
+
         final speed = speedMatch?.group(1) ?? '';
         final totalSizeText = sizeMatch?.group(1) ?? '';
-        final eta = etaSec >= 0 ? formatDuration(etaSec) : '';
+        final eta = etaMatch?.group(1) ?? (etaSec >= 0 ? formatDuration(etaSec) : '');
+
+        String downloadedText = '';
+        if (totalSizeText.isNotEmpty) {
+          final numMatch = RegExp(r'([\d.]+)\s*([KMGTP]?i?B)', caseSensitive: false).firstMatch(totalSizeText);
+          if (numMatch != null) {
+            final totalNum = double.tryParse(numMatch.group(1)!) ?? 0;
+            final unit = numMatch.group(2)!;
+            if (totalNum > 0) {
+              downloadedText = '${(totalNum * (pct / 100.0)).toStringAsFixed(1)} $unit';
+            }
+          }
+        }
 
         _progressController.add(DownloadProgressEvent(
           processId: processId,
-          progress: progress.clamp(0.0, 100.0),
+          progress: pct,
           speed: speed,
           eta: eta,
+          downloadedText: downloadedText,
           totalSizeText: totalSizeText,
           line: line,
         ));
