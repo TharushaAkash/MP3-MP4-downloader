@@ -23,6 +23,11 @@ class AppController extends ChangeNotifier {
   static const _customCookiesFileKey = 'custom_cookies_file_v1';
   static const _vaultPinHashKey = 'private_vault_pin_hash_v1';
   static const _autoVaultAdultKey = 'auto_vault_adult_v1';
+  static const _totalDataBytesKey = 'stats_total_data_bytes_v1';
+  static const _monthlyDataBytesKey = 'stats_monthly_data_bytes_v1';
+  static const _monthlyBucketKey = 'stats_monthly_bucket_v1';
+  static const _wifiBeamBytesKey = 'stats_wifi_beam_bytes_v1';
+  static const _totalFilesCountKey = 'stats_total_files_v1';
 
   final MediaEngine _engine = createMediaEngine();
   final _completedController = StreamController<DownloadTask>.broadcast();
@@ -62,6 +67,13 @@ class AppController extends ChangeNotifier {
   String _vaultPinHash = '';
   bool vaultUnlocked = false;
   bool autoVaultAdultSites = false;
+
+  // Persistent Data Usage telemetry (MB / GB)
+  int totalDataUsedBytes = 0;
+  int monthlyDataUsedBytes = 0;
+  int wifiBeamBytes = 0;
+  int totalFilesDownloaded = 0;
+  String _currentMonthBucket = '';
 
   bool get hasVaultPin => _vaultPinHash.isNotEmpty;
 
@@ -235,7 +247,92 @@ class AppController extends ChangeNotifier {
             ..addAll(list.whereType<Map>().map((m) => DownloadTask.fromJson(Map<String, dynamic>.from(m))));
         }
       }
+
+      // Load persistent Data Usage counters (auto-resets monthly bucket on new month)
+      final nowBucket = _monthBucketNow();
+      _currentMonthBucket = prefs.getString(_monthlyBucketKey) ?? nowBucket;
+      if (!prefs.containsKey(_totalDataBytesKey)) {
+        // First-run smart backfill from existing completed downloads
+        int seededBytes = 0;
+        int seededBeam = 0;
+        int seededFiles = 0;
+        for (final d in downloads) {
+          if (d.status == DownloadStatus.completed && d.fileSize > 0) {
+            seededFiles++;
+            if (d.platform == 'Wi-Fi Beam') {
+              seededBeam += d.fileSize;
+            } else {
+              seededBytes += d.fileSize;
+            }
+          }
+        }
+        totalDataUsedBytes = seededBytes;
+        monthlyDataUsedBytes = seededBytes;
+        wifiBeamBytes = seededBeam;
+        totalFilesDownloaded = seededFiles;
+        _currentMonthBucket = nowBucket;
+        unawaited(_saveDataUsageStats());
+      } else {
+        totalDataUsedBytes = prefs.getInt(_totalDataBytesKey) ?? 0;
+        wifiBeamBytes = prefs.getInt(_wifiBeamBytesKey) ?? 0;
+        totalFilesDownloaded = prefs.getInt(_totalFilesCountKey) ?? 0;
+        if (_currentMonthBucket != nowBucket) {
+          _currentMonthBucket = nowBucket;
+          monthlyDataUsedBytes = 0;
+          unawaited(_saveDataUsageStats());
+        } else {
+          monthlyDataUsedBytes = prefs.getInt(_monthlyDataBytesKey) ?? 0;
+        }
+      }
     } catch (_) {}
+  }
+
+  static String _monthBucketNow() {
+    final now = DateTime.now();
+    return '${now.year}-${now.month.toString().padLeft(2, '0')}';
+  }
+
+  Future<void> _saveDataUsageStats() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setInt(_totalDataBytesKey, totalDataUsedBytes);
+      await prefs.setInt(_monthlyDataBytesKey, monthlyDataUsedBytes);
+      await prefs.setString(_monthlyBucketKey, _currentMonthBucket);
+      await prefs.setInt(_wifiBeamBytesKey, wifiBeamBytes);
+      await prefs.setInt(_totalFilesCountKey, totalFilesDownloaded);
+    } catch (_) {}
+  }
+
+  Future<void> _recordDataUsage(int bytes, {bool isLocalBeam = false, bool countAsFile = true}) async {
+    if (bytes <= 0 && !countAsFile) return;
+    final nowBucket = _monthBucketNow();
+    if (_currentMonthBucket != nowBucket) {
+      _currentMonthBucket = nowBucket;
+      monthlyDataUsedBytes = 0;
+    }
+    if (bytes > 0) {
+      if (isLocalBeam) {
+        wifiBeamBytes += bytes;
+      } else {
+        totalDataUsedBytes += bytes;
+        monthlyDataUsedBytes += bytes;
+      }
+    }
+    if (countAsFile) {
+      totalFilesDownloaded++;
+    }
+    notifyListeners();
+    await _saveDataUsageStats();
+  }
+
+  Future<void> resetDataUsageStats() async {
+    totalDataUsedBytes = 0;
+    monthlyDataUsedBytes = 0;
+    wifiBeamBytes = 0;
+    totalFilesDownloaded = 0;
+    _currentMonthBucket = _monthBucketNow();
+    notifyListeners();
+    await _saveDataUsageStats();
   }
 
   Future<void> _saveHistory() async {
@@ -794,6 +891,7 @@ class AppController extends ChangeNotifier {
       task.statusLine = 'Completed';
       task.filePath = res.filePath;
       task.fileSize = res.fileSize;
+      await _recordDataUsage(res.fileSize, isLocalBeam: false, countAsFile: true);
       await _saveHistory();
 
       // Trigger both OS-level notification and in-app completion banner
@@ -1113,6 +1211,7 @@ class AppController extends ChangeNotifier {
       task.downloadedText = formatFileSize(savedSize);
       task.totalSizeText = formatFileSize(savedSize);
       task.statusLine = 'Completed';
+      await _recordDataUsage(savedSize, isLocalBeam: true, countAsFile: true);
       notifyListeners();
       await _saveHistory();
 
@@ -1221,6 +1320,7 @@ class AppController extends ChangeNotifier {
     final baseName = sanitizeFileName(media.title);
     final filePath = p.join(dirPath, '$baseName - thumbnail.$ext');
     await File(filePath).writeAsBytes(resp.bodyBytes);
+    await _recordDataUsage(resp.bodyBytes.length, isLocalBeam: false, countAsFile: false);
     await _engine.notifyMediaSaved(filePath);
     return filePath;
   }

@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import '../services/format_parser.dart';
 import '../state/app_controller.dart';
 import 'app_theme.dart';
 import 'vault_pin_dialog.dart';
@@ -288,6 +289,104 @@ class SettingsView extends StatelessWidget {
                       Switch(
                         value: controller.embedMp3Metadata,
                         onChanged: controller.setEmbedMp3Metadata,
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 14),
+
+            // Data Usage Tracker Card (MB / GB)
+            GlassCard(
+              padding: const EdgeInsets.all(18),
+              radius: 22,
+              borderColor: AppTheme.cyan.withValues(alpha: 0.28),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      const Icon(Icons.data_usage_rounded, size: 19, color: AppTheme.cyan),
+                      const SizedBox(width: 9),
+                      const Expanded(
+                        child: Text(
+                          'Data Usage',
+                          style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w800),
+                        ),
+                      ),
+                      OutlinedButton.icon(
+                        onPressed: (controller.totalDataUsedBytes == 0 &&
+                                controller.wifiBeamBytes == 0 &&
+                                controller.totalFilesDownloaded == 0)
+                            ? null
+                            : () async {
+                                final confirmed = await showDialog<bool>(
+                                  context: context,
+                                  builder: (ctx) => AlertDialog(
+                                    backgroundColor: AppTheme.surface,
+                                    title: const Text('Reset Data Usage?'),
+                                    content: const Text(
+                                      'This resets the monthly and all-time MB/GB counters back to 0 MB. Your downloaded files will not be deleted.',
+                                    ),
+                                    actions: [
+                                      TextButton(
+                                        onPressed: () => Navigator.of(ctx).pop(false),
+                                        child: const Text('Cancel'),
+                                      ),
+                                      FilledButton(
+                                        onPressed: () => Navigator.of(ctx).pop(true),
+                                        child: const Text('Reset'),
+                                      ),
+                                    ],
+                                  ),
+                                );
+                                if (confirmed == true) {
+                                  await controller.resetDataUsageStats();
+                                }
+                              },
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: AppTheme.textSecondary,
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                        ),
+                        icon: const Icon(Icons.restart_alt_rounded, size: 15),
+                        label: const Text('Reset', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  const Text(
+                    'Tracks how much internet data (MB / GB) VeloGrab has downloaded on this device. Persists even if you clear download history.',
+                    style: TextStyle(fontSize: 12, color: AppTheme.textSecondary, height: 1.4),
+                  ),
+                  const SizedBox(height: 14),
+                  Wrap(
+                    spacing: 10,
+                    runSpacing: 10,
+                    children: [
+                      _UsageMetricTile(
+                        icon: Icons.calendar_today_rounded,
+                        label: 'This Month',
+                        value: formatDataUsage(controller.monthlyDataUsedBytes),
+                        accent: AppTheme.cyan,
+                      ),
+                      _UsageMetricTile(
+                        icon: Icons.cloud_download_rounded,
+                        label: 'All-Time Data',
+                        value: formatDataUsage(controller.totalDataUsedBytes),
+                        accent: AppTheme.accentHighlight,
+                      ),
+                      _UsageMetricTile(
+                        icon: Icons.folder_copy_rounded,
+                        label: 'Files Saved',
+                        value: '${controller.totalFilesDownloaded}',
+                        accent: AppTheme.emerald,
+                      ),
+                      _UsageMetricTile(
+                        icon: Icons.wifi_tethering_rounded,
+                        label: 'Wi-Fi Beam (0 Data)',
+                        value: formatDataUsage(controller.wifiBeamBytes),
+                        accent: AppTheme.amber,
                       ),
                     ],
                   ),
@@ -825,6 +924,64 @@ class SettingsView extends StatelessWidget {
             ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+class _UsageMetricTile extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final String value;
+  final Color accent;
+
+  const _UsageMetricTile({
+    required this.icon,
+    required this.label,
+    required this.value,
+    required this.accent,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      constraints: const BoxConstraints(minWidth: 142),
+      padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 11),
+      decoration: BoxDecoration(
+        color: Colors.white.withValues(alpha: 0.035),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: accent.withValues(alpha: 0.28)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icon, size: 14, color: accent),
+              const SizedBox(width: 6),
+              Text(
+                label,
+                style: const TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w700,
+                  color: AppTheme.textSecondary,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 5),
+          Text(
+            value,
+            style: TextStyle(
+              fontSize: 16.5,
+              fontWeight: FontWeight.w900,
+              color: accent,
+              letterSpacing: -0.3,
+            ),
+          ),
+        ],
       ),
     );
   }

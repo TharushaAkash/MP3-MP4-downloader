@@ -237,6 +237,51 @@ class _DownloadsViewState extends State<DownloadsView> {
               ),
             ),
 
+            // Compact Data Usage Telemetry Strip (GB / MB)
+            if (!inVault)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(18, 0, 18, 12),
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: Row(
+                      children: [
+                        _DataStatPill(
+                          icon: Icons.data_usage_rounded,
+                          label: 'This Month',
+                          value: formatDataUsage(controller.monthlyDataUsedBytes),
+                          color: AppTheme.cyan,
+                        ),
+                        const SizedBox(width: 8),
+                        _DataStatPill(
+                          icon: Icons.cloud_download_outlined,
+                          label: 'Total Used',
+                          value: formatDataUsage(controller.totalDataUsedBytes),
+                          color: AppTheme.accentHighlight,
+                        ),
+                        const SizedBox(width: 8),
+                        _DataStatPill(
+                          icon: Icons.check_circle_outline_rounded,
+                          label: 'Saved',
+                          value: '${controller.totalFilesDownloaded} ${controller.totalFilesDownloaded == 1 ? 'file' : 'files'}',
+                          color: AppTheme.emerald,
+                        ),
+                        if (controller.wifiBeamBytes > 0) ...[
+                          const SizedBox(width: 8),
+                          _DataStatPill(
+                            icon: Icons.wifi_tethering_rounded,
+                            label: 'Wi-Fi Beam (0 Data)',
+                            value: formatDataUsage(controller.wifiBeamBytes),
+                            color: AppTheme.amber,
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+
             // Modern Segmented Filter Pill Bar
             Padding(
               padding: const EdgeInsets.fromLTRB(18, 0, 18, 14),
@@ -856,6 +901,47 @@ class _DownloadTaskCard extends StatelessWidget {
                 ],
               ),
             ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _DataStatPill extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final String value;
+  final Color color;
+
+  const _DataStatPill({
+    required this.icon,
+    required this.label,
+    required this.value,
+    required this.color,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
+      decoration: BoxDecoration(
+        color: AppTheme.surface.withValues(alpha: 0.78),
+        borderRadius: BorderRadius.circular(13),
+        border: Border.all(color: color.withValues(alpha: 0.28)),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 15, color: color),
+          const SizedBox(width: 7),
+          Text(
+            '$label: ',
+            style: const TextStyle(fontSize: 11.5, color: AppTheme.textSecondary, fontWeight: FontWeight.w600),
+          ),
+          Text(
+            value,
+            style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: color),
           ),
         ],
       ),

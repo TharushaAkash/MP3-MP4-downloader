@@ -290,4 +290,12 @@ void main() {
     final restored = DownloadTask.fromJson(privateTask.toJson());
     expect(restored.isPrivate, isTrue);
   });
+
+  test('formatDataUsage formats 0 MB, KB, MB, GB, and TB accurately', () {
+    expect(formatDataUsage(0), '0 MB');
+    expect(formatDataUsage(512 * 1024), '512 KB');
+    expect(formatDataUsage(250 * 1024 * 1024), '250.0 MB');
+    expect(formatDataUsage((2.35 * 1024 * 1024 * 1024).round()), '2.35 GB');
+    expect(formatDataUsage((1.5 * 1024 * 1024 * 1024 * 1024).round()), '1.50 TB');
+  });
 }

@@ -85,6 +85,21 @@ String formatFileSize(int? bytes, {bool estimated = false}) {
   return '$prefix${size.toStringAsFixed(idx >= 2 ? 1 : 0)} ${units[idx]}';
 }
 
+/// Formats cumulative bandwidth / data usage cleanly as MB / GB / TB (0 -> "0 MB").
+String formatDataUsage(int bytes) {
+  if (bytes <= 0) return '0 MB';
+  const kb = 1024.0;
+  const mb = 1024.0 * 1024.0;
+  const gb = 1024.0 * 1024.0 * 1024.0;
+  const tb = 1024.0 * 1024.0 * 1024.0 * 1024.0;
+
+  if (bytes >= tb) return '${(bytes / tb).toStringAsFixed(2)} TB';
+  if (bytes >= gb) return '${(bytes / gb).toStringAsFixed(2)} GB';
+  if (bytes >= mb) return '${(bytes / mb).toStringAsFixed(1)} MB';
+  if (bytes >= kb) return '${(bytes / kb).toStringAsFixed(0)} KB';
+  return '$bytes B';
+}
+
 String? formatCompactCount(int? count, [String suffix = '']) {
   if (count == null || count <= 0) return null;
   String formatted;
