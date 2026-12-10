@@ -20,11 +20,24 @@ class LanBeamTransferStatus {
   double get progress => totalBytes > 0 ? ((bytesSent / totalBytes) * 100.0).clamp(0.0, 100.0) : 0.0;
 }
 
+class LanIpCandidate {
+  final String ip;
+  final String interfaceName;
+  final bool isDefaultRoute;
+
+  const LanIpCandidate({
+    required this.ip,
+    required this.interfaceName,
+    this.isDefaultRoute = false,
+  });
+}
+
 /// Temporary local Wi-Fi HTTP file server for zero-data PC -> Phone file transfer.
 /// Started on demand when the user clicks "Beam" on a completed download and stopped
 /// immediately when the QR dialog closes.
 class LanBeamServer {
   static const int preferredPort = 47392;
+  static const String firewallRuleName = 'VeloGrab Wi-Fi Beam';
 
   HttpServer? _server;
   final _statusController = StreamController<LanBeamTransferStatus>.broadcast();
@@ -32,18 +45,97 @@ class LanBeamServer {
 
   Stream<LanBeamTransferStatus> get statusStream => _statusController.stream;
 
-  /// Picks the best non-loopback LAN IPv4 address (preferring Wi-Fi / 192.168.x.x).
-  static Future<String?> detectLocalLanIp() async {
+  /// Parses `route print -4 0.0.0.0` output on Windows and returns the lowest-metric
+  /// active default-gateway Interface IPv4 (e.g., the real Wi-Fi / Phone Hotspot IP),
+  /// avoiding VirtualBox (`192.168.56.1`) and Windows Hotspot host-only (`192.168.137.1`) adapters.
+  static String? parseWindowsDefaultRouteIp(String routeOutput) {
+    final regex = RegExp(
+      r'^\s*0\.0\.0\.0\s+0\.0\.0\.0\s+(\d{1,3}(?:\.\d{1,3}){3})\s+(\d{1,3}(?:\.\d{1,3}){3})\s+(\d+)',
+      multiLine: true,
+    );
+    String? bestIp;
+    int bestMetric = 1 << 30;
+    for (final m in regex.allMatches(routeOutput)) {
+      final ifaceIp = m.group(2)!;
+      final metric = int.tryParse(m.group(3)!) ?? 99999;
+      if (ifaceIp.startsWith('127.') || ifaceIp.startsWith('169.254.')) continue;
+      if (metric < bestMetric) {
+        bestMetric = metric;
+        bestIp = ifaceIp;
+      }
+    }
+    return bestIp;
+  }
+
+  static Future<String?> detectWindowsDefaultRouteIp() async {
+    if (!Platform.isWindows) return null;
     try {
+      final res = await Process.run('route', ['print', '-4', '0.0.0.0'])
+          .timeout(const Duration(seconds: 3));
+      if (res.exitCode == 0) {
+        return parseWindowsDefaultRouteIp(res.stdout.toString());
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  /// Checks whether Windows Defender Firewall already has the inbound VeloGrab Wi-Fi Beam rule.
+  static Future<bool> hasWindowsFirewallRule() async {
+    if (!Platform.isWindows) return true;
+    try {
+      final res = await Process.run(
+        'netsh',
+        ['advfirewall', 'firewall', 'show', 'rule', 'name=$firewallRuleName'],
+      ).timeout(const Duration(seconds: 3));
+      return res.exitCode == 0 && res.stdout.toString().contains(firewallRuleName);
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Prompts Windows UAC once to add an inbound Windows Firewall allow rule for VeloGrab
+  /// Wi-Fi Beam (ports 47392-47393 & executable, Public + Private profiles) so phone hotspots work.
+  static Future<bool> allowWindowsFirewall() async {
+    if (!Platform.isWindows) return true;
+    try {
+      final exe = Platform.resolvedExecutable;
+      final psScript = '''
+netsh advfirewall firewall delete rule name="$firewallRuleName" | Out-Null
+netsh advfirewall firewall add rule name="$firewallRuleName" dir=in action=allow protocol=TCP localport=47392-47393 profile=any enable=yes | Out-Null
+netsh advfirewall firewall add rule name="$firewallRuleName" dir=in action=allow program="$exe" profile=any enable=yes | Out-Null
+''';
+      final escaped = psScript.replaceAll('"', '\\"');
+      final res = await Process.run(
+        'powershell',
+        [
+          '-NoProfile',
+          '-NonInteractive',
+          '-Command',
+          'Start-Process powershell -Verb RunAs -Wait -WindowStyle Hidden -ArgumentList \'-NoProfile -NonInteractive -Command "$escaped"\'',
+        ],
+      ).timeout(const Duration(seconds: 30));
+      if (res.exitCode != 0) return false;
+      return await hasWindowsFirewallRule();
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Lists all non-loopback LAN IPv4 adapters sorted best-first (active default-gateway
+  /// Wi-Fi / Phone Hotspot IP first, skipping/demoting VirtualBox & virtual host-only adapters).
+  static Future<List<LanIpCandidate>> detectAllLocalLanIps() async {
+    try {
+      final defaultRouteIp = await detectWindowsDefaultRouteIp();
       final interfaces = await NetworkInterface.list(
         type: InternetAddressType.IPv4,
         includeLoopback: false,
       );
 
-      final candidates = <(int score, String ip)>[];
+      final scored = <(int score, LanIpCandidate candidate)>[];
+      final seen = <String>{};
+
       for (final iface in interfaces) {
         final name = iface.name.toLowerCase();
-        // Skip common virtual/tunnel/cellular interfaces when a real LAN/Wi-Fi adapter exists
         final isVirtual = name.contains('vethernet') ||
             name.contains('wsl') ||
             name.contains('virtual') ||
@@ -53,6 +145,10 @@ class LanBeamServer {
             name.contains('loopback') ||
             name.contains('bluetooth') ||
             name.contains('tailscale') ||
+            name.contains('zerotier') ||
+            name.contains('hamachi') ||
+            name.contains('radmin') ||
+            name.contains('local area connection*') ||
             name.contains('rmnet') ||
             name.contains('ccmni') ||
             name.contains('pdp') ||
@@ -61,28 +157,52 @@ class LanBeamServer {
 
         for (final addr in iface.addresses) {
           final ip = addr.address;
-          if (ip.startsWith('127.') || ip.startsWith('169.254.')) continue;
+          if (ip.startsWith('127.') || ip.startsWith('169.254.') || !seen.add(ip)) continue;
+
+          final isDefault = defaultRouteIp != null && ip == defaultRouteIp;
           int score = 0;
+          if (isDefault) score += 250;
           if (!isVirtual) score += 50;
-          if (name.contains('wi-fi') || name.contains('wifi') || name.contains('wlan')) score += 30;
-          if (name.contains('ethernet')) score += 20;
+          if (name.contains('wi-fi') || name.contains('wifi') || name.contains('wlan')) score += 35;
+          if (name.contains('ethernet')) score += 15;
           if (ip.startsWith('192.168.')) {
-            score += 25;
+            score += 20;
           } else if (ip.startsWith('10.')) {
-            score += 15;
+            score += 18;
           } else if (ip.startsWith('172.')) {
-            score += 10;
+            score += 12;
           }
-          candidates.add((score, ip));
+          // Heavily demote VirtualBox host-only (192.168.56.1), Windows ICS virtual hotspot (192.168.137.1),
+          // and generic *.1 host-only adapters when they aren't the active default route.
+          if (!isDefault) {
+            if (ip == '192.168.56.1') score -= 120;
+            if (ip == '192.168.137.1') score -= 60;
+            if (ip.endsWith('.1')) score -= 35;
+          }
+
+          scored.add((
+            score,
+            LanIpCandidate(
+              ip: ip,
+              interfaceName: iface.name,
+              isDefaultRoute: isDefault,
+            ),
+          ));
         }
       }
 
-      if (candidates.isEmpty) return null;
-      candidates.sort((a, b) => b.$1.compareTo(a.$1));
-      return candidates.first.$2;
+      if (scored.isEmpty) return const [];
+      scored.sort((a, b) => b.$1.compareTo(a.$1));
+      return scored.map((e) => e.$2).toList();
     } catch (_) {
-      return null;
+      return const [];
     }
+  }
+
+  /// Picks the single best non-loopback LAN IPv4 address (preferring active default-route Wi-Fi).
+  static Future<String?> detectLocalLanIp() async {
+    final all = await detectAllLocalLanIps();
+    return all.isNotEmpty ? all.first.ip : null;
   }
 
   static String _randomToken() {
@@ -91,8 +211,17 @@ class LanBeamServer {
     return List.generate(14, (_) => chars[rng.nextInt(chars.length)]).join();
   }
 
-  /// Starts serving [filePath] on the local LAN and returns the full scannable Beam URL.
-  Future<({String beamUrl, String ip, int port, String fileName, int fileSize})> startForFile(
+  /// Starts serving [filePath] on the local LAN and returns the full scannable Beam URL
+  /// plus all available LAN adapter IPs so the UI can switch adapters live if needed.
+  Future<({
+    String beamUrl,
+    String ip,
+    int port,
+    String fileName,
+    int fileSize,
+    String fileRoute,
+    List<LanIpCandidate> candidates,
+  })> startForFile(
     String filePath,
   ) async {
     await stop();
@@ -102,10 +231,11 @@ class LanBeamServer {
       throw Exception('File not found on disk: $filePath');
     }
 
-    final ip = await detectLocalLanIp();
-    if (ip == null) {
+    final candidates = await detectAllLocalLanIps();
+    if (candidates.isEmpty) {
       throw Exception('No active Wi-Fi or local network IP detected. Connect your PC to Wi-Fi first.');
     }
+    final ip = candidates.first.ip;
 
     final fileName = p.basename(filePath);
     final fileSize = await file.length();
@@ -205,15 +335,27 @@ class LanBeamServer {
       await req.response.close();
     });
 
-    final encodedName = Uri.encodeQueryComponent(fileName);
-    final beamUrl = 'http://$ip:${server.port}$fileRoute?velograb_beam=1&name=$encodedName&size=$fileSize';
+    final beamUrl = buildBeamUrl(ip: ip, port: server.port, fileRoute: fileRoute, fileName: fileName, fileSize: fileSize);
     return (
       beamUrl: beamUrl,
       ip: ip,
       port: server.port,
       fileName: fileName,
       fileSize: fileSize,
+      fileRoute: fileRoute,
+      candidates: candidates,
     );
+  }
+
+  static String buildBeamUrl({
+    required String ip,
+    required int port,
+    required String fileRoute,
+    required String fileName,
+    required int fileSize,
+  }) {
+    final encodedName = Uri.encodeQueryComponent(fileName);
+    return 'http://$ip:$port$fileRoute?velograb_beam=1&name=$encodedName&size=$fileSize';
   }
 
   void _emit(LanBeamTransferStatus status) {
@@ -274,7 +416,13 @@ class LanBeamReceiverServer {
     return cleaned.isNotEmpty ? cleaned : 'VeloGrab_Beam_${DateTime.now().millisecondsSinceEpoch}.mp4';
   }
 
-  Future<({String pushUrl, String ip, int port})> start({
+  Future<({
+    String pushUrl,
+    String ip,
+    int port,
+    String pushRoute,
+    List<LanIpCandidate> candidates,
+  })> start({
     required String outputDir,
     Future<void> Function(LanBeamReceivedFile received)? onFileReceived,
   }) async {
@@ -285,10 +433,11 @@ class LanBeamReceiverServer {
       await dir.create(recursive: true);
     }
 
-    final ip = await LanBeamServer.detectLocalLanIp();
-    if (ip == null) {
+    final candidates = await LanBeamServer.detectAllLocalLanIps();
+    if (candidates.isEmpty) {
       throw Exception('No active Wi-Fi or local network IP detected. Connect your PC to Wi-Fi first.');
     }
+    final ip = candidates.first.ip;
 
     final token = _randomToken();
     HttpServer server;
@@ -418,9 +567,22 @@ class LanBeamReceiverServer {
       await req.response.close();
     });
 
-    final pushUrl = 'http://$ip:${server.port}$pushRoute?velograb_push=1';
-    return (pushUrl: pushUrl, ip: ip, port: server.port);
+    final pushUrl = buildPushUrl(ip: ip, port: server.port, pushRoute: pushRoute);
+    return (
+      pushUrl: pushUrl,
+      ip: ip,
+      port: server.port,
+      pushRoute: pushRoute,
+      candidates: candidates,
+    );
   }
+
+  static String buildPushUrl({
+    required String ip,
+    required int port,
+    required String pushRoute,
+  }) =>
+      'http://$ip:$port$pushRoute?velograb_push=1';
 
   static String _buildMiniWebUploaderHtml(String pushRoute) => '''
 <!DOCTYPE html>

@@ -206,9 +206,14 @@ class _LanBeamDialogState extends State<_LanBeamDialog> {
   bool _starting = true;
   String? _error;
   String _beamUrl = '';
-  String _lanAddress = '';
+  String _selectedIp = '';
+  int _port = 0;
+  String _fileRoute = '';
   String _fileName = '';
   int _fileSize = 0;
+  List<LanIpCandidate> _candidates = const [];
+  bool _firewallAllowed = true;
+  bool _configuringFirewall = false;
 
   @override
   void initState() {
@@ -219,12 +224,17 @@ class _LanBeamDialogState extends State<_LanBeamDialog> {
   Future<void> _startServer() async {
     try {
       final started = await _server.startForFile(widget.filePath);
+      final fwOk = Platform.isWindows ? await LanBeamServer.hasWindowsFirewallRule() : true;
       if (!mounted) return;
       setState(() {
         _beamUrl = started.beamUrl;
-        _lanAddress = '${started.ip}:${started.port}';
+        _selectedIp = started.ip;
+        _port = started.port;
+        _fileRoute = started.fileRoute;
         _fileName = started.fileName;
         _fileSize = started.fileSize;
+        _candidates = started.candidates;
+        _firewallAllowed = fwOk;
         _starting = false;
       });
     } catch (e) {
@@ -234,6 +244,40 @@ class _LanBeamDialogState extends State<_LanBeamDialog> {
         _starting = false;
       });
     }
+  }
+
+  void _selectAdapterIp(String ip) {
+    if (ip == _selectedIp || _port <= 0) return;
+    setState(() {
+      _selectedIp = ip;
+      _beamUrl = LanBeamServer.buildBeamUrl(
+        ip: ip,
+        port: _port,
+        fileRoute: _fileRoute,
+        fileName: _fileName,
+        fileSize: _fileSize,
+      );
+    });
+  }
+
+  Future<void> _allowFirewall() async {
+    setState(() => _configuringFirewall = true);
+    final ok = await LanBeamServer.allowWindowsFirewall();
+    if (!mounted) return;
+    setState(() {
+      _configuringFirewall = false;
+      _firewallAllowed = ok;
+    });
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        behavior: SnackBarBehavior.floating,
+        content: Text(
+          ok
+              ? 'Windows Firewall allowed for Wi-Fi Beam! Scan the QR now.'
+              : 'Firewall permission was cancelled. Allow VeloGrab in Windows Firewall if phone cannot connect.',
+        ),
+      ),
+    );
   }
 
   @override
@@ -420,10 +464,85 @@ class _LanBeamDialogState extends State<_LanBeamDialog> {
                 ),
                 const SizedBox(height: 5),
                 Text(
-                  '${formatFileSize(_fileSize)}  •  LAN $_lanAddress',
+                  '${formatFileSize(_fileSize)}  •  LAN $_selectedIp:$_port',
                   style: const TextStyle(fontSize: 11.5, color: AppTheme.cyan, fontWeight: FontWeight.w700),
                 ),
-                const SizedBox(height: 14),
+                if (_candidates.length > 1) ...[
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    alignment: WrapAlignment.center,
+                    children: _candidates.take(4).map((cand) {
+                      final active = cand.ip == _selectedIp;
+                      return InkWell(
+                        onTap: () => _selectAdapterIp(cand.ip),
+                        borderRadius: BorderRadius.circular(8),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                          decoration: BoxDecoration(
+                            color: active
+                                ? AppTheme.cyan.withValues(alpha: 0.22)
+                                : Colors.white.withValues(alpha: 0.04),
+                            borderRadius: BorderRadius.circular(8),
+                            border: Border.all(
+                              color: active
+                                  ? AppTheme.cyan
+                                  : Colors.white.withValues(alpha: 0.12),
+                            ),
+                          ),
+                          child: Text(
+                            '${cand.interfaceName}: ${cand.ip}',
+                            style: TextStyle(
+                              fontSize: 10.5,
+                              fontWeight: active ? FontWeight.w800 : FontWeight.w600,
+                              color: active ? Colors.white : AppTheme.textSecondary,
+                            ),
+                          ),
+                        ),
+                      );
+                    }).toList(),
+                  ),
+                ],
+                if (Platform.isWindows && !_firewallAllowed) ...[
+                  const SizedBox(height: 10),
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 9),
+                    decoration: BoxDecoration(
+                      color: AppTheme.amber.withValues(alpha: 0.12),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: AppTheme.amber.withValues(alpha: 0.40)),
+                    ),
+                    child: Row(
+                      children: [
+                        const Icon(Icons.security_rounded, size: 17, color: AppTheme.amber),
+                        const SizedBox(width: 8),
+                        const Expanded(
+                          child: Text(
+                            'Using a Phone Hotspot / Public Wi-Fi? Allow Windows Firewall once so your phone can connect.',
+                            style: TextStyle(fontSize: 11, color: AppTheme.textPrimary, height: 1.3),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        FilledButton(
+                          onPressed: _configuringFirewall ? null : _allowFirewall,
+                          style: FilledButton.styleFrom(
+                            backgroundColor: AppTheme.amber,
+                            foregroundColor: const Color(0xFF050814),
+                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                            minimumSize: Size.zero,
+                          ),
+                          child: Text(
+                            _configuringFirewall ? '...' : 'Allow',
+                            style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w900),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+                const SizedBox(height: 12),
 
                 // Live transfer status bar
                 StreamBuilder<LanBeamTransferStatus>(
@@ -569,7 +688,12 @@ class _LanBeamReceiveDialogState extends State<_LanBeamReceiveDialog> {
   bool _starting = true;
   String? _error;
   String _pushUrl = '';
-  String _lanAddress = '';
+  String _selectedIp = '';
+  int _port = 0;
+  String _pushRoute = '';
+  List<LanIpCandidate> _candidates = const [];
+  bool _firewallAllowed = true;
+  bool _configuringFirewall = false;
   final List<LanBeamReceivedFile> _receivedFiles = [];
 
   @override
@@ -593,10 +717,15 @@ class _LanBeamReceiveDialogState extends State<_LanBeamReceiveDialog> {
           }
         },
       );
+      final fwOk = Platform.isWindows ? await LanBeamServer.hasWindowsFirewallRule() : true;
       if (!mounted) return;
       setState(() {
         _pushUrl = started.pushUrl;
-        _lanAddress = '${started.ip}:${started.port}';
+        _selectedIp = started.ip;
+        _port = started.port;
+        _pushRoute = started.pushRoute;
+        _candidates = started.candidates;
+        _firewallAllowed = fwOk;
         _starting = false;
       });
     } catch (e) {
@@ -606,6 +735,38 @@ class _LanBeamReceiveDialogState extends State<_LanBeamReceiveDialog> {
         _starting = false;
       });
     }
+  }
+
+  void _selectAdapterIp(String ip) {
+    if (ip == _selectedIp || _port <= 0) return;
+    setState(() {
+      _selectedIp = ip;
+      _pushUrl = LanBeamReceiverServer.buildPushUrl(
+        ip: ip,
+        port: _port,
+        pushRoute: _pushRoute,
+      );
+    });
+  }
+
+  Future<void> _allowFirewall() async {
+    setState(() => _configuringFirewall = true);
+    final ok = await LanBeamServer.allowWindowsFirewall();
+    if (!mounted) return;
+    setState(() {
+      _configuringFirewall = false;
+      _firewallAllowed = ok;
+    });
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        behavior: SnackBarBehavior.floating,
+        content: Text(
+          ok
+              ? 'Windows Firewall allowed for Wi-Fi Beam! Scan the QR now.'
+              : 'Firewall permission was cancelled.',
+        ),
+      ),
+    );
   }
 
   void _pullFromUrl() {
@@ -728,13 +889,88 @@ class _LanBeamReceiveDialogState extends State<_LanBeamReceiveDialog> {
                   ),
                   const SizedBox(height: 12),
                   Text(
-                    'Receiver LAN $_lanAddress',
+                    'Receiver LAN $_selectedIp:$_port',
                     style: const TextStyle(
                       fontSize: 11.5,
                       color: AppTheme.emerald,
                       fontWeight: FontWeight.w700,
                     ),
                   ),
+                  if (_candidates.length > 1) ...[
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      alignment: WrapAlignment.center,
+                      children: _candidates.take(4).map((cand) {
+                        final active = cand.ip == _selectedIp;
+                        return InkWell(
+                          onTap: () => _selectAdapterIp(cand.ip),
+                          borderRadius: BorderRadius.circular(8),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                            decoration: BoxDecoration(
+                              color: active
+                                  ? AppTheme.emerald.withValues(alpha: 0.22)
+                                  : Colors.white.withValues(alpha: 0.04),
+                              borderRadius: BorderRadius.circular(8),
+                              border: Border.all(
+                                color: active
+                                    ? AppTheme.emerald
+                                    : Colors.white.withValues(alpha: 0.12),
+                              ),
+                            ),
+                            child: Text(
+                              '${cand.interfaceName}: ${cand.ip}',
+                              style: TextStyle(
+                                fontSize: 10.5,
+                                fontWeight: active ? FontWeight.w800 : FontWeight.w600,
+                                color: active ? Colors.white : AppTheme.textSecondary,
+                              ),
+                            ),
+                          ),
+                        );
+                      }).toList(),
+                    ),
+                  ],
+                  if (Platform.isWindows && !_firewallAllowed) ...[
+                    const SizedBox(height: 10),
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 9),
+                      decoration: BoxDecoration(
+                        color: AppTheme.amber.withValues(alpha: 0.12),
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: AppTheme.amber.withValues(alpha: 0.40)),
+                      ),
+                      child: Row(
+                        children: [
+                          const Icon(Icons.security_rounded, size: 17, color: AppTheme.amber),
+                          const SizedBox(width: 8),
+                          const Expanded(
+                            child: Text(
+                              'Using a Phone Hotspot / Public Wi-Fi? Allow Windows Firewall once so your phone can send to this PC.',
+                              style: TextStyle(fontSize: 11, color: AppTheme.textPrimary, height: 1.3),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          FilledButton(
+                            onPressed: _configuringFirewall ? null : _allowFirewall,
+                            style: FilledButton.styleFrom(
+                              backgroundColor: AppTheme.amber,
+                              foregroundColor: const Color(0xFF050814),
+                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                              minimumSize: Size.zero,
+                            ),
+                            child: Text(
+                              _configuringFirewall ? '...' : 'Allow',
+                              style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w900),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
                   const SizedBox(height: 12),
                   StreamBuilder<LanBeamTransferStatus>(
                     stream: _receiver.statusStream,

@@ -334,5 +334,14 @@ void main() {
       isTrue,
     );
     expect(AppController.isLanBeamPushUrl('https://youtu.be/v3'), isFalse);
+
+    const sampleRoute = '''
+IPv4 Route Table
+===========================================================================
+Active Routes:
+Network Destination        Netmask          Gateway       Interface  Metric
+          0.0.0.0          0.0.0.0    10.211.178.68   10.211.178.121     55
+''';
+    expect(LanBeamServer.parseWindowsDefaultRouteIp(sampleRoute), '10.211.178.121');
   });
 }
