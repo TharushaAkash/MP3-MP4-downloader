@@ -46,10 +46,10 @@ Grab the latest ready-to-install builds from [**GitHub Releases**](https://githu
 
 | Platform | Package | Notes |
 | :--- | :--- | :--- |
-| **Windows (64-bit)** | `VeloGrab-Setup-v1.0.0.exe` | Full installer with `velograb://` protocol, **Explorer Right-Click `Send with VeloGrab Share`**, native Drag & Drop, and auto-install for `yt-dlp`, `FFmpeg`, and `Deno` |
-| **Android (64-bit)** | `VeloGrab-v1.0.0-Android-arm64.apk` | **Recommended** for all modern Android phones (Android 9–17) |
-| **Android (32-bit)** | `VeloGrab-v1.0.0-Android-arm32.apk` | For older 32-bit Android devices |
-| **Chrome / Edge / Brave** | `VeloGrab-Chrome-Extension-v1.0.0.zip` | **v1.2.0** hardened MV3 extension with pinned ID & `X-VeloGrab-Token` auth — unpack & load via `chrome://extensions` |
+| **Windows (64-bit)** | `VeloGrab-Setup-v1.0.1.exe` | Full installer with `velograb://` protocol, **Explorer Right-Click `Send with VeloGrab Share`**, native Drag & Drop, and auto-install for `yt-dlp`, `FFmpeg`, and `Deno` |
+| **Android (64-bit)** | `VeloGrab-v1.0.1-Android-arm64.apk` | **Recommended** for all modern Android phones (Android 9–17) |
+| **Android (32-bit)** | `VeloGrab-v1.0.1-Android-arm32.apk` | For older 32-bit Android devices |
+| **Chrome / Edge / Brave** | `VeloGrab-Chrome-Extension-v1.2.0.zip` | **v1.2.0** hardened MV3 extension with pinned ID & `X-VeloGrab-Token` auth — unpack & load via `chrome://extensions` |
 
 ---
 

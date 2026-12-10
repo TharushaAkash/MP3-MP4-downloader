@@ -1,7 +1,7 @@
 name: media_downloader
 description: "Cross-platform MP3 & MP4 Downloader powered by on-device yt-dlp + FFmpeg (Android, Windows, macOS, Linux)."
 publish_to: 'none'
-version: 1.0.0+1
+version: 1.0.1+2
 
 environment:
   sdk: ^3.13.2

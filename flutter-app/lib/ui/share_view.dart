@@ -565,6 +565,11 @@ class _ShareViewState extends State<ShareView> {
                           ),
                         ),
                         TextButton.icon(
+                          style: TextButton.styleFrom(
+                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                            minimumSize: Size.zero,
+                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                          ),
                           onPressed: () {
                             Clipboard.setData(ClipboardData(text: c.latestReceivedClipboard!));
                             ScaffoldMessenger.of(context).showSnackBar(
@@ -573,6 +578,18 @@ class _ShareViewState extends State<ShareView> {
                           },
                           icon: const Icon(Icons.copy_rounded, size: 15),
                           label: const Text('Copy'),
+                        ),
+                        const SizedBox(width: 4),
+                        TextButton.icon(
+                          style: TextButton.styleFrom(
+                            foregroundColor: AppTheme.textSecondary,
+                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                            minimumSize: Size.zero,
+                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                          ),
+                          onPressed: c.clearReceivedClipboard,
+                          icon: const Icon(Icons.close_rounded, size: 15),
+                          label: const Text('Clear'),
                         ),
                       ],
                     ),

@@ -1,6 +1,6 @@
 ; VeloGrab Windows Setup Installer Script (Inno Setup 6)
 #define MyAppName "VeloGrab"
-#define MyAppVersion "1.0.0"
+#define MyAppVersion "1.0.1"
 #define MyAppPublisher "Tharusha Akash"
 #define MyAppURL "https://github.com/TharushaAkash/MP3-MP4-downloader"
 #define MyAppExeName "media_downloader.exe"

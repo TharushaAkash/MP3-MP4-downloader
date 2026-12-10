@@ -178,6 +178,12 @@ class AppController extends ChangeNotifier {
     return v;
   }
 
+  void clearReceivedClipboard() {
+    if (latestReceivedClipboard == null) return;
+    latestReceivedClipboard = null;
+    notifyListeners();
+  }
+
   Future<void> recordVeloShareItem(VeloShareTransferItem item) async {
     shareHistory.insert(0, item);
     if (item.kind == 'clipboard' &&

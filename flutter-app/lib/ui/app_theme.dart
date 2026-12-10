@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 
 class AppMeta {
   static const appName = 'VeloGrab';
-  static const appVersion = '1.0.0';
+  static const appVersion = '1.0.1';
   static const developerName = 'Tharusha Akash';
   static const githubHandle = '@TharushaAkash';
   static const githubProfileUrl = 'https://github.com/TharushaAkash';
