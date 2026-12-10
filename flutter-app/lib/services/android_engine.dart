@@ -95,6 +95,9 @@ class AndroidMediaEngine implements MediaEngine {
   Stream<String> get sharedTextStream => _sharedTextController.stream;
 
   @override
+  Stream<List<String>> get incomingShareFilesStream => const Stream<List<String>>.empty();
+
+  @override
   Future<EngineStatus> initialize() async {
     try {
       final result = await _methodChannel.invokeMapMethod<String, dynamic>('init');

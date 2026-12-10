@@ -9,6 +9,7 @@ import 'app_theme.dart';
 import 'downloader_view.dart';
 import 'downloads_view.dart';
 import 'settings_view.dart';
+import 'share_view.dart';
 import 'watchlist_view.dart';
 
 class HomeShell extends StatefulWidget {
@@ -24,6 +25,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   int _selectedIndex = 0;
   int _lastSeenSharedVersion = 0;
   int _lastSeenDownloadsNavVersion = 0;
+  int _lastSeenShareNavVersion = 0;
   StreamSubscription<DownloadTask>? _completedSub;
 
   @override
@@ -32,6 +34,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
     _lastSeenSharedVersion = widget.controller.sharedUrlVersion;
     _lastSeenDownloadsNavVersion = widget.controller.navigateToDownloadsVersion;
+    _lastSeenShareNavVersion = widget.controller.navigateToShareVersion;
     widget.controller.addListener(_onControllerChanged);
     _completedSub = widget.controller.completedStream.listen(_onDownloadCompleted);
   }
@@ -122,6 +125,12 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
         _selectTab(1);
       }
     }
+    if (widget.controller.navigateToShareVersion != _lastSeenShareNavVersion) {
+      _lastSeenShareNavVersion = widget.controller.navigateToShareVersion;
+      if (_selectedIndex != 2 && mounted) {
+        _selectTab(2);
+      }
+    }
   }
 
   @override
@@ -138,6 +147,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
       listenable: widget.controller,
       builder: (context, _) {
         final activeCount = widget.controller.activeDownloadCount;
+        final shareBadgeCount = widget.controller.stagedShareFiles.length;
         final watchlistNewCount = widget.controller.totalNewWatchlistCount;
         final hasAppUpdate = widget.controller.appUpdateInfo?.hasUpdate == true;
         final isWide = MediaQuery.of(context).size.width >= 760;
@@ -148,6 +158,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
             onNavigateToDownloads: () => _selectTab(1),
           ),
           DownloadsView(controller: widget.controller),
+          ShareView(controller: widget.controller),
           WatchlistView(
             controller: widget.controller,
             onNavigateToDownloads: () => _selectTab(1),
@@ -244,30 +255,38 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                             ),
                             const SizedBox(height: 6),
                             _SidebarNavItem(
-                              icon: Icons.subscriptions_rounded,
-                              label: 'Watchlist',
-                              badgeCount: watchlistNewCount,
+                              icon: Icons.swap_horiz_rounded,
+                              label: 'VeloShare',
+                              badgeCount: shareBadgeCount,
                               selected: _selectedIndex == 2,
                               onTap: () => _selectTab(2),
                             ),
                             const SizedBox(height: 6),
                             _SidebarNavItem(
-                              icon: Icons.tune_rounded,
-                              label: 'Settings',
+                              icon: Icons.subscriptions_rounded,
+                              label: 'Watchlist',
+                              badgeCount: watchlistNewCount,
                               selected: _selectedIndex == 3,
                               onTap: () => _selectTab(3),
+                            ),
+                            const SizedBox(height: 6),
+                            _SidebarNavItem(
+                              icon: Icons.tune_rounded,
+                              label: 'Settings',
+                              selected: _selectedIndex == 4,
+                              onTap: () => _selectTab(4),
                             ),
                             const SizedBox(height: 6),
                             _SidebarNavItem(
                               icon: Icons.info_outline_rounded,
                               label: 'About',
                               badgeCount: hasAppUpdate ? 1 : 0,
-                              selected: _selectedIndex == 4,
-                              onTap: () => _selectTab(4),
+                              selected: _selectedIndex == 5,
+                              onTap: () => _selectTab(5),
                             ),
                             const Spacer(),
                             InkWell(
-                              onTap: () => _selectTab(4),
+                              onTap: () => _selectTab(5),
                               borderRadius: BorderRadius.circular(14),
                               child: Container(
                                 padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
@@ -322,14 +341,14 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
           ),
           bottomNavigationBar: SafeArea(
             child: Padding(
-              padding: const EdgeInsets.fromLTRB(18, 0, 18, 12),
+              padding: const EdgeInsets.fromLTRB(10, 0, 10, 12),
               child: ClipRRect(
                 borderRadius: BorderRadius.circular(26),
                 child: BackdropFilter(
                   filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
                   child: Container(
                     height: 64,
-                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
                     decoration: BoxDecoration(
                       color: AppTheme.surface.withValues(alpha: 0.85),
                       borderRadius: BorderRadius.circular(26),
@@ -355,7 +374,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                         Expanded(
                           child: _FloatingNavPill(
                             icon: Icons.download_rounded,
-                            label: 'Downloads',
+                            label: 'Down',
                             badgeCount: activeCount,
                             selected: _selectedIndex == 1,
                             onTap: () => _selectTab(1),
@@ -363,19 +382,28 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                         ),
                         Expanded(
                           child: _FloatingNavPill(
-                            icon: Icons.subscriptions_rounded,
-                            label: 'Watch',
-                            badgeCount: watchlistNewCount,
+                            icon: Icons.swap_horiz_rounded,
+                            label: 'Share',
+                            badgeCount: shareBadgeCount,
                             selected: _selectedIndex == 2,
                             onTap: () => _selectTab(2),
                           ),
                         ),
                         Expanded(
                           child: _FloatingNavPill(
-                            icon: Icons.tune_rounded,
-                            label: 'Settings',
+                            icon: Icons.subscriptions_rounded,
+                            label: 'Watch',
+                            badgeCount: watchlistNewCount,
                             selected: _selectedIndex == 3,
                             onTap: () => _selectTab(3),
+                          ),
+                        ),
+                        Expanded(
+                          child: _FloatingNavPill(
+                            icon: Icons.tune_rounded,
+                            label: 'Settings',
+                            selected: _selectedIndex == 4,
+                            onTap: () => _selectTab(4),
                           ),
                         ),
                         Expanded(
@@ -383,8 +411,8 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                             icon: Icons.info_outline_rounded,
                             label: 'About',
                             badgeCount: hasAppUpdate ? 1 : 0,
-                            selected: _selectedIndex == 4,
-                            onTap: () => _selectTab(4),
+                            selected: _selectedIndex == 5,
+                            onTap: () => _selectTab(5),
                           ),
                         ),
                       ],

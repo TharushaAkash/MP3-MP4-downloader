@@ -48,6 +48,9 @@ Root: HKCU; Subkey: "Software\Classes\velograb"; ValueType: string; ValueName: "
 Root: HKCU; Subkey: "Software\Classes\velograb"; ValueType: string; ValueName: "URL Protocol"; ValueData: ""
 Root: HKCU; Subkey: "Software\Classes\velograb\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: """{app}\{#MyAppExeName}"",0"
 Root: HKCU; Subkey: "Software\Classes\velograb\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\{#MyAppExeName}"" ""%1"""
+Root: HKCU; Subkey: "Software\Classes\*\shell\VeloGrabShare"; ValueType: string; ValueName: ""; ValueData: "Send with VeloGrab Share"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\*\shell\VeloGrabShare"; ValueType: string; ValueName: "Icon"; ValueData: """{app}\{#MyAppExeName}"",0"
+Root: HKCU; Subkey: "Software\Classes\*\shell\VeloGrabShare\command"; ValueType: string; ValueName: ""; ValueData: """{app}\{#MyAppExeName}"" --share ""%1"""
 
 [Run]
 Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(MyAppName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent

@@ -9,6 +9,7 @@ import 'package:media_downloader/services/lan_beam_server.dart';
 import 'package:media_downloader/services/sha256_hasher.dart';
 import 'package:media_downloader/services/smart_web_extractor.dart';
 import 'package:media_downloader/services/update_checker.dart';
+import 'package:media_downloader/services/velo_share_server.dart';
 import 'package:media_downloader/state/app_controller.dart';
 import 'package:media_downloader/ui/app_theme.dart';
 
@@ -463,6 +464,61 @@ Network Destination        Netmask          Gateway       Interface  Metric
       }
     } finally {
       rx.dispose();
+      await tmpDir.delete(recursive: true);
+    }
+  });
+
+  test('VeloShare supports multi-file + clipboard send/receive with key auth and Explorer --share parsing', () async {
+    expect(
+      DesktopBridge.parseIncomingShareFiles(['--share', r'C:\Users\Demo\photo.png', r'D:\video.mp4']),
+      [r'C:\Users\Demo\photo.png', r'D:\video.mp4'],
+    );
+    expect(DesktopBridge.parseIncomingShareFiles(['https://youtu.be/abc']), isEmpty);
+
+    final tmpDir = await Directory.systemTemp.createTemp('veloshare_test_');
+    final outDir = Directory('${tmpDir.path}${Platform.pathSeparator}out');
+    final srcFile = File('${tmpDir.path}${Platform.pathSeparator}clip_100%.txt');
+    await srcFile.writeAsString('VeloShare high-speed LAN payload!');
+
+    final sender = VeloShareSenderServer();
+    final receiver = VeloShareReceiverServer();
+    try {
+      // 1. Sender -> Client pull (file + SHA-256 verification)
+      final sStarted = await sender.start(filePaths: [srcFile.path]);
+      final localPullUrl = VeloShareSenderServer.buildQrUrl(
+        ip: '127.0.0.1',
+        port: sStarted.port,
+        route: sStarted.route,
+        mode: sStarted.mode,
+        sessionKey: sStarted.sessionKey,
+      );
+      expect(VeloShareClient.getVeloShareMode(localPullUrl), 'send');
+      final pulled = await VeloShareClient.pullFromSender(qrUrl: localPullUrl, outputDir: outDir.path);
+      expect(pulled.length, 1);
+      expect(pulled.first.isVerified, isTrue);
+      expect(File(pulled.first.filePath!).readAsStringSync(), 'VeloShare high-speed LAN payload!');
+
+      // 2. Client -> Receiver push (clipboard + file)
+      final receivedItems = <VeloShareTransferItem>[];
+      final rStarted = await receiver.start(
+        outputDir: outDir.path,
+        onItemReceived: (item) async => receivedItems.add(item),
+      );
+      final localPushUrl = VeloShareReceiverServer.buildQrUrl(
+        ip: '127.0.0.1',
+        port: rStarted.port,
+        route: rStarted.route,
+        sessionKey: rStarted.sessionKey,
+      );
+      expect(VeloShareClient.getVeloShareMode(localPushUrl), 'recv');
+      await VeloShareClient.pushClipboardToReceiver(qrUrl: localPushUrl, text: 'Hello from phone clipboard');
+      await VeloShareClient.pushFilesToReceiver(qrUrl: localPushUrl, filePaths: [srcFile.path]);
+      await Future<void>.delayed(const Duration(milliseconds: 120));
+      expect(receivedItems.any((i) => i.kind == 'clipboard' && i.textContent == 'Hello from phone clipboard'), isTrue);
+      expect(receivedItems.any((i) => i.kind == 'file' && i.isVerified), isTrue);
+    } finally {
+      sender.dispose();
+      receiver.dispose();
       await tmpDir.delete(recursive: true);
     }
   });

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
@@ -13,6 +14,7 @@ import '../services/lan_beam_server.dart';
 import '../services/media_engine.dart';
 import '../services/sha256_hasher.dart';
 import '../services/update_checker.dart';
+import '../services/velo_share_server.dart';
 import '../ui/app_theme.dart';
 
 class AppController extends ChangeNotifier {
@@ -39,6 +41,7 @@ class AppController extends ChangeNotifier {
   final _completedController = StreamController<DownloadTask>.broadcast();
   StreamSubscription<DownloadProgressEvent>? _progressSub;
   StreamSubscription<String>? _sharedSub;
+  StreamSubscription<List<String>>? _incomingShareFilesSub;
   final Set<String> _runningTaskIds = {};
   final Map<String, http.Client> _activeBeamClients = {};
   final Map<String, HttpClient> _activePushClients = {};
@@ -93,6 +96,13 @@ class AppController extends ChangeNotifier {
   String currentInputUrl = '';
   int sharedUrlVersion = 0;
   int navigateToDownloadsVersion = 0;
+  int navigateToShareVersion = 0;
+
+  // Dedicated VeloShare (Device Files & Clipboard Share) state — separate from Downloads
+  final List<String> stagedShareFiles = [];
+  final List<VeloShareTransferItem> shareHistory = [];
+  String? pendingVeloShareQrUrl;
+  String? latestReceivedClipboard;
 
   bool extracting = false;
   int _extractSeq = 0;
@@ -114,7 +124,85 @@ class AppController extends ChangeNotifier {
   AppController() {
     _progressSub = _engine.progressStream.listen(_onProgress);
     _sharedSub = _engine.sharedTextStream.listen(_handleIncomingSharedText);
+    _incomingShareFilesSub = _engine.incomingShareFilesStream.listen((paths) {
+      stageShareFiles(paths, navigateToTab: true);
+    });
     _scheduleTimer = Timer.periodic(const Duration(seconds: 15), (_) => _checkScheduledTasks());
+  }
+
+  String get veloShareOutputDir {
+    final base = effectiveDownloadDir;
+    if (base.isEmpty) return '';
+    return p.join(base, 'VeloShare');
+  }
+
+  void stageShareFiles(List<String> paths, {bool navigateToTab = true}) {
+    bool added = false;
+    for (final raw in paths) {
+      final clean = raw.trim();
+      if (clean.isEmpty) continue;
+      if (!stagedShareFiles.contains(clean) && File(clean).existsSync()) {
+        stagedShareFiles.add(clean);
+        added = true;
+      }
+    }
+    if (navigateToTab) {
+      navigateToShareVersion++;
+    }
+    if (added || navigateToTab) {
+      notifyListeners();
+    }
+  }
+
+  void removeStagedShareFile(String path) {
+    if (stagedShareFiles.remove(path)) {
+      notifyListeners();
+    }
+  }
+
+  void clearStagedShareFiles() {
+    if (stagedShareFiles.isEmpty) return;
+    stagedShareFiles.clear();
+    notifyListeners();
+  }
+
+  void clearShareHistory() {
+    if (shareHistory.isEmpty) return;
+    shareHistory.clear();
+    notifyListeners();
+  }
+
+  String? consumePendingVeloShareQr() {
+    final v = pendingVeloShareQrUrl;
+    pendingVeloShareQrUrl = null;
+    return v;
+  }
+
+  Future<void> recordVeloShareItem(VeloShareTransferItem item) async {
+    shareHistory.insert(0, item);
+    if (item.kind == 'clipboard' &&
+        item.direction == 'received' &&
+        item.textContent != null &&
+        item.textContent!.isNotEmpty) {
+      latestReceivedClipboard = item.textContent;
+      try {
+        await Clipboard.setData(ClipboardData(text: item.textContent!));
+      } catch (_) {}
+      unawaited(_engine.showCompletionNotification(
+        title: 'Clipboard Received — VeloShare',
+        body: 'Copied to clipboard: ${item.title}',
+      ));
+    } else if (item.kind == 'file' && item.direction == 'received' && item.filePath != null) {
+      await _recordDataUsage(item.sizeBytes, isLocalBeam: true, countAsFile: false);
+      await _engine.notifyMediaSaved(item.filePath!);
+      unawaited(_engine.showCompletionNotification(
+        title: 'File Received — VeloShare',
+        body: '${item.title} (${formatFileSize(item.sizeBytes)})',
+      ));
+    } else if (item.kind == 'file' && item.direction == 'sent') {
+      await _recordDataUsage(item.sizeBytes, isLocalBeam: true, countAsFile: false);
+    }
+    notifyListeners();
   }
 
   static bool isLanBeamUrl(String url) {
@@ -167,7 +255,7 @@ class AppController extends ChangeNotifier {
       currentPlaylist!.entries.isNotEmpty &&
       selectedPlaylistIds.length == currentPlaylist!.entries.length;
 
-  Future<void> init({String? initialUrl}) async {
+  Future<void> init({String? initialUrl, List<String> initialShareFiles = const []}) async {
     initializing = true;
     notifyListeners();
 
@@ -179,7 +267,9 @@ class AppController extends ChangeNotifier {
     initializing = false;
     notifyListeners();
 
-    if (initialUrl != null && initialUrl.trim().isNotEmpty) {
+    if (initialShareFiles.isNotEmpty) {
+      stageShareFiles(initialShareFiles, navigateToTab: true);
+    } else if (initialUrl != null && initialUrl.trim().isNotEmpty) {
       _handleIncomingSharedText(initialUrl);
     } else {
       final shared = await _engine.getInitialSharedText();
@@ -1913,6 +2003,12 @@ class AppController extends ChangeNotifier {
     final urlMatch = RegExp(r'https?://\S+', caseSensitive: false).firstMatch(scanned);
     if (urlMatch == null) return null;
     final url = urlMatch.group(0)!.trim();
+    if (VeloShareClient.getVeloShareMode(url) != null) {
+      pendingVeloShareQrUrl = url;
+      navigateToShareVersion++;
+      notifyListeners();
+      return url;
+    }
     if (isLanBeamPushUrl(url)) {
       return url;
     }
@@ -1998,6 +2094,7 @@ class AppController extends ChangeNotifier {
     _activePushClients.clear();
     _progressSub?.cancel();
     _sharedSub?.cancel();
+    _incomingShareFilesSub?.cancel();
     _completedController.close();
     _engine.dispose();
     super.dispose();

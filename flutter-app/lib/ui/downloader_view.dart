@@ -6,6 +6,7 @@ import 'package:path/path.dart' as p;
 import 'package:url_launcher/url_launcher.dart';
 import '../models/media_info.dart';
 import '../services/format_parser.dart';
+import '../services/velo_share_server.dart';
 import '../state/app_controller.dart';
 import 'app_theme.dart';
 import 'qr_link_dialog.dart';
@@ -529,6 +530,17 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
     final scanned = await widget.controller.scanQrAndExtract();
     if (!mounted) return;
     if (scanned == null) return;
+
+    if (VeloShareClient.getVeloShareMode(scanned) != null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('VeloShare QR detected — opening VeloShare...'),
+          behavior: SnackBarBehavior.floating,
+          duration: Duration(seconds: 2),
+        ),
+      );
+      return;
+    }
 
     // 2-Way Wi-Fi Beam: scanned a Desktop "Receive from Phone" QR -> pick a file and push!
     if (AppController.isLanBeamPushUrl(scanned)) {

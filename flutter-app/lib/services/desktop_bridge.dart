@@ -278,6 +278,49 @@ class DesktopBridge {
   /// Convenience wrapper returning just the target URL from incoming CLI arguments.
   static String? parseIncomingArgUrl(List<String> args) => parseIncomingArgPayload(args)?.url;
 
+  /// Parses `--share <filePath>` CLI arguments passed from the Windows Explorer
+  /// "Send with VeloGrab Share" right-click context menu.
+  static List<String> parseIncomingShareFiles(List<String> args) {
+    final files = <String>[];
+    bool shareMode = false;
+    for (final raw in args) {
+      final trimmed = raw.trim().replaceAll('"', '');
+      if (trimmed.isEmpty) continue;
+      if (trimmed.toLowerCase() == '--share') {
+        shareMode = true;
+        continue;
+      }
+      if (shareMode) {
+        if (!trimmed.startsWith('--') && !trimmed.toLowerCase().startsWith('velograb://')) {
+          files.add(trimmed);
+        }
+      }
+    }
+    return files;
+  }
+
+  /// Forwards right-clicked Windows Explorer file paths to an already-running VeloGrab
+  /// Desktop instance using the persisted `X-VeloGrab-Token`.
+  static Future<bool> forwardShareFilesToRunningInstance(List<String> filePaths) async {
+    if (filePaths.isEmpty) return false;
+    try {
+      final token = await loadOrCreateAuthToken();
+      final resp = await http
+          .post(
+            Uri.parse('http://127.0.0.1:$port/share'),
+            headers: {
+              'Content-Type': 'application/json',
+              'X-VeloGrab-Token': token,
+            },
+            body: jsonEncode({'files': filePaths.take(50).toList()}),
+          )
+          .timeout(const Duration(milliseconds: 900));
+      return resp.statusCode >= 200 && resp.statusCode < 300;
+    } catch (_) {
+      return false;
+    }
+  }
+
   /// If another VeloGrab Desktop instance is already running on localhost:47391,
   /// forwards [payload] to it with the persisted `X-VeloGrab-Token` and returns true
   /// so this second instance can exit cleanly.
@@ -344,6 +387,32 @@ class DesktopBridge {
         '/ve',
         '/d',
         '"$exe" "%1"',
+        '/f',
+      ]);
+      // Also register Windows Explorer right-click context menu: "Send with VeloGrab Share"
+      await Process.run('reg', [
+        'add',
+        r'HKCU\Software\Classes\*\shell\VeloGrabShare',
+        '/ve',
+        '/d',
+        'Send with VeloGrab Share',
+        '/f',
+      ]);
+      await Process.run('reg', [
+        'add',
+        r'HKCU\Software\Classes\*\shell\VeloGrabShare',
+        '/v',
+        'Icon',
+        '/d',
+        '"$exe",0',
+        '/f',
+      ]);
+      await Process.run('reg', [
+        'add',
+        r'HKCU\Software\Classes\*\shell\VeloGrabShare\command',
+        '/ve',
+        '/d',
+        '"$exe" --share "%1"',
         '/f',
       ]);
     } catch (_) {}
@@ -417,7 +486,10 @@ if ($p -and $p.MainWindowHandle -ne 0) {
     return utf8.decode(builder.takeBytes(), allowMalformed: false);
   }
 
-  Future<void> start(void Function(IncomingMediaPayload payload) onPayloadReceived) async {
+  Future<void> start(
+    void Function(IncomingMediaPayload payload) onPayloadReceived, {
+    void Function(List<String> filePaths)? onShareFilesReceived,
+  }) async {
     if (Platform.isAndroid || Platform.isIOS) return;
     if (_server != null) return;
 
@@ -566,6 +638,59 @@ if ($p -and $p.MainWindowHandle -ne 0) {
               title: validTitle,
             ));
             req.response.write(jsonEncode({'ok': true}));
+          } catch (_) {
+            req.response.statusCode = HttpStatus.badRequest;
+            req.response.write(jsonEncode({'ok': false, 'error': 'Malformed JSON request'}));
+          }
+          await req.response.close();
+          return;
+        }
+
+        // 6. POST /share (strictly local authenticated CLI forwarding from Explorer right-click; no browser Origins)
+        if (req.uri.path == '/share') {
+          if (req.method != 'POST') {
+            req.response.statusCode = HttpStatus.methodNotAllowed;
+            req.response.write(jsonEncode({'ok': false, 'error': 'Method not allowed'}));
+            await req.response.close();
+            return;
+          }
+          if (hasOrigin) {
+            req.response.statusCode = HttpStatus.forbidden;
+            req.response.write(jsonEncode({'ok': false, 'error': 'Browser origins not permitted'}));
+            await req.response.close();
+            return;
+          }
+          if (!tokenValid) {
+            req.response.statusCode = HttpStatus.unauthorized;
+            req.response.write(jsonEncode({'ok': false, 'error': 'Unauthorized'}));
+            await req.response.close();
+            return;
+          }
+          try {
+            final bodyStr = await _readBoundedBody(req);
+            if (bodyStr == null) {
+              req.response.statusCode = HttpStatus.requestEntityTooLarge;
+              req.response.write(jsonEncode({'ok': false, 'error': 'Payload too large'}));
+              await req.response.close();
+              return;
+            }
+            final decoded = jsonDecode(bodyStr);
+            final rawList = (decoded is Map && decoded['files'] is List) ? (decoded['files'] as List) : const [];
+            final validFiles = <String>[];
+            for (final item in rawList.take(50)) {
+              final fPath = item?.toString().trim() ?? '';
+              if (fPath.isNotEmpty && File(fPath).existsSync()) {
+                validFiles.add(fPath);
+              }
+            }
+            if (validFiles.isEmpty) {
+              req.response.statusCode = HttpStatus.badRequest;
+              req.response.write(jsonEncode({'ok': false, 'error': 'No valid files provided'}));
+            } else {
+              bringWindowToFront();
+              onShareFilesReceived?.call(validFiles);
+              req.response.write(jsonEncode({'ok': true, 'count': validFiles.length}));
+            }
           } catch (_) {
             req.response.statusCode = HttpStatus.badRequest;
             req.response.write(jsonEncode({'ok': false, 'error': 'Malformed JSON request'}));

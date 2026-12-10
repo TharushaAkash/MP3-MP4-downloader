@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'package:archive/archive.dart';
+import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
@@ -12,9 +13,13 @@ import 'media_engine.dart';
 import 'smart_web_extractor.dart';
 
 class DesktopMediaEngine implements MediaEngine {
+  static const _dropChannel = MethodChannel('com.tharusha.mediadownloader/desktop_drop');
+
   final _progressController = StreamController<DownloadProgressEvent>.broadcast();
   final _sharedTextController = StreamController<String>.broadcast();
+  final _incomingShareFilesController = StreamController<List<String>>.broadcast();
   final DesktopBridge _bridge = DesktopBridge();
+  bool _dropHandlerRegistered = false;
   final Map<String, Process> _activeProcesses = {};
   final Map<String, ({MediaInfo info, DateTime expiresAt})> _cache = {};
   final Map<String, ({PlaylistInfo info, DateTime expiresAt})> _playlistCache = {};
@@ -32,6 +37,9 @@ class DesktopMediaEngine implements MediaEngine {
 
   @override
   Stream<String> get sharedTextStream => _sharedTextController.stream;
+
+  @override
+  Stream<List<String>> get incomingShareFilesStream => _incomingShareFilesController.stream;
 
   String get _exeSuffix => Platform.isWindows ? '.exe' : '';
 
@@ -84,11 +92,33 @@ class DesktopMediaEngine implements MediaEngine {
 
   @override
   Future<EngineStatus> initialize() async {
-    unawaited(_bridge.start((payload) {
-      if (!_sharedTextController.isClosed) {
-        _sharedTextController.add(payload.toWireString());
-      }
-    }));
+    if (!_dropHandlerRegistered && Platform.isWindows) {
+      _dropHandlerRegistered = true;
+      _dropChannel.setMethodCallHandler((call) async {
+        if (call.method == 'onFilesDropped' && call.arguments is List) {
+          final dropped = (call.arguments as List)
+              .map((e) => e?.toString().trim() ?? '')
+              .where((p) => p.isNotEmpty && File(p).existsSync())
+              .toList();
+          if (dropped.isNotEmpty && !_incomingShareFilesController.isClosed) {
+            _incomingShareFilesController.add(dropped);
+          }
+        }
+      });
+    }
+
+    unawaited(_bridge.start(
+      (payload) {
+        if (!_sharedTextController.isClosed) {
+          _sharedTextController.add(payload.toWireString());
+        }
+      },
+      onShareFilesReceived: (filePaths) {
+        if (filePaths.isNotEmpty && !_incomingShareFilesController.isClosed) {
+          _incomingShareFilesController.add(filePaths);
+        }
+      },
+    ));
     unawaited(DesktopBridge.registerWindowsProtocol());
 
     _ytDlpPath = await _findExecutable('yt-dlp');
@@ -806,5 +836,6 @@ class DesktopMediaEngine implements MediaEngine {
     _activeProcesses.clear();
     _progressController.close();
     _sharedTextController.close();
+    _incomingShareFilesController.close();
   }
 }
