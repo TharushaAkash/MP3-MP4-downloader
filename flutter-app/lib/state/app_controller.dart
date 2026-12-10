@@ -11,6 +11,7 @@ import '../services/desktop_bridge.dart';
 import '../services/format_parser.dart';
 import '../services/lan_beam_server.dart';
 import '../services/media_engine.dart';
+import '../services/sha256_hasher.dart';
 import '../services/update_checker.dart';
 import '../ui/app_theme.dart';
 
@@ -70,6 +71,7 @@ class AppController extends ChangeNotifier {
   String desktopBrowserCookies = '';
   String customCookiesFile = '';
   bool androidCookiesConnected = false;
+  String desktopBridgeToken = '';
 
   // Private Vault state (hides private items from normal Download Center; no .nomedia)
   String _vaultPinHash = '';
@@ -173,6 +175,7 @@ class AppController extends ChangeNotifier {
     engineStatus = await _engine.initialize();
     androidCookiesConnected = await _engine.hasSocialCookies();
     biometricAvailable = await _engine.canUseBiometrics();
+    desktopBridgeToken = await _engine.getDesktopBridgeToken();
     initializing = false;
     notifyListeners();
 
@@ -498,6 +501,39 @@ class AppController extends ChangeNotifier {
     androidCookiesConnected = ok || await _engine.hasSocialCookies();
     notifyListeners();
     return ok;
+  }
+
+  Future<String> regenerateDesktopBridgeToken() async {
+    desktopBridgeToken = await _engine.regenerateDesktopBridgeToken();
+    notifyListeners();
+    return desktopBridgeToken;
+  }
+
+  Future<bool?> reverifyTaskSha256(String taskId) async {
+    final idx = downloads.indexWhere((d) => d.id == taskId);
+    if (idx == -1) return null;
+    final task = downloads[idx];
+    final path = task.filePath;
+    if (path == null || path.isEmpty) return null;
+    final currentHash = await Sha256Hasher.hashFileAsync(path);
+    if (currentHash == null) return null;
+    if (task.sha256 == null || task.sha256!.isEmpty) {
+      task.sha256 = currentHash;
+      notifyListeners();
+      await _saveHistory();
+      return true;
+    }
+    return task.sha256!.toLowerCase() == currentHash.toLowerCase();
+  }
+
+  Future<void> _computeAndAttachSha256(DownloadTask task) async {
+    final path = task.filePath;
+    if (path == null || path.isEmpty) return;
+    final digest = await Sha256Hasher.hashFileAsync(path);
+    if (digest == null || digest.isEmpty) return;
+    task.sha256 = digest;
+    notifyListeners();
+    await _saveHistory();
   }
 
   Future<void> clearSocialCookies() async {
@@ -1048,6 +1084,7 @@ class AppController extends ChangeNotifier {
       task.fileSize = res.fileSize;
       await _recordDataUsage(res.fileSize, isLocalBeam: false, countAsFile: true);
       await _saveHistory();
+      unawaited(_computeAndAttachSha256(task));
 
       // Trigger both OS-level notification and in-app completion banner
       if (!_completedController.isClosed) {
@@ -1374,6 +1411,7 @@ class AppController extends ChangeNotifier {
       await _recordDataUsage(savedSize, isLocalBeam: true, countAsFile: true);
       notifyListeners();
       await _saveHistory();
+      unawaited(_computeAndAttachSha256(task));
 
       await _engine.notifyMediaSaved(outFile.path);
       if (!_completedController.isClosed) {
@@ -1452,6 +1490,7 @@ class AppController extends ChangeNotifier {
     downloads.insert(0, task);
     await _recordDataUsage(received.fileSize, isLocalBeam: true, countAsFile: true);
     await _saveHistory();
+    unawaited(_computeAndAttachSha256(task));
     await _engine.notifyMediaSaved(received.filePath);
 
     if (!_completedController.isClosed) {

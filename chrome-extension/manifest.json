@@ -1,8 +1,9 @@
 {
   "manifest_version": 3,
   "name": "VeloGrab — HD Stream Capture & Desktop Companion",
-  "version": "1.1.0",
-  "description": "IDM-style live HD stream sniffer (.m3u8, .mpd, .mp4) and 1-click sender for VeloGrab Desktop.",
+  "version": "1.2.0",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAwCP5wTmGPqSnir11mCVUbOMI/+kmMr2eUZIbv5NXaZWGwC/4kAugFM5/IwMkCz2/BRb1lFVxu/RAgeMQa3vVYESqB4ZPdjVDfYUQ5UW8cxWGHNnppqrOAwoi82ZiIAubIkWW7Gyi2qObO1bdOG660/iDzKqYlwjcDpUR+gEQyGdw7PWiayEP4bCBSEd7VuQyCyW2dMxWHKJ5ByYAPI+VEIdiB7e3ks0uy2KrM3IVa2UMJlbPGBIam6eqa07u9Il+oZkH7qriTDyN/87/9d2yGAfyib5gRFWwDY3qRr0/ZaESPgtdQjujvF6f7pquhEjVaDJfGWlRaD/NhhDyP/pTYwIDAQAB",
+  "description": "IDM-style live HD stream sniffer (.m3u8, .mpd, .mp4) and token-authenticated companion for VeloGrab Desktop.",
   "permissions": [
     "contextMenus",
     "activeTab",

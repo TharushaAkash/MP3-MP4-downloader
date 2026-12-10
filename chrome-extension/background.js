@@ -1,5 +1,27 @@
 const BRIDGE_BASE = 'http://127.0.0.1:47391';
 const MAX_STREAMS_PER_TAB = 15;
+const TOKEN_STORAGE_KEY = 'velograb_bridge_token';
+
+async function getStoredAuthToken() {
+  try {
+    const data = await chrome.storage.local.get(TOKEN_STORAGE_KEY);
+    return (data[TOKEN_STORAGE_KEY] || '').trim();
+  } catch (_) {
+    return '';
+  }
+}
+
+async function setStoredAuthToken(token) {
+  const clean = (token || '').trim();
+  try {
+    if (!clean) {
+      await chrome.storage.local.remove(TOKEN_STORAGE_KEY);
+    } else {
+      await chrome.storage.local.set({ [TOKEN_STORAGE_KEY]: clean });
+    }
+  } catch (_) {}
+  return clean;
+}
 
 // In-memory cache mirrored to chrome.storage.session so captured streams survive MV3 worker sleep
 const tabStreams = new Map();
@@ -239,17 +261,27 @@ chrome.runtime.onInstalled.addListener(createContextMenus);
 chrome.runtime.onStartup.addListener(createContextMenus);
 
 async function pingDesktopApp() {
+  const token = await getStoredAuthToken();
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 700);
+  const timer = setTimeout(() => controller.abort(), 750);
   try {
-    const resp = await fetch(`${BRIDGE_BASE}/ping`, { signal: controller.signal });
+    const headers = {};
+    if (token) headers['X-VeloGrab-Token'] = token;
+    const resp = await fetch(`${BRIDGE_BASE}/ping`, {
+      headers,
+      signal: controller.signal
+    });
     clearTimeout(timer);
-    if (!resp.ok) return { running: false };
+    if (!resp.ok) return { running: false, authenticated: false };
     const data = await resp.json();
-    return { running: true, version: data.version || '1.0.0' };
+    return {
+      running: true,
+      version: data.version || '1.0.0',
+      authenticated: data.authenticated === true
+    };
   } catch (_) {
     clearTimeout(timer);
-    return { running: false };
+    return { running: false, authenticated: false };
   }
 }
 
@@ -326,12 +358,15 @@ async function sendUrlToDesktop(rawUrl, tabId, opts = {}) {
   if (opts.title) payload.title = opts.title;
 
   // 1. Try instant local HTTP bridge if VeloGrab Desktop is already open
+  const token = await getStoredAuthToken();
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 850);
+  const timer = setTimeout(() => controller.abort(), 900);
   try {
+    const headers = { 'Content-Type': 'application/json' };
+    if (token) headers['X-VeloGrab-Token'] = token;
     const resp = await fetch(`${BRIDGE_BASE}/extract`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers,
       body: JSON.stringify(payload),
       signal: controller.signal
     });
@@ -339,6 +374,31 @@ async function sendUrlToDesktop(rawUrl, tabId, opts = {}) {
     if (resp.ok) {
       await flashBadge('OK', '#10B981', tabId);
       return { ok: true, mode: 'bridge' };
+    }
+    if (resp.status === 401) {
+      await flashBadge('KEY', '#F59E0B', tabId);
+      return {
+        ok: false,
+        mode: 'unauthorized',
+        error: 'Auth token required. Copy your token from VeloGrab Desktop → Settings and paste it in the extension.'
+      };
+    }
+    if (resp.status === 429) {
+      await flashBadge('WAIT', '#F59E0B', tabId);
+      return {
+        ok: false,
+        mode: 'rate_limited',
+        error: 'Rate limit exceeded. Please wait a second and try again.'
+      };
+    }
+    if (resp.status === 400 || resp.status === 403 || resp.status === 413) {
+      const errData = await resp.json().catch(() => ({}));
+      await flashBadge('ERR', '#F43F5E', tabId);
+      return {
+        ok: false,
+        mode: 'rejected',
+        error: errData.error || `Request rejected (HTTP ${resp.status}).`
+      };
     }
   } catch (_) {
     clearTimeout(timer);
@@ -402,6 +462,17 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   }
   if (msg?.type === 'CLEAR_TAB_STREAMS') {
     clearTabStreams(msg.tabId).then(() => sendResponse({ ok: true }));
+    return true;
+  }
+  if (msg?.type === 'GET_AUTH_TOKEN') {
+    getStoredAuthToken().then((token) => sendResponse({ token }));
+    return true;
+  }
+  if (msg?.type === 'SET_AUTH_TOKEN') {
+    setStoredAuthToken(msg.token).then(async () => {
+      const status = await pingDesktopApp();
+      sendResponse({ ok: true, status });
+    });
     return true;
   }
   return false;

@@ -1,5 +1,10 @@
 const statusPill = document.getElementById('statusPill');
 const statusText = document.getElementById('statusText');
+const tokenToggleBtn = document.getElementById('tokenToggleBtn');
+const tokenCard = document.getElementById('tokenCard');
+const tokenInput = document.getElementById('tokenInput');
+const saveTokenBtn = document.getElementById('saveTokenBtn');
+const tokenFeedback = document.getElementById('tokenFeedback');
 const platformBadge = document.getElementById('platformBadge');
 const pageTitle = document.getElementById('pageTitle');
 const urlInput = document.getElementById('urlInput');
@@ -45,16 +50,66 @@ function showFeedback(text, isError = false) {
   feedback.className = `feedback ${isError ? 'error' : 'success'}`;
 }
 
-async function refreshDesktopStatus() {
-  const res = await chrome.runtime.sendMessage({ type: 'PING_DESKTOP' });
+function showTokenFeedback(text, isError = false) {
+  tokenFeedback.textContent = text;
+  tokenFeedback.className = `feedback ${isError ? 'error' : 'success'}`;
+}
+
+function applyDesktopStatus(res) {
   if (res && res.running) {
-    statusPill.className = 'status-pill online';
-    statusText.textContent = `Connected v${res.version}`;
+    if (res.authenticated) {
+      statusPill.className = 'status-pill online';
+      statusText.textContent = `Verified v${res.version}`;
+      tokenCard.classList.add('hidden');
+    } else {
+      statusPill.className = 'status-pill autolaunch';
+      statusText.textContent = 'Pair Token';
+      tokenCard.classList.remove('hidden');
+    }
   } else {
     statusPill.className = 'status-pill autolaunch';
     statusText.textContent = 'Auto-Launch Ready';
   }
 }
+
+async function refreshDesktopStatus() {
+  const res = await chrome.runtime.sendMessage({ type: 'PING_DESKTOP' });
+  applyDesktopStatus(res);
+}
+
+async function loadStoredTokenIntoInput() {
+  const res = await chrome.runtime.sendMessage({ type: 'GET_AUTH_TOKEN' });
+  if (res && res.token) {
+    tokenInput.value = res.token;
+  }
+}
+
+tokenToggleBtn.addEventListener('click', () => {
+  tokenCard.classList.toggle('hidden');
+  tokenFeedback.classList.add('hidden');
+});
+
+saveTokenBtn.addEventListener('click', async () => {
+  const val = tokenInput.value.trim();
+  if (val.length < 16) {
+    showTokenFeedback('Paste the full token from VeloGrab Desktop Settings.', true);
+    return;
+  }
+  saveTokenBtn.disabled = true;
+  saveTokenBtn.textContent = '...';
+  const res = await chrome.runtime.sendMessage({ type: 'SET_AUTH_TOKEN', token: val });
+  saveTokenBtn.disabled = false;
+  saveTokenBtn.textContent = 'Pair';
+
+  if (res?.status?.running && res?.status?.authenticated) {
+    applyDesktopStatus(res.status);
+    showFeedback('Paired securely with VeloGrab Desktop ✓');
+  } else if (res?.status?.running) {
+    showTokenFeedback('Token rejected (401). Copy the latest token from Desktop Settings.', true);
+  } else {
+    showTokenFeedback('Token saved! Open VeloGrab Desktop to verify connection.');
+  }
+});
 
 async function loadCapturedStreams(tabId) {
   capturedUrlsSet.clear();
@@ -207,6 +262,9 @@ async function triggerSend(targetUrl, opts = {}) {
     }, 2200);
   } else {
     sendBtnLabel.textContent = 'Send Page to VeloGrab Desktop';
+    if (res?.mode === 'unauthorized') {
+      tokenCard.classList.remove('hidden');
+    }
     showFeedback(res?.error || 'Could not reach VeloGrab Desktop.', true);
   }
 }
@@ -220,6 +278,7 @@ clearStreamsBtn.addEventListener('click', async () => {
 });
 
 async function init() {
+  await loadStoredTokenIntoInput();
   refreshDesktopStatus();
 
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });

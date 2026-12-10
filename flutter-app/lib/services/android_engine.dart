@@ -484,6 +484,12 @@ class AndroidMediaEngine implements MediaEngine {
   }
 
   @override
+  Future<String> getDesktopBridgeToken() async => '';
+
+  @override
+  Future<String> regenerateDesktopBridgeToken() async => '';
+
+  @override
   void dispose() {
     _eventSub?.cancel();
     _progressController.close();

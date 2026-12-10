@@ -19,11 +19,34 @@
           <div class="brand-sub">HD Stream Capture</div>
         </div>
       </div>
-      <div id="statusPill" class="status-pill checking">
-        <span class="dot"></span>
-        <span id="statusText">Checking...</span>
+      <div class="header-actions">
+        <div id="statusPill" class="status-pill checking">
+          <span class="dot"></span>
+          <span id="statusText">Checking...</span>
+        </div>
+        <button id="tokenToggleBtn" class="icon-btn" title="Configure Desktop Bridge Auth Token">🔑</button>
       </div>
     </header>
+
+    <section id="tokenCard" class="card token-card hidden">
+      <div class="section-header">
+        <span class="section-label no-margin">Desktop Bridge Auth Token</span>
+      </div>
+      <div class="section-hint">
+        Copy the secret token from <strong>VeloGrab Desktop → Settings → Browser Extension Bridge Security</strong> and paste it once below.
+      </div>
+      <div class="token-row">
+        <input
+          id="tokenInput"
+          type="password"
+          class="url-input token-input"
+          placeholder="Paste 64-character X-VeloGrab-Token..."
+          spellcheck="false"
+        />
+        <button id="saveTokenBtn" class="mini-btn grab">Pair</button>
+      </div>
+      <div id="tokenFeedback" class="feedback hidden"></div>
+    </section>
 
     <section class="card">
       <div class="card-top">

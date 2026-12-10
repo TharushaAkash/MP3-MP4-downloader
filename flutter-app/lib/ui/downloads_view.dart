@@ -754,6 +754,34 @@ class _DownloadTaskCard extends StatelessWidget {
                           value: task.ext.toUpperCase(),
                           valueColor: task.isMp3 ? AppTheme.secondary : AppTheme.cyan,
                         ),
+                        if (task.status == DownloadStatus.completed && task.isVerified)
+                          InkWell(
+                            onTap: () => _showSha256Dialog(context, task, controller),
+                            borderRadius: BorderRadius.circular(8),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3.5),
+                              decoration: BoxDecoration(
+                                color: AppTheme.emerald.withValues(alpha: 0.14),
+                                borderRadius: BorderRadius.circular(8),
+                                border: Border.all(color: AppTheme.emerald.withValues(alpha: 0.42)),
+                              ),
+                              child: const Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(Icons.verified_rounded, size: 12.5, color: AppTheme.emerald),
+                                  SizedBox(width: 4),
+                                  Text(
+                                    'Verified',
+                                    style: TextStyle(
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w800,
+                                      color: AppTheme.emerald,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
                       ],
                     ),
                   ],
@@ -974,6 +1002,188 @@ class _DownloadTaskCard extends StatelessWidget {
       ),
     );
   }
+}
+
+Future<void> _showSha256Dialog(
+  BuildContext context,
+  DownloadTask task,
+  AppController controller,
+) async {
+  bool checking = false;
+  String? liveCheckMsg;
+  bool? liveCheckOk;
+
+  await showDialog<void>(
+    context: context,
+    builder: (ctx) => StatefulBuilder(
+      builder: (ctx, setState) {
+        final hash = task.sha256 ?? '';
+        return Dialog(
+          backgroundColor: Colors.transparent,
+          insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 430),
+            child: GlassCard(
+              padding: const EdgeInsets.all(20),
+              radius: 24,
+              borderColor: AppTheme.emerald.withValues(alpha: 0.45),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Container(
+                        width: 36,
+                        height: 36,
+                        decoration: BoxDecoration(
+                          color: AppTheme.emerald.withValues(alpha: 0.18),
+                          borderRadius: BorderRadius.circular(11),
+                          border: Border.all(color: AppTheme.emerald.withValues(alpha: 0.45)),
+                        ),
+                        child: const Icon(Icons.verified_rounded, size: 20, color: AppTheme.emerald),
+                      ),
+                      const SizedBox(width: 11),
+                      const Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'SHA-256 Verified',
+                              style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
+                            ),
+                            Text(
+                              'Cryptographic file integrity digest',
+                              style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondary),
+                            ),
+                          ],
+                        ),
+                      ),
+                      IconButton(
+                        onPressed: () => Navigator.of(ctx).pop(),
+                        icon: const Icon(Icons.close_rounded, color: AppTheme.textSecondary),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 14),
+                  Text(
+                    task.title,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
+                  ),
+                  const SizedBox(height: 10),
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF070C1A),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: Colors.white.withValues(alpha: 0.10)),
+                    ),
+                    child: SelectableText(
+                      hash,
+                      style: const TextStyle(
+                        fontSize: 11.5,
+                        fontFamily: 'monospace',
+                        color: AppTheme.emerald,
+                        height: 1.4,
+                      ),
+                    ),
+                  ),
+                  if (liveCheckMsg != null) ...[
+                    const SizedBox(height: 10),
+                    Row(
+                      children: [
+                        Icon(
+                          liveCheckOk == true ? Icons.check_circle_rounded : Icons.warning_amber_rounded,
+                          size: 16,
+                          color: liveCheckOk == true ? AppTheme.emerald : AppTheme.rose,
+                        ),
+                        const SizedBox(width: 7),
+                        Expanded(
+                          child: Text(
+                            liveCheckMsg!,
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w700,
+                              color: liveCheckOk == true ? AppTheme.emerald : AppTheme.rose,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                  const SizedBox(height: 15),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          onPressed: () {
+                            Clipboard.setData(ClipboardData(text: hash));
+                            ScaffoldMessenger.of(ctx).showSnackBar(
+                              const SnackBar(
+                                content: Text('SHA-256 hash copied'),
+                                behavior: SnackBarBehavior.floating,
+                                duration: Duration(seconds: 2),
+                              ),
+                            );
+                          },
+                          icon: const Icon(Icons.copy_rounded, size: 16),
+                          label: const Text('Copy Hash'),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: FilledButton.icon(
+                          onPressed: checking
+                              ? null
+                              : () async {
+                                  setState(() {
+                                    checking = true;
+                                    liveCheckMsg = null;
+                                  });
+                                  final ok = await controller.reverifyTaskSha256(task.id);
+                                  if (!ctx.mounted) return;
+                                  setState(() {
+                                    checking = false;
+                                    liveCheckOk = ok == true;
+                                    if (ok == true) {
+                                      liveCheckMsg = 'File intact — disk hash matches SHA-256 ✓';
+                                    } else if (ok == false) {
+                                      liveCheckMsg = 'Hash mismatch — file was modified on disk!';
+                                    } else {
+                                      liveCheckMsg = 'File no longer found at saved location.';
+                                    }
+                                  });
+                                },
+                          style: FilledButton.styleFrom(
+                            backgroundColor: AppTheme.emerald,
+                            foregroundColor: const Color(0xFF050814),
+                          ),
+                          icon: checking
+                              ? const SizedBox(
+                                  width: 14,
+                                  height: 14,
+                                  child: CircularProgressIndicator(strokeWidth: 2, color: Colors.black),
+                                )
+                              : const Icon(Icons.verified_user_rounded, size: 16),
+                          label: Text(
+                            checking ? 'Checking...' : 'Re-Verify',
+                            style: const TextStyle(fontWeight: FontWeight.w800),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
+    ),
+  );
 }
 
 class _DataStatPill extends StatelessWidget {

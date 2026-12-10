@@ -71,6 +71,10 @@ abstract class MediaEngine {
 
   Future<bool> authenticateBiometric({String reason = 'Verify to unlock Private Vault'});
 
+  Future<String> getDesktopBridgeToken();
+
+  Future<String> regenerateDesktopBridgeToken();
+
   void dispose();
 }
 

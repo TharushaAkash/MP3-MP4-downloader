@@ -785,6 +785,17 @@ class DesktopMediaEngine implements MediaEngine {
   Future<bool> authenticateBiometric({String reason = 'Verify to unlock Private Vault'}) async => false;
 
   @override
+  Future<String> getDesktopBridgeToken() async {
+    if (_bridge.authToken.isNotEmpty) return _bridge.authToken;
+    return DesktopBridge.loadOrCreateAuthToken();
+  }
+
+  @override
+  Future<String> regenerateDesktopBridgeToken() async {
+    return _bridge.regenerateAuthToken();
+  }
+
+  @override
   void dispose() {
     _bridge.stop();
     _activeExtractProc?.kill(ProcessSignal.sigkill);

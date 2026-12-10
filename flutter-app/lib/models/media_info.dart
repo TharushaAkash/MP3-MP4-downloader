@@ -265,6 +265,7 @@ class DownloadTask {
   String statusLine;
   String? filePath;
   int fileSize;
+  String? sha256;
   String? error;
   final DateTime createdAt;
 
@@ -298,9 +299,12 @@ class DownloadTask {
     this.statusLine = 'Starting...',
     this.filePath,
     this.fileSize = 0,
+    this.sha256,
     this.error,
     DateTime? createdAt,
   }) : createdAt = createdAt ?? DateTime.now();
+
+  bool get isVerified => sha256 != null && sha256!.length == 64;
 
   bool get isScheduled =>
       status == DownloadStatus.queued &&
@@ -352,6 +356,7 @@ class DownloadTask {
         'totalSizeText': totalSizeText,
         'filePath': filePath,
         'fileSize': fileSize,
+        'sha256': sha256,
         'error': error,
         'createdAt': createdAt.toIso8601String(),
       };
@@ -403,6 +408,7 @@ class DownloadTask {
       totalSizeText: json['totalSizeText'] as String? ?? '',
       filePath: json['filePath'] as String?,
       fileSize: (json['fileSize'] as num?)?.toInt() ?? 0,
+      sha256: json['sha256'] as String?,
       error: json['error'] as String?,
       createdAt: DateTime.tryParse(json['createdAt'] as String? ?? '') ?? DateTime.now(),
     );

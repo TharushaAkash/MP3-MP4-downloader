@@ -6,6 +6,7 @@ import 'package:media_downloader/models/watchlist_item.dart';
 import 'package:media_downloader/services/desktop_bridge.dart';
 import 'package:media_downloader/services/format_parser.dart';
 import 'package:media_downloader/services/lan_beam_server.dart';
+import 'package:media_downloader/services/sha256_hasher.dart';
 import 'package:media_downloader/services/smart_web_extractor.dart';
 import 'package:media_downloader/services/update_checker.dart';
 import 'package:media_downloader/state/app_controller.dart';
@@ -365,5 +366,75 @@ Network Destination        Netmask          Gateway       Interface  Metric
     expect(restored.status, DownloadStatus.queued);
     expect(restored.isScheduled, isTrue);
     expect(restored.scheduledAt?.millisecondsSinceEpoch, futureTime.millisecondsSinceEpoch);
+  });
+
+  test('Sha256Hasher matches official NIST vectors and hashes files in Isolate', () async {
+    expect(
+      Sha256Hasher.hashBytes(utf8.encode('')),
+      'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855',
+    );
+    expect(
+      Sha256Hasher.hashBytes(utf8.encode('abc')),
+      'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad',
+    );
+
+    final tmpDir = await Directory.systemTemp.createTemp('velograb_sha_test_');
+    final tmpFile = File('${tmpDir.path}${Platform.pathSeparator}check.bin');
+    await tmpFile.writeAsBytes(utf8.encode('abc'));
+    try {
+      final digest = await Sha256Hasher.hashFileAsync(tmpFile.path);
+      expect(digest, 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad');
+
+      final verifiedTask = DownloadTask(
+        id: 'v1',
+        url: 'https://youtu.be/abc',
+        title: 'Verified File',
+        thumbnail: null,
+        platform: 'YouTube',
+        formatLabel: '1080p MP4',
+        ext: 'mp4',
+        status: DownloadStatus.completed,
+        sha256: digest,
+      );
+      expect(verifiedTask.isVerified, isTrue);
+      expect(DownloadTask.fromJson(verifiedTask.toJson()).sha256, digest);
+    } finally {
+      await tmpDir.delete(recursive: true);
+    }
+  });
+
+  test('DesktopBridge enforces strict extension Origin, public URLs, token auth & rate limiting', () {
+    expect(
+      DesktopBridge.isAllowedExtensionOrigin('chrome-extension://${DesktopBridge.officialExtensionId}'),
+      isTrue,
+    );
+    expect(DesktopBridge.isAllowedExtensionOrigin('https://evil.com'), isFalse);
+    expect(DesktopBridge.isAllowedExtensionOrigin('chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'), isFalse);
+    expect(DesktopBridge.isAllowedExtensionOrigin(null), isFalse);
+
+    expect(DesktopBridge.validatePublicMediaUrl('https://www.youtube.com/watch?v=abc123'), isNotNull);
+    expect(DesktopBridge.validatePublicMediaUrl('http://127.0.0.1:47391/extract'), isNull);
+    expect(DesktopBridge.validatePublicMediaUrl('http://localhost:8080/test'), isNull);
+    expect(DesktopBridge.validatePublicMediaUrl('http://192.168.1.1/admin'), isNull);
+    expect(DesktopBridge.validatePublicMediaUrl('http://10.0.0.5/internal'), isNull);
+    expect(DesktopBridge.validatePublicMediaUrl('http://169.254.169.254/latest/meta-data'), isNull);
+    expect(DesktopBridge.validatePublicMediaUrl('http://[::1]/secret'), isNull);
+    expect(DesktopBridge.validatePublicMediaUrl('file:///C:/Windows/win.ini'), isNull);
+    expect(DesktopBridge.validatePublicMediaUrl('javascript:alert(1)'), isNull);
+
+    final tok = DesktopBridge.generateSecureToken();
+    expect(tok.length, 64);
+    expect(DesktopBridge.constantTimeEquals(tok, tok), isTrue);
+    expect(DesktopBridge.constantTimeEquals(tok, '${tok.substring(0, 63)}0' == tok ? '${tok.substring(0, 63)}1' : '${tok.substring(0, 63)}0'), isFalse);
+
+    final bridge = DesktopBridge();
+    final t0 = DateTime(2026, 12, 10, 12, 0, 0);
+    expect(bridge.checkRateLimit(now: t0), isNull);
+    expect(bridge.checkRateLimit(now: t0.add(const Duration(milliseconds: 400))), isNotNull); // >1 req/sec blocked
+    for (int i = 1; i < DesktopBridge.maxRequestsPerMinute; i++) {
+      expect(bridge.checkRateLimit(now: t0.add(Duration(seconds: i * 2))), isNull);
+    }
+    // 16th request within 60s must be rate-limited
+    expect(bridge.checkRateLimit(now: t0.add(const Duration(seconds: 40))), isNotNull);
   });
 }

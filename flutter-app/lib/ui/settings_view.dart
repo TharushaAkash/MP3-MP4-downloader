@@ -1,6 +1,8 @@
 import 'dart:io';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import '../services/desktop_bridge.dart';
 import '../services/format_parser.dart';
 import '../state/app_controller.dart';
 import 'app_theme.dart';
@@ -612,6 +614,10 @@ class SettingsView extends StatelessWidget {
             const SizedBox(height: 14),
 
             // Instagram & Social Login Cookies Card
+            if (!Platform.isAndroid && !Platform.isIOS) ...[
+              _BridgeSecurityCard(controller: controller),
+              const SizedBox(height: 14),
+            ],
             GlassCard(
               padding: const EdgeInsets.all(18),
               radius: 22,
@@ -1026,6 +1032,180 @@ class SettingsView extends StatelessWidget {
             ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+class _BridgeSecurityCard extends StatefulWidget {
+  final AppController controller;
+
+  const _BridgeSecurityCard({required this.controller});
+
+  @override
+  State<_BridgeSecurityCard> createState() => _BridgeSecurityCardState();
+}
+
+class _BridgeSecurityCardState extends State<_BridgeSecurityCard> {
+  bool _revealed = false;
+  bool _regenerating = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final token = widget.controller.desktopBridgeToken;
+    final masked = token.length > 12
+        ? '${token.substring(0, 6)}••••••••••••••••••••••••${token.substring(token.length - 6)}'
+        : '••••••••••••••••';
+
+    return GlassCard(
+      padding: const EdgeInsets.all(18),
+      radius: 22,
+      borderColor: AppTheme.emerald.withValues(alpha: 0.30),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Icon(Icons.extension_rounded, size: 19, color: AppTheme.emerald),
+              const SizedBox(width: 9),
+              const Expanded(
+                child: Text(
+                  'Browser Extension Bridge Security',
+                  style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w800),
+                ),
+              ),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3.5),
+                decoration: BoxDecoration(
+                  color: AppTheme.emerald.withValues(alpha: 0.14),
+                  borderRadius: BorderRadius.circular(99),
+                  border: Border.all(color: AppTheme.emerald.withValues(alpha: 0.40)),
+                ),
+                child: const Text(
+                  'Token Protected',
+                  style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: AppTheme.emerald),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          const Text(
+            'Localhost bridge (127.0.0.1:47391) enforces strict extension Origin validation, rate limiting, and requires this secret X-VeloGrab-Token.',
+            style: TextStyle(fontSize: 12, color: AppTheme.textSecondary, height: 1.4),
+          ),
+          const SizedBox(height: 10),
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            decoration: BoxDecoration(
+              color: const Color(0xFF070C1A),
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: Colors.white.withValues(alpha: 0.10)),
+            ),
+            child: Row(
+              children: [
+                Expanded(
+                  child: SelectableText(
+                    token.isEmpty ? 'Initializing...' : (_revealed ? token : masked),
+                    style: const TextStyle(
+                      fontSize: 12,
+                      fontFamily: 'monospace',
+                      color: AppTheme.cyan,
+                    ),
+                  ),
+                ),
+                IconButton(
+                  tooltip: _revealed ? 'Hide token' : 'Reveal token',
+                  onPressed: () => setState(() => _revealed = !_revealed),
+                  icon: Icon(
+                    _revealed ? Icons.visibility_off_outlined : Icons.visibility_outlined,
+                    size: 18,
+                    color: AppTheme.textSecondary,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 7),
+          const Text(
+            'Official Extension ID: ${DesktopBridge.officialExtensionId}',
+            style: TextStyle(fontSize: 11, fontFamily: 'monospace', color: AppTheme.textSecondary),
+          ),
+          const SizedBox(height: 12),
+          Wrap(
+            spacing: 10,
+            runSpacing: 8,
+            children: [
+              FilledButton.icon(
+                onPressed: token.isEmpty
+                    ? null
+                    : () {
+                        Clipboard.setData(ClipboardData(text: token));
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(
+                            behavior: SnackBarBehavior.floating,
+                            content: Text('Auth token copied — paste it into the VeloGrab Chrome Extension!'),
+                          ),
+                        );
+                      },
+                style: FilledButton.styleFrom(
+                  backgroundColor: AppTheme.emerald,
+                  foregroundColor: const Color(0xFF050814),
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                ),
+                icon: const Icon(Icons.copy_rounded, size: 16),
+                label: const Text('Copy Token', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 12.5)),
+              ),
+              OutlinedButton.icon(
+                onPressed: _regenerating
+                    ? null
+                    : () async {
+                        final confirm = await showDialog<bool>(
+                          context: context,
+                          builder: (ctx) => AlertDialog(
+                            backgroundColor: AppTheme.surface,
+                            title: const Text('Regenerate Auth Token?'),
+                            content: const Text(
+                              'This immediately revokes the current token. You will need to paste the new token into your Chrome Extension once.',
+                            ),
+                            actions: [
+                              TextButton(
+                                onPressed: () => Navigator.of(ctx).pop(false),
+                                child: const Text('Cancel'),
+                              ),
+                              FilledButton(
+                                onPressed: () => Navigator.of(ctx).pop(true),
+                                child: const Text('Revoke & Regenerate'),
+                              ),
+                            ],
+                          ),
+                        );
+                        if (confirm != true || !context.mounted) return;
+                        setState(() => _regenerating = true);
+                        await widget.controller.regenerateDesktopBridgeToken();
+                        if (!context.mounted) return;
+                        setState(() => _regenerating = false);
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(
+                            behavior: SnackBarBehavior.floating,
+                            content: Text('New token generated! Copy and paste it into your browser extension.'),
+                          ),
+                        );
+                      },
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: AppTheme.amber,
+                  side: BorderSide(color: AppTheme.amber.withValues(alpha: 0.45)),
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                ),
+                icon: const Icon(Icons.autorenew_rounded, size: 16),
+                label: Text(
+                  _regenerating ? 'Rotating...' : 'Revoke & Regenerate',
+                  style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12.5),
+                ),
+              ),
+            ],
+          ),
+        ],
       ),
     );
   }
