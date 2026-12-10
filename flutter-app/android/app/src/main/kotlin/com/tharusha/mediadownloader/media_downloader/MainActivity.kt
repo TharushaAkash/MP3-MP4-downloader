@@ -14,7 +14,6 @@ import android.os.Build
 import android.os.Environment
 import android.os.Handler
 import android.os.Looper
-import com.google.zxing.integration.android.IntentIntegrator
 import com.yausername.aria2c.Aria2c
 import com.yausername.ffmpeg.FFmpeg
 import com.yausername.youtubedl_android.YoutubeDL
@@ -199,8 +198,12 @@ class MainActivity : FlutterActivity() {
         if (requestCode == REQ_QR_SCAN) {
             val cb = pendingQrResult
             pendingQrResult = null
-            val scanResult = IntentIntegrator.parseActivityResult(resultCode, data)
-            cb?.success(scanResult?.contents)
+            if (resultCode == Activity.RESULT_OK) {
+                val scanned = data?.getStringExtra(QrScannerActivity.EXTRA_QR_RESULT)
+                cb?.success(scanned)
+            } else {
+                cb?.success(null)
+            }
             return
         }
         super.onActivityResult(requestCode, resultCode, data)
@@ -342,13 +345,9 @@ class MainActivity : FlutterActivity() {
                     "scanQrCode" -> {
                         pendingQrResult = result
                         try {
-                            val integrator = IntentIntegrator(this)
-                            integrator.setDesiredBarcodeFormats(IntentIntegrator.QR_CODE)
-                            integrator.setPrompt("Point camera at VeloGrab Desktop QR code")
-                            integrator.setBeepEnabled(true)
-                            integrator.setOrientationLocked(false)
-                            integrator.setRequestCode(REQ_QR_SCAN)
-                            integrator.initiateScan()
+                            val intent = Intent(this, QrScannerActivity::class.java)
+                            @Suppress("DEPRECATION")
+                            startActivityForResult(intent, REQ_QR_SCAN)
                         } catch (e: Throwable) {
                             pendingQrResult = null
                             result.error("QR_SCAN_FAILED", e.message ?: e.toString(), null)
