@@ -59,6 +59,8 @@ abstract class MediaEngine {
 
   Future<bool> hasSocialCookies();
 
+  Future<bool> importSocialCookiesFile(String filePath);
+
   Future<void> clearSocialCookies();
 
   Future<String?> scanQrCode();

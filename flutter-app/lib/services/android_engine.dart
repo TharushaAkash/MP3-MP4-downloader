@@ -429,6 +429,17 @@ class AndroidMediaEngine implements MediaEngine {
   }
 
   @override
+  Future<bool> importSocialCookiesFile(String filePath) async {
+    try {
+      final ok = await _methodChannel.invokeMethod<bool>('importCookiesFile', {'path': filePath}) == true;
+      if (ok) _cache.clear();
+      return ok;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  @override
   Future<void> clearSocialCookies() async {
     try {
       await _methodChannel.invokeMethod('clearCookies');

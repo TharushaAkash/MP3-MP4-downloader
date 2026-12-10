@@ -42,6 +42,7 @@ class AppController extends ChangeNotifier {
   final Map<String, http.Client> _activeBeamClients = {};
   final Map<String, HttpClient> _activePushClients = {};
   Timer? _vaultAutoLockTimer;
+  Timer? _scheduleTimer;
 
   Stream<DownloadTask> get completedStream => _completedController.stream;
 
@@ -111,6 +112,7 @@ class AppController extends ChangeNotifier {
   AppController() {
     _progressSub = _engine.progressStream.listen(_onProgress);
     _sharedSub = _engine.sharedTextStream.listen(_handleIncomingSharedText);
+    _scheduleTimer = Timer.periodic(const Duration(seconds: 15), (_) => _checkScheduledTasks());
   }
 
   static bool isLanBeamUrl(String url) {
@@ -491,6 +493,13 @@ class AppController extends ChangeNotifier {
     return androidCookiesConnected;
   }
 
+  Future<bool> importAndroidCookiesFile(String filePath) async {
+    final ok = await _engine.importSocialCookiesFile(filePath);
+    androidCookiesConnected = ok || await _engine.hasSocialCookies();
+    notifyListeners();
+    return ok;
+  }
+
   Future<void> clearSocialCookies() async {
     await _engine.clearSocialCookies();
     androidCookiesConnected = false;
@@ -813,6 +822,7 @@ class AppController extends ChangeNotifier {
     MediaFormat format, {
     String? overrideOutputDir,
     bool isPrivate = false,
+    DateTime? scheduledAt,
   }) async {
     final dir = (overrideOutputDir != null && overrideOutputDir.trim().isNotEmpty)
         ? overrideOutputDir.trim()
@@ -822,6 +832,8 @@ class AppController extends ChangeNotifier {
     final downloadUrl = (format.directUrl != null && format.directUrl!.isNotEmpty)
         ? format.directUrl!
         : media.url;
+    final effectiveSchedule =
+        (scheduledAt != null && scheduledAt.isAfter(DateTime.now())) ? scheduledAt : null;
 
     final task = DownloadTask(
       id: processId,
@@ -843,9 +855,10 @@ class AppController extends ChangeNotifier {
       referer: media.referer,
       userAgent: media.userAgent,
       isPrivate: isPrivate,
+      scheduledAt: effectiveSchedule,
       status: DownloadStatus.queued,
       progress: 0,
-      statusLine: 'Queued...',
+      statusLine: effectiveSchedule != null ? 'Scheduled' : 'Queued...',
     );
 
     downloads.insert(0, task);
@@ -859,6 +872,7 @@ class AppController extends ChangeNotifier {
     MediaFormat presetFormat, {
     String? overrideOutputDir,
     bool isPrivate = false,
+    DateTime? scheduledAt,
   }) async {
     final pl = currentPlaylist;
     if (pl == null) return 0;
@@ -870,6 +884,8 @@ class AppController extends ChangeNotifier {
         ? overrideOutputDir.trim()
         : effectiveDownloadDir;
     final baseTs = DateTime.now().millisecondsSinceEpoch;
+    final effectiveSchedule =
+        (scheduledAt != null && scheduledAt.isAfter(DateTime.now())) ? scheduledAt : null;
 
     // Insert in reverse so entry #1 appears at the top of Downloads and starts first
     for (int i = chosen.length - 1; i >= 0; i--) {
@@ -894,9 +910,10 @@ class AppController extends ChangeNotifier {
         needsMerge: presetFormat.needsMerge,
         isHls: presetFormat.isHls,
         isPrivate: isPrivate,
+        scheduledAt: effectiveSchedule,
         status: DownloadStatus.queued,
         progress: 0,
-        statusLine: 'Queued...',
+        statusLine: effectiveSchedule != null ? 'Scheduled' : 'Queued...',
       );
       downloads.insert(0, task);
     }
@@ -907,10 +924,44 @@ class AppController extends ChangeNotifier {
     return chosen.length;
   }
 
+  void _checkScheduledTasks() {
+    final now = DateTime.now();
+    bool wokeAny = false;
+    for (final t in downloads) {
+      if (t.status == DownloadStatus.queued &&
+          t.scheduledAt != null &&
+          !t.scheduledAt!.isAfter(now)) {
+        t.scheduledAt = null;
+        t.statusLine = 'Starting scheduled download...';
+        wokeAny = true;
+      }
+    }
+    if (wokeAny) {
+      notifyListeners();
+      unawaited(_saveHistory());
+      _pumpQueue();
+    }
+  }
+
+  Future<void> startScheduledDownloadNow(String taskId) async {
+    final idx = downloads.indexWhere((d) => d.id == taskId);
+    if (idx == -1) return;
+    final task = downloads[idx];
+    task.scheduledAt = null;
+    task.status = DownloadStatus.queued;
+    task.statusLine = 'Queued...';
+    notifyListeners();
+    await _saveHistory();
+    _pumpQueue();
+  }
+
   void _pumpQueue() {
     while (_runningTaskIds.length < maxConcurrentDownloads) {
       final nextIdx = downloads.indexWhere(
-        (t) => t.status == DownloadStatus.queued && !_runningTaskIds.contains(t.id),
+        (t) =>
+            t.status == DownloadStatus.queued &&
+            !t.isScheduled &&
+            !_runningTaskIds.contains(t.id),
       );
       if (nextIdx == -1) break;
       final nextTask = downloads[nextIdx];
@@ -1892,6 +1943,7 @@ class AppController extends ChangeNotifier {
 
   @override
   void dispose() {
+    _scheduleTimer?.cancel();
     _vaultAutoLockTimer?.cancel();
     for (final client in _activeBeamClients.values) {
       try {

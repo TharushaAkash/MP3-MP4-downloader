@@ -36,6 +36,7 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
   String? _customVideoSaveDir;
   String? _detectedClipboardUrl;
   bool _saveToPrivateVault = false;
+  DateTime? _scheduledAt;
   String? _dismissedClipboardUrl;
   bool _savingThumbnail = false;
 
@@ -242,6 +243,7 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
         _urlController.text = c.currentInputUrl;
         _customVideoSaveDir = null;
         _detectedClipboardUrl = null;
+        _scheduledAt = null;
         _saveToPrivateVault = c.autoVaultAdultSites &&
             c.hasVaultPin &&
             AppController.isLikelyPrivateSite(c.currentInputUrl);
@@ -288,6 +290,7 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
       _showErrorDetails = false;
       _showDescription = false;
       _customVideoSaveDir = null;
+      _scheduledAt = null;
       _saveToPrivateVault = autoPrivate;
     });
     await widget.controller.extract(
@@ -342,20 +345,158 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
     setState(() => _saveToPrivateVault = enable);
   }
 
+  String _formatScheduleLabel(DateTime dt) {
+    final now = DateTime.now();
+    final isToday = dt.year == now.year && dt.month == now.month && dt.day == now.day;
+    final tomorrow = now.add(const Duration(days: 1));
+    final isTomorrow = dt.year == tomorrow.year && dt.month == tomorrow.month && dt.day == tomorrow.day;
+    final dayLabel = isToday ? 'Today' : (isTomorrow ? 'Tomorrow' : '${dt.month}/${dt.day}');
+    final hour12 = dt.hour == 0 ? 12 : (dt.hour > 12 ? dt.hour - 12 : dt.hour);
+    final minStr = dt.minute.toString().padLeft(2, '0');
+    final ampm = dt.hour >= 12 ? 'PM' : 'AM';
+    return '$dayLabel $hour12:$minStr $ampm';
+  }
+
+  Future<void> _openSchedulePicker() async {
+    final now = DateTime.now();
+    // Next off-peak 12:05 AM (tonight / tomorrow early morning)
+    var offPeak = DateTime(now.year, now.month, now.day, 0, 5);
+    if (!offPeak.isAfter(now)) {
+      offPeak = offPeak.add(const Duration(days: 1));
+    }
+
+    final choice = await showModalBottomSheet<DateTime?>(
+      context: context,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) {
+        return Padding(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 20),
+          child: GlassCard(
+            padding: const EdgeInsets.all(18),
+            radius: 24,
+            borderColor: AppTheme.amber.withValues(alpha: 0.40),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    const Icon(Icons.schedule_rounded, size: 20, color: AppTheme.amber),
+                    const SizedBox(width: 9),
+                    const Expanded(
+                      child: Text(
+                        'Schedule Download Time',
+                        style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
+                      ),
+                    ),
+                    IconButton(
+                      onPressed: () => Navigator.of(ctx).pop(),
+                      icon: const Icon(Icons.close_rounded, color: AppTheme.textSecondary),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                const Text(
+                  'Choose when VeloGrab should automatically start downloading this item:',
+                  style: TextStyle(fontSize: 12, color: AppTheme.textSecondary),
+                ),
+                const SizedBox(height: 14),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    ActionChip(
+                      avatar: const Icon(Icons.nights_stay_rounded, size: 16, color: AppTheme.amber),
+                      label: Text('Night Off-Peak (${_formatScheduleLabel(offPeak)})'),
+                      onPressed: () => Navigator.of(ctx).pop(offPeak),
+                    ),
+                    ActionChip(
+                      avatar: const Icon(Icons.timer_outlined, size: 16, color: AppTheme.cyan),
+                      label: const Text('In 30 min'),
+                      onPressed: () => Navigator.of(ctx).pop(DateTime.now().add(const Duration(minutes: 30))),
+                    ),
+                    ActionChip(
+                      avatar: const Icon(Icons.timer_outlined, size: 16, color: AppTheme.cyan),
+                      label: const Text('In 1 hour'),
+                      onPressed: () => Navigator.of(ctx).pop(DateTime.now().add(const Duration(hours: 1))),
+                    ),
+                    ActionChip(
+                      avatar: const Icon(Icons.timer_outlined, size: 16, color: AppTheme.cyan),
+                      label: const Text('In 3 hours'),
+                      onPressed: () => Navigator.of(ctx).pop(DateTime.now().add(const Duration(hours: 3))),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 14),
+                Row(
+                  children: [
+                    if (_scheduledAt != null) ...[
+                      Expanded(
+                        child: OutlinedButton(
+                          onPressed: () {
+                            setState(() => _scheduledAt = null);
+                            Navigator.of(ctx).pop();
+                          },
+                          child: const Text('Start Immediately'),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                    ],
+                    Expanded(
+                      child: FilledButton.icon(
+                        onPressed: () async {
+                          final picked = await showTimePicker(
+                            context: ctx,
+                            initialTime: TimeOfDay.fromDateTime(
+                              _scheduledAt ?? DateTime.now().add(const Duration(hours: 1)),
+                            ),
+                          );
+                          if (picked == null || !ctx.mounted) return;
+                          final n = DateTime.now();
+                          var dt = DateTime(n.year, n.month, n.day, picked.hour, picked.minute);
+                          if (!dt.isAfter(n)) {
+                            dt = dt.add(const Duration(days: 1));
+                          }
+                          Navigator.of(ctx).pop(dt);
+                        },
+                        style: FilledButton.styleFrom(
+                          backgroundColor: AppTheme.amber,
+                          foregroundColor: const Color(0xFF050814),
+                        ),
+                        icon: const Icon(Icons.access_time_rounded, size: 17),
+                        label: const Text('Pick Custom Time', style: TextStyle(fontWeight: FontWeight.w800)),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+
+    if (choice != null && mounted) {
+      setState(() => _scheduledAt = choice);
+    }
+  }
+
   Future<void> _startPlaylistBatchDownload() async {
     final preset = _playlistPresets[_selectedPlaylistPresetIndex];
     final count = await widget.controller.startPlaylistDownloads(
       preset,
       overrideOutputDir: _customVideoSaveDir,
       isPrivate: _saveToPrivateVault,
+      scheduledAt: _scheduledAt,
     );
     if (!mounted || count == 0) return;
+    final schedNote = _scheduledAt != null ? ' • Scheduled for ${_formatScheduleLabel(_scheduledAt!)}' : '';
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(
           _saveToPrivateVault
-              ? 'Queued $count item${count > 1 ? 's' : ''} in Private Vault'
-              : 'Queued $count video${count > 1 ? 's' : ''} (${preset.label})',
+              ? 'Queued $count item${count > 1 ? 's' : ''} in Private Vault$schedNote'
+              : 'Queued $count video${count > 1 ? 's' : ''} (${preset.label})$schedNote',
         ),
         behavior: SnackBarBehavior.floating,
         action: SnackBarAction(
@@ -491,14 +632,20 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
       format,
       overrideOutputDir: _customVideoSaveDir,
       isPrivate: _saveToPrivateVault,
+      scheduledAt: _scheduledAt,
     );
     if (!mounted) return;
+    final schedNote = _scheduledAt != null ? ' for ${_formatScheduleLabel(_scheduledAt!)}' : '';
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(
           _saveToPrivateVault
-              ? 'Started download in Private Vault (hidden from normal list)'
-              : 'Started downloading ${format.label}',
+              ? (_scheduledAt != null
+                  ? 'Scheduled in Private Vault$schedNote'
+                  : 'Started download in Private Vault (hidden from normal list)')
+              : (_scheduledAt != null
+                  ? 'Scheduled ${format.label}$schedNote'
+                  : 'Started downloading ${format.label}'),
         ),
         behavior: SnackBarBehavior.floating,
         action: SnackBarAction(
@@ -1357,6 +1504,8 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
               _buildSaveLocationStrip(isPlaylist: true),
               const SizedBox(height: 8),
               _buildPrivateVaultStrip(isPlaylist: true),
+              const SizedBox(height: 8),
+              _buildScheduleStrip(isPlaylist: true),
               const SizedBox(height: 14),
 
               // Select All / Untick All + Download Selected Action Bar
@@ -2162,6 +2311,104 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
     );
   }
 
+  Widget _buildScheduleStrip({required bool isPlaylist}) {
+    final hasSchedule = _scheduledAt != null;
+    return InkWell(
+      onTap: _openSchedulePicker,
+      borderRadius: isPlaylist ? BorderRadius.circular(13) : BorderRadius.zero,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 180),
+        width: double.infinity,
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+        decoration: BoxDecoration(
+          color: hasSchedule
+              ? AppTheme.amber.withValues(alpha: 0.12)
+              : Colors.white.withValues(alpha: 0.025),
+          borderRadius: isPlaylist ? BorderRadius.circular(13) : BorderRadius.zero,
+          border: isPlaylist
+              ? Border.all(
+                  color: hasSchedule
+                      ? AppTheme.amber.withValues(alpha: 0.48)
+                      : Colors.white.withValues(alpha: 0.09),
+                )
+              : Border(
+                  bottom: BorderSide(
+                    color: hasSchedule
+                        ? AppTheme.amber.withValues(alpha: 0.35)
+                        : Colors.white.withValues(alpha: 0.07),
+                  ),
+                ),
+        ),
+        child: Row(
+          children: [
+            Icon(
+              Icons.schedule_rounded,
+              size: 18,
+              color: hasSchedule ? AppTheme.amber : AppTheme.textSecondary,
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    hasSchedule
+                        ? 'Scheduled • ${_formatScheduleLabel(_scheduledAt!)}'
+                        : 'Schedule Download Time',
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w800,
+                      color: hasSchedule ? AppTheme.amber : AppTheme.textPrimary,
+                    ),
+                  ),
+                  const SizedBox(height: 1),
+                  Text(
+                    hasSchedule
+                        ? 'Will auto-start at the scheduled time (you can also Start Now anytime)'
+                        : 'Start immediately, or schedule for off-peak / later',
+                    style: const TextStyle(fontSize: 11, color: AppTheme.textSecondary),
+                  ),
+                ],
+              ),
+            ),
+            if (hasSchedule)
+              IconButton(
+                tooltip: 'Clear schedule',
+                constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+                padding: const EdgeInsets.all(4),
+                onPressed: () => setState(() => _scheduledAt = null),
+                icon: const Icon(Icons.close_rounded, size: 17, color: AppTheme.textSecondary),
+              ),
+            OutlinedButton.icon(
+              onPressed: _openSchedulePicker,
+              style: OutlinedButton.styleFrom(
+                padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
+                side: BorderSide(
+                  color: hasSchedule
+                      ? AppTheme.amber.withValues(alpha: 0.50)
+                      : Colors.white.withValues(alpha: 0.14),
+                ),
+              ),
+              icon: Icon(
+                Icons.access_time_rounded,
+                size: 15,
+                color: hasSchedule ? AppTheme.amber : AppTheme.textPrimary,
+              ),
+              label: Text(
+                hasSchedule ? 'Change' : 'Set Time',
+                style: TextStyle(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w700,
+                  color: hasSchedule ? AppTheme.amber : AppTheme.textPrimary,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _buildFormatsCard(MediaInfo media) {
     final formats = _activeTab == 'Video' ? media.videoFormats : media.audioFormats;
     final looksGenericLowRes = _activeTab == 'Video' &&
@@ -2203,6 +2450,7 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
           ),
           _buildSaveLocationStrip(isPlaylist: false),
           _buildPrivateVaultStrip(isPlaylist: false),
+          _buildScheduleStrip(isPlaylist: false),
           if (looksGenericLowRes)
             Container(
               width: double.infinity,

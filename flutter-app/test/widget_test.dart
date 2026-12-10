@@ -344,4 +344,26 @@ Network Destination        Netmask          Gateway       Interface  Metric
 ''';
     expect(LanBeamServer.parseWindowsDefaultRouteIp(sampleRoute), '10.211.178.121');
   });
+
+  test('DownloadTask preserves future scheduledAt across JSON roundtrip', () {
+    final futureTime = DateTime.now().add(const Duration(hours: 2));
+    final task = DownloadTask(
+      id: 'sched1',
+      url: 'https://www.youtube.com/watch?v=demo',
+      title: 'Night Download',
+      thumbnail: null,
+      platform: 'YouTube',
+      formatLabel: '1080p MP4',
+      ext: 'mp4',
+      status: DownloadStatus.queued,
+      scheduledAt: futureTime,
+    );
+    expect(task.isScheduled, isTrue);
+    expect(task.canPause, isFalse);
+
+    final restored = DownloadTask.fromJson(task.toJson());
+    expect(restored.status, DownloadStatus.queued);
+    expect(restored.isScheduled, isTrue);
+    expect(restored.scheduledAt?.millisecondsSinceEpoch, futureTime.millisecondsSinceEpoch);
+  });
 }

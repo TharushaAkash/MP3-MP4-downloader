@@ -255,6 +255,7 @@ class DownloadTask {
   final String? userAgent;
 
   bool isPrivate;
+  DateTime? scheduledAt;
   DownloadStatus status;
   double progress; // 0.0 to 100.0
   String speed;
@@ -287,6 +288,7 @@ class DownloadTask {
     this.referer,
     this.userAgent,
     this.isPrivate = false,
+    this.scheduledAt,
     this.status = DownloadStatus.downloading,
     this.progress = 0,
     this.speed = '',
@@ -300,6 +302,11 @@ class DownloadTask {
     DateTime? createdAt,
   }) : createdAt = createdAt ?? DateTime.now();
 
+  bool get isScheduled =>
+      status == DownloadStatus.queued &&
+      scheduledAt != null &&
+      scheduledAt!.isAfter(DateTime.now());
+
   bool get isActive =>
       status == DownloadStatus.queued ||
       status == DownloadStatus.downloading ||
@@ -309,6 +316,7 @@ class DownloadTask {
 
   bool get canPause =>
       platform != 'Wi-Fi Beam' &&
+      !isScheduled &&
       (status == DownloadStatus.downloading || status == DownloadStatus.queued);
 
   bool get canResume => status == DownloadStatus.paused && url.isNotEmpty;
@@ -337,6 +345,7 @@ class DownloadTask {
         'referer': referer,
         'userAgent': userAgent,
         'isPrivate': isPrivate,
+        'scheduledAt': scheduledAt?.toIso8601String(),
         'status': status.name,
         'progress': progress,
         'downloadedText': downloadedText,
@@ -354,11 +363,17 @@ class DownloadTask {
       orElse: () => DownloadStatus.completed,
     );
     final selector = json['formatSelector'] as String? ?? 'best';
-    final restoredStatus = (parsedStatus == DownloadStatus.downloading ||
-            parsedStatus == DownloadStatus.processing ||
-            parsedStatus == DownloadStatus.queued)
-        ? (selector.isNotEmpty ? DownloadStatus.paused : DownloadStatus.failed)
-        : parsedStatus;
+    final parsedScheduledAt = DateTime.tryParse(json['scheduledAt'] as String? ?? '');
+    final isFutureScheduled = parsedStatus == DownloadStatus.queued &&
+        parsedScheduledAt != null &&
+        parsedScheduledAt.isAfter(DateTime.now());
+    final restoredStatus = isFutureScheduled
+        ? DownloadStatus.queued
+        : (parsedStatus == DownloadStatus.downloading ||
+                parsedStatus == DownloadStatus.processing ||
+                parsedStatus == DownloadStatus.queued)
+            ? (selector.isNotEmpty ? DownloadStatus.paused : DownloadStatus.failed)
+            : parsedStatus;
 
     return DownloadTask(
       id: json['id'] as String? ?? '',
@@ -380,6 +395,7 @@ class DownloadTask {
       referer: json['referer'] as String?,
       userAgent: json['userAgent'] as String?,
       isPrivate: json['isPrivate'] == true,
+      scheduledAt: isFutureScheduled ? parsedScheduledAt : null,
       status: restoredStatus,
       progress: (json['progress'] as num?)?.toDouble() ??
           (restoredStatus == DownloadStatus.completed ? 100.0 : 0.0),

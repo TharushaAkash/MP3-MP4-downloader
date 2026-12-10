@@ -36,10 +36,11 @@ class CookieLoginActivity : Activity() {
         const val EXTRA_COOKIE_COUNT = "cookie_count"
         const val COOKIES_FILE_NAME = "velograb_cookies.txt"
 
-        // Standard Chrome Mobile UA without "; wv" so Instagram treats it as a normal browser
-        private const val CHROME_MOBILE_UA =
-            "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 " +
-                "(KHTML, like Gecko) Chrome/131.0.6778.200 Mobile Safari/537.36"
+        // Desktop Chrome UA bypasses Instagram's mobile "Open Instagram App" interstitial wall
+        // and serves the clean web login form directly inside WebView.
+        private const val CHROME_DESKTOP_UA =
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
+                "(KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36"
 
         private val COOKIE_DOMAINS = listOf(
             "https://www.instagram.com" to ".instagram.com",
@@ -147,7 +148,11 @@ class CookieLoginActivity : Activity() {
                 javaScriptEnabled = true
                 domStorageEnabled = true
                 databaseEnabled = true
-                userAgentString = CHROME_MOBILE_UA
+                userAgentString = CHROME_DESKTOP_UA
+                useWideViewPort = true
+                loadWithOverviewMode = true
+                builtInZoomControls = true
+                displayZoomControls = false
                 javaScriptCanOpenWindowsAutomatically = true
                 setSupportMultipleWindows(false)
                 mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW

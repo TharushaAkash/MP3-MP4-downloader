@@ -494,7 +494,7 @@ class _DownloadTaskCard extends StatelessWidget {
       case DownloadStatus.processing:
         return AppTheme.secondary;
       case DownloadStatus.queued:
-        return AppTheme.cyan;
+        return task.isScheduled ? AppTheme.amber : AppTheme.cyan;
       case DownloadStatus.downloading:
         return AppTheme.primary;
     }
@@ -532,7 +532,7 @@ class _DownloadTaskCard extends StatelessWidget {
       case DownloadStatus.processing:
         return 'Merging';
       case DownloadStatus.queued:
-        return 'Queued';
+        return task.isScheduled ? 'Scheduled' : 'Queued';
       case DownloadStatus.downloading:
         return 'Downloading';
     }
@@ -561,6 +561,19 @@ class _DownloadTaskCard extends StatelessWidget {
       return task.error?.isNotEmpty == true ? task.error! : 'Download failed';
     }
     if (task.status == DownloadStatus.queued) {
+      if (task.isScheduled && task.scheduledAt != null) {
+        final dt = task.scheduledAt!;
+        final now = DateTime.now();
+        final isToday = dt.year == now.year && dt.month == now.month && dt.day == now.day;
+        final hour12 = dt.hour == 0 ? 12 : (dt.hour > 12 ? dt.hour - 12 : dt.hour);
+        final minStr = dt.minute.toString().padLeft(2, '0');
+        final ampm = dt.hour >= 12 ? 'PM' : 'AM';
+        final diff = dt.difference(now);
+        final rem = diff.inHours > 0
+            ? '${diff.inHours}h ${diff.inMinutes % 60}m'
+            : '${diff.inMinutes.clamp(1, 59)}m';
+        return 'Scheduled for ${isToday ? 'Today' : 'Tomorrow'} $hour12:$minStr $ampm • starts in $rem';
+      }
       return 'Waiting in download queue...';
     }
     if (task.status == DownloadStatus.processing) {
@@ -830,6 +843,18 @@ class _DownloadTaskCard extends StatelessWidget {
               Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
+                  // Scheduled -> Start Now + Cancel
+                  if (task.isScheduled) ...[
+                    _ActionChipButton(
+                      icon: Icons.play_arrow_rounded,
+                      label: 'Start Now',
+                      accent: AppTheme.emerald,
+                      filled: true,
+                      onTap: () => controller.startScheduledDownloadNow(task.id),
+                    ),
+                    const SizedBox(width: 7),
+                  ],
+
                   // Active -> Pause + Cancel
                   if (task.canPause) ...[
                     _ActionChipButton(

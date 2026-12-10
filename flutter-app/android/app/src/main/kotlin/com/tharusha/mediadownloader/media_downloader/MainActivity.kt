@@ -345,6 +345,30 @@ class MainActivity : FlutterActivity() {
                         result.success(true)
                     }
 
+                    "importCookiesFile" -> {
+                        val sourcePath = call.argument<String>("path")
+                        if (sourcePath.isNullOrBlank()) {
+                            result.success(false)
+                            return@setMethodCallHandler
+                        }
+                        try {
+                            val src = File(sourcePath)
+                            if (!src.exists() || src.length() < 20L) {
+                                result.success(false)
+                                return@setMethodCallHandler
+                            }
+                            val content = src.readText()
+                            if (!content.contains("\t")) {
+                                result.success(false)
+                                return@setMethodCallHandler
+                            }
+                            getCookiesFile().writeText(content)
+                            result.success(hasSavedCookies())
+                        } catch (_: Throwable) {
+                            result.success(false)
+                        }
+                    }
+
                     "scanQrCode" -> {
                         pendingQrResult = result
                         try {

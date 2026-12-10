@@ -672,7 +672,7 @@ class SettingsView extends StatelessWidget {
                                 content: Text(
                                   ok
                                       ? 'Instagram cookies saved locally! You can now download Reels & posts.'
-                                      : 'No login cookies detected. Log in first, then tap Save & Done.',
+                                      : 'No login cookies detected. Log in first, then tap Save & Done (or import cookies.txt).',
                                 ),
                               ),
                             );
@@ -681,6 +681,33 @@ class SettingsView extends StatelessWidget {
                           label: Text(
                             controller.androidCookiesConnected ? 'Reconnect Instagram' : 'Connect Instagram',
                           ),
+                        ),
+                        OutlinedButton.icon(
+                          onPressed: () async {
+                            final messenger = ScaffoldMessenger.of(context);
+                            final picked = await FilePicker.platform.pickFiles(
+                              dialogTitle: 'Select Netscape cookies.txt file',
+                            );
+                            final path = picked?.files.single.path;
+                            if (path == null || path.trim().isEmpty) return;
+                            final ok = await controller.importAndroidCookiesFile(path);
+                            messenger.showSnackBar(
+                              SnackBar(
+                                behavior: SnackBarBehavior.floating,
+                                content: Text(
+                                  ok
+                                      ? 'cookies.txt imported! Instagram & social HD downloads unlocked.'
+                                      : 'Invalid cookies.txt file. Make sure it is in Netscape format.',
+                                ),
+                              ),
+                            );
+                          },
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: AppTheme.cyan,
+                            side: BorderSide(color: AppTheme.cyan.withValues(alpha: 0.45)),
+                          ),
+                          icon: const Icon(Icons.upload_file_rounded, size: 17),
+                          label: const Text('Import cookies.txt', style: TextStyle(fontWeight: FontWeight.w700)),
                         ),
                         if (controller.androidCookiesConnected)
                           OutlinedButton.icon(

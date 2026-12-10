@@ -763,6 +763,9 @@ class DesktopMediaEngine implements MediaEngine {
       _browserCookies.isNotEmpty || (_cookiesFilePath.isNotEmpty && File(_cookiesFilePath).existsSync());
 
   @override
+  Future<bool> importSocialCookiesFile(String filePath) async => false;
+
+  @override
   Future<void> clearSocialCookies() async {
     _browserCookies = '';
     _cookiesFilePath = '';
