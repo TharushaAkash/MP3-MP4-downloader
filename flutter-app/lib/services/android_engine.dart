@@ -234,18 +234,24 @@ class AndroidMediaEngine implements MediaEngine {
   Future<PlaylistInfo> extractPlaylist(
     String url, {
     bool forceRefresh = false,
+    int? maxItems,
   }) async {
     final trimmed = canonicalPlaylistUrl(url);
-    if (!forceRefresh) {
+    final isBackgroundFeed = maxItems != null && maxItems > 0;
+    if (!forceRefresh && !isBackgroundFeed) {
       final cached = _playlistCache[trimmed];
       if (cached != null && DateTime.now().isBefore(cached.expiresAt)) {
         return cached.info.copyWith(cached: true);
       }
     }
 
-    await cancelExtract();
+    if (!isBackgroundFeed) {
+      await cancelExtract();
+    }
     final processId = 'pl_${DateTime.now().millisecondsSinceEpoch}';
-    _activeExtractId = processId;
+    if (!isBackgroundFeed) {
+      _activeExtractId = processId;
+    }
 
     String? rawJson;
     try {
@@ -253,6 +259,7 @@ class AndroidMediaEngine implements MediaEngine {
           .invokeMethod<String>('extractPlaylist', {
             'url': trimmed,
             'processId': processId,
+            if (isBackgroundFeed) 'maxItems': maxItems,
           })
           .timeout(const Duration(seconds: 60), onTimeout: () async {
             await cancelExtract();

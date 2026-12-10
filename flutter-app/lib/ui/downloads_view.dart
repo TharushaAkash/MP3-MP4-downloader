@@ -1,6 +1,8 @@
 import 'dart:io';
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:path/path.dart' as p;
 import '../models/media_info.dart';
 import '../services/format_parser.dart';
 import '../state/app_controller.dart';
@@ -52,6 +54,20 @@ class _DownloadsViewState extends State<DownloadsView> {
       _viewingVault = false;
       _filter = _DownloadFilter.all;
     });
+  }
+
+  Future<void> _pickAndBeamAnyFile() async {
+    final picked = await FilePicker.platform.pickFiles(
+      dialogTitle: 'Choose a file to beam over Wi-Fi',
+    );
+    final path = picked?.files.single.path;
+    if (path == null || path.trim().isEmpty || !mounted) return;
+    await showLanBeamDialog(
+      context,
+      filePath: path,
+      title: p.basename(path),
+      controller: widget.controller,
+    );
   }
 
   bool _matchesFilter(DownloadTask task, _DownloadFilter filter) {
@@ -211,6 +227,28 @@ class _DownloadsViewState extends State<DownloadsView> {
                           ),
                           label: const Text('Vault', style: TextStyle(fontWeight: FontWeight.w800)),
                         ),
+                        if (!Platform.isAndroid)
+                          OutlinedButton.icon(
+                            onPressed: () => showLanBeamReceiveDialog(context, controller: controller),
+                            style: OutlinedButton.styleFrom(
+                              foregroundColor: AppTheme.emerald,
+                              side: BorderSide(color: AppTheme.emerald.withValues(alpha: 0.45)),
+                              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                            ),
+                            icon: const Icon(Icons.wifi_tethering_rounded, size: 17),
+                            label: const Text('Receive', style: TextStyle(fontWeight: FontWeight.w800)),
+                          )
+                        else
+                          OutlinedButton.icon(
+                            onPressed: _pickAndBeamAnyFile,
+                            style: OutlinedButton.styleFrom(
+                              foregroundColor: AppTheme.cyan,
+                              side: BorderSide(color: AppTheme.cyan.withValues(alpha: 0.45)),
+                              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                            ),
+                            icon: const Icon(Icons.wifi_tethering_rounded, size: 17),
+                            label: const Text('Send to PC', style: TextStyle(fontWeight: FontWeight.w800)),
+                          ),
                         if (!Platform.isAndroid && controller.effectiveDownloadDir.isNotEmpty)
                           OutlinedButton.icon(
                             onPressed: () => controller.openFile(controller.effectiveDownloadDir),
@@ -828,7 +866,7 @@ class _DownloadTaskCard extends StatelessWidget {
                     ),
                   ],
 
-                  // Completed -> Play + Beam + Folder (desktop) + Vault move + Remove
+                  // Completed -> Play (desktop) + Beam (2-way!) + Folder (desktop) + Vault move + Remove
                   if (task.status == DownloadStatus.completed) ...[
                     if (isDesktop && task.filePath != null && task.filePath!.isNotEmpty) ...[
                       _ActionChipButton(
@@ -838,6 +876,8 @@ class _DownloadTaskCard extends StatelessWidget {
                         onTap: () => controller.openFile(task.filePath!),
                       ),
                       const SizedBox(width: 7),
+                    ],
+                    if (task.filePath != null && task.filePath!.isNotEmpty) ...[
                       _ActionChipButton(
                         icon: Icons.wifi_tethering_rounded,
                         label: 'Beam',
@@ -846,9 +886,12 @@ class _DownloadTaskCard extends StatelessWidget {
                           context,
                           filePath: task.filePath!,
                           title: task.title,
+                          controller: controller,
                         ),
                       ),
                       const SizedBox(width: 7),
+                    ],
+                    if (isDesktop && task.filePath != null && task.filePath!.isNotEmpty) ...[
                       _ActionChipButton(
                         icon: Icons.folder_open_rounded,
                         label: 'Folder',

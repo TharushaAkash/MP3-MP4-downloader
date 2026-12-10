@@ -2,6 +2,7 @@ import 'dart:io';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:path/path.dart' as p;
 import 'package:url_launcher/url_launcher.dart';
 import '../models/media_info.dart';
 import '../services/format_parser.dart';
@@ -387,6 +388,29 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
     final scanned = await widget.controller.scanQrAndExtract();
     if (!mounted) return;
     if (scanned == null) return;
+
+    // 2-Way Wi-Fi Beam: scanned a Desktop "Receive from Phone" QR -> pick a file and push!
+    if (AppController.isLanBeamPushUrl(scanned)) {
+      final picked = await FilePicker.platform.pickFiles(
+        dialogTitle: 'Select a file to beam to PC',
+      );
+      final path = picked?.files.single.path;
+      if (path == null || path.trim().isEmpty || !mounted) return;
+      widget.controller.pushFileToLanBeamReceiver(
+        pushUrl: scanned,
+        filePath: path,
+        title: p.basename(path),
+      );
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Beaming file directly to PC over local Wi-Fi...'),
+          behavior: SnackBarBehavior.floating,
+          duration: Duration(seconds: 2),
+        ),
+      );
+      return;
+    }
+
     final isBeam = AppController.isLanBeamUrl(scanned);
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
@@ -399,6 +423,31 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
         duration: const Duration(seconds: 2),
       ),
     );
+  }
+
+  Future<void> _handleFollowInWatchlist(String url, {String? title, String? thumbnail}) async {
+    try {
+      final item = await widget.controller.addToWatchlist(
+        url,
+        fallbackTitle: title,
+        fallbackThumbnail: thumbnail,
+      );
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          behavior: SnackBarBehavior.floating,
+          content: Text('Added "${item.title}" to Watchlist — auto-checks for new uploads!'),
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          behavior: SnackBarBehavior.floating,
+          content: Text('Could not follow: ${e.toString().replaceFirst('Exception: ', '')}'),
+        ),
+      );
+    }
   }
 
   Future<void> _handleSaveThumbnail(MediaInfo media) async {
@@ -1155,6 +1204,34 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
                                 ],
                               ),
                             ),
+                            OutlinedButton.icon(
+                              onPressed: c.refreshingWatchlist
+                                  ? null
+                                  : () => _handleFollowInWatchlist(
+                                        playlist.url,
+                                        title: playlist.title,
+                                        thumbnail: playlist.thumbnail,
+                                      ),
+                              style: OutlinedButton.styleFrom(
+                                foregroundColor: c.isInWatchlist(playlist.url) ? AppTheme.emerald : AppTheme.cyan,
+                                side: BorderSide(
+                                  color: (c.isInWatchlist(playlist.url) ? AppTheme.emerald : AppTheme.cyan)
+                                      .withValues(alpha: 0.45),
+                                ),
+                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                                visualDensity: VisualDensity.compact,
+                              ),
+                              icon: Icon(
+                                c.isInWatchlist(playlist.url)
+                                    ? Icons.bookmark_added_rounded
+                                    : Icons.bookmark_add_outlined,
+                                size: 14,
+                              ),
+                              label: Text(
+                                c.isInWatchlist(playlist.url) ? 'Following' : 'Follow Playlist',
+                                style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w800),
+                              ),
+                            ),
                             if (singleVideoUrl != null)
                               InkWell(
                                 onTap: () => _triggerExtract(singleVideoUrl, false, null, null, true),
@@ -1784,6 +1861,31 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
                               : Icon(Icons.image_outlined, size: 16, color: AppTheme.accentHighlight),
                           label: Text(
                             _savingThumbnail ? 'Saving...' : 'Save Thumbnail',
+                            style: const TextStyle(fontSize: 12),
+                          ),
+                        ),
+                      if (media.platform == 'YouTube' && media.channelUrl.trim().isNotEmpty)
+                        OutlinedButton.icon(
+                          onPressed: widget.controller.refreshingWatchlist
+                              ? null
+                              : () => _handleFollowInWatchlist(
+                                    media.channelUrl,
+                                    title: media.uploader,
+                                    thumbnail: media.thumbnail,
+                                  ),
+                          icon: Icon(
+                            widget.controller.isInWatchlist(media.channelUrl)
+                                ? Icons.bookmark_added_rounded
+                                : Icons.subscriptions_outlined,
+                            size: 16,
+                            color: widget.controller.isInWatchlist(media.channelUrl)
+                                ? AppTheme.emerald
+                                : AppTheme.cyan,
+                          ),
+                          label: Text(
+                            widget.controller.isInWatchlist(media.channelUrl)
+                                ? 'Following'
+                                : 'Follow Creator',
                             style: const TextStyle(fontSize: 12),
                           ),
                         ),

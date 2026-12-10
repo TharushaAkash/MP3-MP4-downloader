@@ -479,6 +479,7 @@ class MainActivity : FlutterActivity() {
                     "extractPlaylist" -> {
                         val url = call.argument<String>("url")
                         val processId = call.argument<String>("processId") ?: "pl_${System.currentTimeMillis()}"
+                        val maxItems = call.argument<Int>("maxItems") ?: 0
                         if (url.isNullOrBlank()) {
                             result.error("INVALID_URL", "URL is required", null)
                             return@setMethodCallHandler
@@ -488,6 +489,9 @@ class MainActivity : FlutterActivity() {
                                 ensureInitialized()
                                 val request = YoutubeDLRequest(url).apply {
                                     addOption("--flat-playlist")
+                                    if (maxItems > 0) {
+                                        addOption("--playlist-end", maxItems.toString())
+                                    }
                                     addOption("--skip-download")
                                     addOption("--no-warnings")
                                     addOption("--socket-timeout", "15")

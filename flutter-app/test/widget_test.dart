@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:media_downloader/models/media_info.dart';
+import 'package:media_downloader/models/watchlist_item.dart';
 import 'package:media_downloader/services/desktop_bridge.dart';
 import 'package:media_downloader/services/format_parser.dart';
 import 'package:media_downloader/services/lan_beam_server.dart';
@@ -297,5 +298,41 @@ void main() {
     expect(formatDataUsage(250 * 1024 * 1024), '250.0 MB');
     expect(formatDataUsage((2.35 * 1024 * 1024 * 1024).round()), '2.35 GB');
     expect(formatDataUsage((1.5 * 1024 * 1024 * 1024 * 1024).round()), '1.50 TB');
+  });
+
+  test('WatchlistItem normalizes YouTube channel/playlist URLs and detects new uploads', () {
+    final ch = WatchlistItem.normalizeSourceUrl('https://www.youtube.com/@mkbhd');
+    expect(ch.kind, 'Channel');
+    expect(ch.normalizedUrl, 'https://www.youtube.com/@mkbhd/videos');
+
+    final pl = WatchlistItem.normalizeSourceUrl('https://www.youtube.com/watch?v=abc&list=PL999');
+    expect(pl.kind, 'Playlist');
+    expect(pl.normalizedUrl, 'https://www.youtube.com/playlist?list=PL999');
+
+    final item = WatchlistItem(
+      id: 'wl1',
+      url: ch.normalizedUrl,
+      title: 'MKBHD',
+      uploader: 'MKBHD',
+      thumbnail: null,
+      kind: 'Channel',
+      seenVideoIds: ['v1', 'v2'],
+      latestVideos: const [
+        WatchlistVideo(id: 'v3', title: 'Brand New Review', url: 'https://youtu.be/v3', thumbnail: null, durationString: '12:00', uploader: 'MKBHD'),
+        WatchlistVideo(id: 'v2', title: 'Old Video', url: 'https://youtu.be/v2', thumbnail: null, durationString: '10:00', uploader: 'MKBHD'),
+      ],
+    );
+    expect(item.newCount, 1);
+    expect(item.newVideos.first.id, 'v3');
+
+    final restored = WatchlistItem.fromJson(item.toJson());
+    expect(restored.newCount, 1);
+    expect(restored.latestVideos.length, 2);
+
+    expect(
+      AppController.isLanBeamPushUrl('http://192.168.1.5:47393/push/abc123?velograb_push=1'),
+      isTrue,
+    );
+    expect(AppController.isLanBeamPushUrl('https://youtu.be/v3'), isFalse);
   });
 }

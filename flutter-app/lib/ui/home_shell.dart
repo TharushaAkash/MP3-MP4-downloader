@@ -9,6 +9,7 @@ import 'app_theme.dart';
 import 'downloader_view.dart';
 import 'downloads_view.dart';
 import 'settings_view.dart';
+import 'watchlist_view.dart';
 
 class HomeShell extends StatefulWidget {
   final AppController controller;
@@ -131,6 +132,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
       listenable: widget.controller,
       builder: (context, _) {
         final activeCount = widget.controller.activeDownloadCount;
+        final watchlistNewCount = widget.controller.totalNewWatchlistCount;
         final hasAppUpdate = widget.controller.appUpdateInfo?.hasUpdate == true;
         final isWide = MediaQuery.of(context).size.width >= 760;
 
@@ -140,6 +142,10 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
             onNavigateToDownloads: () => setState(() => _selectedIndex = 1),
           ),
           DownloadsView(controller: widget.controller),
+          WatchlistView(
+            controller: widget.controller,
+            onNavigateToDownloads: () => setState(() => _selectedIndex = 1),
+          ),
           SettingsView(controller: widget.controller),
           AboutView(controller: widget.controller),
         ];
@@ -232,22 +238,30 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                             ),
                             const SizedBox(height: 6),
                             _SidebarNavItem(
-                              icon: Icons.tune_rounded,
-                              label: 'Settings',
+                              icon: Icons.subscriptions_rounded,
+                              label: 'Watchlist',
+                              badgeCount: watchlistNewCount,
                               selected: _selectedIndex == 2,
                               onTap: () => setState(() => _selectedIndex = 2),
+                            ),
+                            const SizedBox(height: 6),
+                            _SidebarNavItem(
+                              icon: Icons.tune_rounded,
+                              label: 'Settings',
+                              selected: _selectedIndex == 3,
+                              onTap: () => setState(() => _selectedIndex = 3),
                             ),
                             const SizedBox(height: 6),
                             _SidebarNavItem(
                               icon: Icons.info_outline_rounded,
                               label: 'About',
                               badgeCount: hasAppUpdate ? 1 : 0,
-                              selected: _selectedIndex == 3,
-                              onTap: () => setState(() => _selectedIndex = 3),
+                              selected: _selectedIndex == 4,
+                              onTap: () => setState(() => _selectedIndex = 4),
                             ),
                             const Spacer(),
                             InkWell(
-                              onTap: () => setState(() => _selectedIndex = 3),
+                              onTap: () => setState(() => _selectedIndex = 4),
                               borderRadius: BorderRadius.circular(14),
                               child: Container(
                                 padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
@@ -343,10 +357,19 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                         ),
                         Expanded(
                           child: _FloatingNavPill(
-                            icon: Icons.tune_rounded,
-                            label: 'Settings',
+                            icon: Icons.subscriptions_rounded,
+                            label: 'Watch',
+                            badgeCount: watchlistNewCount,
                             selected: _selectedIndex == 2,
                             onTap: () => setState(() => _selectedIndex = 2),
+                          ),
+                        ),
+                        Expanded(
+                          child: _FloatingNavPill(
+                            icon: Icons.tune_rounded,
+                            label: 'Settings',
+                            selected: _selectedIndex == 3,
+                            onTap: () => setState(() => _selectedIndex = 3),
                           ),
                         ),
                         Expanded(
@@ -354,8 +377,8 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                             icon: Icons.info_outline_rounded,
                             label: 'About',
                             badgeCount: hasAppUpdate ? 1 : 0,
-                            selected: _selectedIndex == 3,
-                            onTap: () => setState(() => _selectedIndex = 3),
+                            selected: _selectedIndex == 4,
+                            onTap: () => setState(() => _selectedIndex = 4),
                           ),
                         ),
                       ],

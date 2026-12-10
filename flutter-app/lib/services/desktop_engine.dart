@@ -269,9 +269,11 @@ class DesktopMediaEngine implements MediaEngine {
   Future<PlaylistInfo> extractPlaylist(
     String url, {
     bool forceRefresh = false,
+    int? maxItems,
   }) async {
     final trimmed = canonicalPlaylistUrl(url);
-    if (!forceRefresh) {
+    final isBackgroundFeed = maxItems != null && maxItems > 0;
+    if (!forceRefresh && !isBackgroundFeed) {
       final cached = _playlistCache[trimmed];
       if (cached != null && DateTime.now().isBefore(cached.expiresAt)) {
         return cached.info.copyWith(cached: true);
@@ -283,20 +285,25 @@ class DesktopMediaEngine implements MediaEngine {
       throw Exception('yt-dlp is not installed yet. Click "Auto-Install" in Settings or the top banner.');
     }
 
-    await cancelExtract();
+    if (!isBackgroundFeed) {
+      await cancelExtract();
+    }
 
     final proc = await Process.start(
       _ytDlpPath!,
       [
         ..._commonArgs(noPlaylist: false),
         '--flat-playlist',
+        if (isBackgroundFeed) ...['--playlist-end', '$maxItems'],
         '--skip-download',
         '--no-warnings',
         '-J',
         trimmed,
       ],
     );
-    _activeExtractProc = proc;
+    if (!isBackgroundFeed) {
+      _activeExtractProc = proc;
+    }
 
     final stdoutBuf = StringBuffer();
     final stderrBuf = StringBuffer();

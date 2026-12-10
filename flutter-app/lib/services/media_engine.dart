@@ -19,6 +19,7 @@ abstract class MediaEngine {
   Future<PlaylistInfo> extractPlaylist(
     String url, {
     bool forceRefresh = false,
+    int? maxItems,
   });
 
   Future<void> cancelExtract();

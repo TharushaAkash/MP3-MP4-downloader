@@ -6,8 +6,10 @@ import 'package:http/http.dart' as http;
 import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
 import '../models/media_info.dart';
+import '../models/watchlist_item.dart';
 import '../services/desktop_bridge.dart';
 import '../services/format_parser.dart';
+import '../services/lan_beam_server.dart';
 import '../services/media_engine.dart';
 import '../services/update_checker.dart';
 import '../ui/app_theme.dart';
@@ -28,6 +30,7 @@ class AppController extends ChangeNotifier {
   static const _monthlyBucketKey = 'stats_monthly_bucket_v1';
   static const _wifiBeamBytesKey = 'stats_wifi_beam_bytes_v1';
   static const _totalFilesCountKey = 'stats_total_files_v1';
+  static const _watchlistKey = 'watchlist_items_v1';
 
   final MediaEngine _engine = createMediaEngine();
   final _completedController = StreamController<DownloadTask>.broadcast();
@@ -35,6 +38,7 @@ class AppController extends ChangeNotifier {
   StreamSubscription<String>? _sharedSub;
   final Set<String> _runningTaskIds = {};
   final Map<String, http.Client> _activeBeamClients = {};
+  final Map<String, HttpClient> _activePushClients = {};
 
   Stream<DownloadTask> get completedStream => _completedController.stream;
 
@@ -91,6 +95,13 @@ class AppController extends ChangeNotifier {
 
   final List<DownloadTask> downloads = [];
 
+  // Creator / Playlist Watchlist state
+  final List<WatchlistItem> watchlist = [];
+  bool refreshingWatchlist = false;
+  String? watchlistError;
+
+  int get totalNewWatchlistCount => watchlist.fold(0, (sum, item) => sum + item.newCount);
+
   AppController() {
     _progressSub = _engine.progressStream.listen(_onProgress);
     _sharedSub = _engine.sharedTextStream.listen(_handleIncomingSharedText);
@@ -99,6 +110,11 @@ class AppController extends ChangeNotifier {
   static bool isLanBeamUrl(String url) {
     final uri = Uri.tryParse(url.trim());
     return uri != null && uri.queryParameters['velograb_beam'] == '1';
+  }
+
+  static bool isLanBeamPushUrl(String url) {
+    final uri = Uri.tryParse(url.trim());
+    return uri != null && uri.queryParameters['velograb_push'] == '1';
   }
 
   void _handleIncomingSharedText(String text) {
@@ -162,6 +178,17 @@ class AppController extends ChangeNotifier {
 
     // Silent background check for newer GitHub releases
     unawaited(checkForAppUpdate(silent: true));
+
+    // Silent background check for followed Creators & Playlists (if stale >= 30 mins)
+    if (watchlist.isNotEmpty) {
+      final now = DateTime.now();
+      final needsCheck = watchlist.any(
+        (w) => w.lastCheckedAt == null || now.difference(w.lastCheckedAt!).inMinutes >= 30,
+      );
+      if (needsCheck) {
+        unawaited(checkAllWatchlistUpdates(silent: true));
+      }
+    }
   }
 
   /// Refreshes the Home / Extract tab:
@@ -245,6 +272,16 @@ class AppController extends ChangeNotifier {
           downloads
             ..clear()
             ..addAll(list.whereType<Map>().map((m) => DownloadTask.fromJson(Map<String, dynamic>.from(m))));
+        }
+      }
+
+      final rawWatchlist = prefs.getString(_watchlistKey);
+      if (rawWatchlist != null && rawWatchlist.isNotEmpty) {
+        final list = jsonDecode(rawWatchlist);
+        if (list is List) {
+          watchlist
+            ..clear()
+            ..addAll(list.whereType<Map>().map((m) => WatchlistItem.fromJson(Map<String, dynamic>.from(m))));
         }
       }
 
@@ -1021,9 +1058,14 @@ class AppController extends ChangeNotifier {
       notifyListeners();
     }
     final beamClient = _activeBeamClients.remove(processId);
+    final pushClient = _activePushClients.remove(processId);
     if (beamClient != null) {
       try {
         beamClient.close();
+      } catch (_) {}
+    } else if (pushClient != null) {
+      try {
+        pushClient.close(force: true);
       } catch (_) {}
     } else {
       await _engine.cancelDownload(processId);
@@ -1253,6 +1295,459 @@ class AppController extends ChangeNotifier {
     }
   }
 
+  /// Launches the native Android QR scanner and returns the raw scanned URL (if any).
+  Future<String?> scanQrForRawUrl() async {
+    final scanned = await _engine.scanQrCode();
+    if (scanned == null || scanned.trim().isEmpty) return null;
+    final urlMatch = RegExp(r'https?://\S+', caseSensitive: false).firstMatch(scanned);
+    return urlMatch?.group(0)?.trim();
+  }
+
+  /// Records a file received over Local Wi-Fi Beam (Phone -> PC) into Download Center & stats.
+  Future<void> recordReceivedBeamFile(LanBeamReceivedFile received) async {
+    final extRaw = p.extension(received.fileName).replaceFirst('.', '').toLowerCase();
+    final ext = extRaw.isNotEmpty ? extRaw : 'mp4';
+    final base = p.basenameWithoutExtension(received.fileName);
+    final isAudio = ext == 'mp3' || ext == 'm4a' || ext == 'wav' || ext == 'flac' || ext == 'aac';
+
+    final task = DownloadTask(
+      id: 'beam_rx_${DateTime.now().millisecondsSinceEpoch}',
+      url: received.filePath,
+      title: base.isNotEmpty ? base : received.fileName,
+      thumbnail: null,
+      platform: 'Wi-Fi Beam',
+      formatLabel: 'Received from Phone',
+      ext: ext,
+      resolution: 'Original',
+      outputDir: p.dirname(received.filePath),
+      fileName: base,
+      isMp3: isAudio,
+      status: DownloadStatus.completed,
+      progress: 100.0,
+      filePath: received.filePath,
+      fileSize: received.fileSize,
+      downloadedText: formatFileSize(received.fileSize),
+      totalSizeText: formatFileSize(received.fileSize),
+      statusLine: 'Completed',
+    );
+
+    downloads.insert(0, task);
+    await _recordDataUsage(received.fileSize, isLocalBeam: true, countAsFile: true);
+    await _saveHistory();
+    await _engine.notifyMediaSaved(received.filePath);
+
+    if (!_completedController.isClosed) {
+      _completedController.add(task);
+    }
+    final sizeLabel = received.fileSize > 0 ? ' • ${formatFileSize(received.fileSize)}' : '';
+    unawaited(_engine.showCompletionNotification(
+      title: 'Wi-Fi Beam Received — VeloGrab',
+      body: '${task.title} (${task.ext.toUpperCase()}$sizeLabel)',
+    ));
+  }
+
+  /// Streams a local file from Phone -> PC over local Wi-Fi when scanning a Desktop Receive QR
+  /// (`velograb_push=1`), showing live transfer speed/progress in Download Center.
+  Future<void> pushFileToLanBeamReceiver({
+    required String pushUrl,
+    required String filePath,
+    required String title,
+  }) async {
+    final file = File(filePath);
+    if (!await file.exists()) {
+      throw Exception('File not found on device: $filePath');
+    }
+    final baseUri = Uri.tryParse(pushUrl.trim());
+    if (baseUri == null) {
+      throw Exception('Invalid PC Receive QR link.');
+    }
+
+    final fileName = p.basename(filePath);
+    final fileSize = await file.length();
+    final extRaw = p.extension(fileName).replaceFirst('.', '').toLowerCase();
+    final ext = extRaw.isNotEmpty ? extRaw : 'mp4';
+    final isAudio = ext == 'mp3' || ext == 'm4a' || ext == 'wav' || ext == 'flac' || ext == 'aac';
+
+    final targetUri = baseUri.replace(queryParameters: {
+      ...baseUri.queryParameters,
+      'name': fileName,
+      'size': '$fileSize',
+    });
+
+    final taskId = 'beam_tx_${DateTime.now().millisecondsSinceEpoch}';
+    final task = DownloadTask(
+      id: taskId,
+      url: pushUrl.trim(),
+      title: title.trim().isNotEmpty ? title.trim() : p.basenameWithoutExtension(fileName),
+      thumbnail: null,
+      platform: 'Wi-Fi Beam',
+      formatLabel: 'Beaming to PC',
+      ext: ext,
+      resolution: 'Original',
+      outputDir: p.dirname(filePath),
+      fileName: p.basenameWithoutExtension(fileName),
+      isMp3: isAudio,
+      status: DownloadStatus.downloading,
+      progress: 0,
+      totalSizeText: formatFileSize(fileSize),
+      statusLine: 'Connecting to PC over local Wi-Fi...',
+    );
+
+    downloads.insert(0, task);
+    navigateToDownloadsVersion++;
+    notifyListeners();
+    unawaited(_saveHistory());
+
+    final client = HttpClient()..connectionTimeout = const Duration(seconds: 12);
+    _activePushClients[taskId] = client;
+
+    try {
+      final req = await client.postUrl(targetUri);
+      req.headers
+        ..set(HttpHeaders.contentTypeHeader, 'application/octet-stream')
+        ..set('X-File-Name', Uri.encodeComponent(fileName));
+      req.contentLength = fileSize;
+
+      int sent = 0;
+      final startedAt = DateTime.now();
+      int lastEmitMs = 0;
+
+      await for (final chunk in file.openRead()) {
+        if (task.status == DownloadStatus.cancelled) {
+          throw Exception('Cancelled');
+        }
+        req.add(chunk);
+        sent += chunk.length;
+        final nowMs = DateTime.now().millisecondsSinceEpoch;
+        if (nowMs - lastEmitMs >= 150) {
+          lastEmitMs = nowMs;
+          final elapsedSec = DateTime.now().difference(startedAt).inMilliseconds / 1000.0;
+          final bytesPerSec = elapsedSec > 0.05 ? (sent / elapsedSec) : 0.0;
+          if (fileSize > 0) {
+            task.progress = ((sent / fileSize) * 100.0).clamp(0.0, 99.9);
+            if (bytesPerSec > 0) {
+              final remSec = ((fileSize - sent) / bytesPerSec).round();
+              task.eta = formatDuration(remSec < 0 ? 0 : remSec);
+            }
+          }
+          task.downloadedText = formatFileSize(sent);
+          if (bytesPerSec >= 1024 * 1024) {
+            task.speed = '${(bytesPerSec / (1024 * 1024)).toStringAsFixed(1)} MB/s';
+          } else if (bytesPerSec >= 1024) {
+            task.speed = '${(bytesPerSec / 1024).toStringAsFixed(0)} KB/s';
+          }
+          task.statusLine = 'Beaming to PC over local Wi-Fi...';
+          notifyListeners();
+        }
+      }
+
+      final resp = await req.close().timeout(const Duration(seconds: 30));
+      await resp.drain<void>();
+      if (resp.statusCode < 200 || resp.statusCode >= 300) {
+        throw Exception('PC rejected transfer (HTTP ${resp.statusCode}). Keep the Receive QR dialog open on PC.');
+      }
+
+      if (task.status == DownloadStatus.cancelled) return;
+
+      task.status = DownloadStatus.completed;
+      task.progress = 100.0;
+      task.speed = '';
+      task.eta = '';
+      task.filePath = filePath;
+      task.fileSize = fileSize;
+      task.downloadedText = formatFileSize(fileSize);
+      task.totalSizeText = formatFileSize(fileSize);
+      task.statusLine = 'Beamed to PC';
+      await _recordDataUsage(fileSize, isLocalBeam: true, countAsFile: false);
+      notifyListeners();
+      await _saveHistory();
+
+      if (!_completedController.isClosed) {
+        _completedController.add(task);
+      }
+      unawaited(_engine.showCompletionNotification(
+        title: 'Beamed to PC — VeloGrab',
+        body: '${task.title} (${formatFileSize(fileSize)})',
+      ));
+    } catch (e) {
+      if (task.status != DownloadStatus.cancelled) {
+        task.status = DownloadStatus.failed;
+        task.speed = '';
+        task.eta = '';
+        final raw = e.toString().replaceFirst('Exception: ', '');
+        task.error = raw.contains('SocketException') || raw.contains('TimeoutException')
+            ? 'Could not reach PC. Ensure both devices are on the same Wi-Fi and "Receive from Phone" is open on PC.'
+            : raw;
+        task.statusLine = 'Wi-Fi Beam failed';
+        notifyListeners();
+        await _saveHistory();
+      }
+    } finally {
+      _activePushClients.remove(taskId);
+      try {
+        client.close();
+      } catch (_) {}
+    }
+  }
+
+  // ===========================================================================
+  // Creator / Playlist Watchlist (Auto-Check New Uploads)
+  // ===========================================================================
+
+  Future<void> _saveWatchlist() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(
+        _watchlistKey,
+        jsonEncode(watchlist.map((w) => w.toJson()).toList()),
+      );
+    } catch (_) {}
+  }
+
+  bool isInWatchlist(String rawUrl) {
+    final norm = WatchlistItem.normalizeSourceUrl(rawUrl).normalizedUrl.toLowerCase();
+    return watchlist.any((w) => w.url.toLowerCase() == norm);
+  }
+
+  Future<WatchlistItem> addToWatchlist(
+    String rawUrl, {
+    String? fallbackTitle,
+    String? fallbackThumbnail,
+  }) async {
+    final trimmed = rawUrl.trim();
+    if (trimmed.isEmpty || !RegExp(r'^https?://', caseSensitive: false).hasMatch(trimmed)) {
+      throw Exception('Please enter a valid YouTube Channel or Playlist URL.');
+    }
+
+    final norm = WatchlistItem.normalizeSourceUrl(trimmed);
+    refreshingWatchlist = true;
+    watchlistError = null;
+    notifyListeners();
+
+    try {
+      final pl = await _engine.extractPlaylist(
+        norm.normalizedUrl,
+        forceRefresh: true,
+        maxItems: 15,
+      );
+      final videos = pl.entries
+          .map((e) => WatchlistVideo(
+                id: e.id,
+                title: e.title,
+                url: e.url,
+                thumbnail: e.thumbnail,
+                durationString: e.durationString,
+                uploader: e.uploader.isNotEmpty ? e.uploader : pl.uploader,
+              ))
+          .toList();
+
+      final existingIdx = watchlist.indexWhere(
+        (w) => w.url.toLowerCase() == norm.normalizedUrl.toLowerCase(),
+      );
+
+      if (existingIdx != -1) {
+        final item = watchlist[existingIdx];
+        item.title = pl.title.isNotEmpty ? pl.title : (fallbackTitle ?? item.title);
+        if (pl.uploader.isNotEmpty) item.uploader = pl.uploader;
+        if (pl.thumbnail != null) item.thumbnail = pl.thumbnail;
+        item.latestVideos = videos;
+        item.lastCheckedAt = DateTime.now();
+        await _saveWatchlist();
+        return item;
+      }
+
+      final created = WatchlistItem(
+        id: 'wl_${DateTime.now().millisecondsSinceEpoch}',
+        url: norm.normalizedUrl,
+        title: (fallbackTitle != null && fallbackTitle.trim().isNotEmpty && pl.title == 'YouTube Playlist')
+            ? fallbackTitle.trim()
+            : (pl.title.isNotEmpty ? pl.title : (fallbackTitle ?? 'Followed Creator')),
+        uploader: pl.uploader.isNotEmpty ? pl.uploader : (fallbackTitle ?? ''),
+        thumbnail: pl.thumbnail ?? fallbackThumbnail ?? (videos.isNotEmpty ? videos.first.thumbnail : null),
+        kind: norm.kind,
+        lastCheckedAt: DateTime.now(),
+        // Mark current uploads as seen on first follow so only future uploads trigger NEW badges
+        seenVideoIds: videos.map((v) => v.id).where((id) => id.isNotEmpty).toList(),
+        latestVideos: videos,
+      );
+      watchlist.insert(0, created);
+      await _saveWatchlist();
+      return created;
+    } catch (e) {
+      watchlistError = e.toString().replaceFirst('Exception: ', '');
+      rethrow;
+    } finally {
+      refreshingWatchlist = false;
+      notifyListeners();
+    }
+  }
+
+  Future<int> checkSingleWatchlistItem(String id) async {
+    final idx = watchlist.indexWhere((w) => w.id == id);
+    if (idx == -1) return 0;
+    final item = watchlist[idx];
+
+    refreshingWatchlist = true;
+    watchlistError = null;
+    notifyListeners();
+
+    try {
+      final pl = await _engine.extractPlaylist(
+        item.url,
+        forceRefresh: true,
+        maxItems: 15,
+      );
+      final videos = pl.entries
+          .map((e) => WatchlistVideo(
+                id: e.id,
+                title: e.title,
+                url: e.url,
+                thumbnail: e.thumbnail,
+                durationString: e.durationString,
+                uploader: e.uploader.isNotEmpty ? e.uploader : pl.uploader,
+              ))
+          .toList();
+
+      if (pl.title.isNotEmpty) item.title = pl.title;
+      if (pl.uploader.isNotEmpty) item.uploader = pl.uploader;
+      if (pl.thumbnail != null) item.thumbnail = pl.thumbnail;
+      item.latestVideos = videos;
+      item.lastCheckedAt = DateTime.now();
+      await _saveWatchlist();
+      return item.newCount;
+    } catch (e) {
+      watchlistError = e.toString().replaceFirst('Exception: ', '');
+      return 0;
+    } finally {
+      refreshingWatchlist = false;
+      notifyListeners();
+    }
+  }
+
+  Future<int> checkAllWatchlistUpdates({bool silent = false}) async {
+    if (refreshingWatchlist || watchlist.isEmpty) return 0;
+    refreshingWatchlist = true;
+    if (!silent) watchlistError = null;
+    notifyListeners();
+
+    int totalFound = 0;
+    try {
+      for (final item in List<WatchlistItem>.from(watchlist)) {
+        try {
+          final pl = await _engine.extractPlaylist(
+            item.url,
+            forceRefresh: true,
+            maxItems: 15,
+          );
+          final videos = pl.entries
+              .map((e) => WatchlistVideo(
+                    id: e.id,
+                    title: e.title,
+                    url: e.url,
+                    thumbnail: e.thumbnail,
+                    durationString: e.durationString,
+                    uploader: e.uploader.isNotEmpty ? e.uploader : pl.uploader,
+                  ))
+              .toList();
+          if (pl.title.isNotEmpty) item.title = pl.title;
+          if (pl.uploader.isNotEmpty) item.uploader = pl.uploader;
+          if (pl.thumbnail != null) item.thumbnail = pl.thumbnail;
+          item.latestVideos = videos;
+          item.lastCheckedAt = DateTime.now();
+          totalFound += item.newCount;
+        } catch (e) {
+          if (!silent) {
+            watchlistError = e.toString().replaceFirst('Exception: ', '');
+          }
+        }
+      }
+      await _saveWatchlist();
+      if (totalFound > 0) {
+        unawaited(_engine.showCompletionNotification(
+          title: 'New Uploads Found — VeloGrab',
+          body: '$totalFound new video${totalFound > 1 ? 's' : ''} ready in your Watchlist!',
+        ));
+      }
+      return totalFound;
+    } finally {
+      refreshingWatchlist = false;
+      notifyListeners();
+    }
+  }
+
+  Future<void> markWatchlistItemSeen(String id) async {
+    final idx = watchlist.indexWhere((w) => w.id == id);
+    if (idx == -1) return;
+    final item = watchlist[idx];
+    for (final v in item.latestVideos) {
+      if (v.id.isNotEmpty && !item.seenVideoIds.contains(v.id)) {
+        item.seenVideoIds.add(v.id);
+      }
+    }
+    notifyListeners();
+    await _saveWatchlist();
+  }
+
+  Future<void> removeWatchlistItem(String id) async {
+    watchlist.removeWhere((w) => w.id == id);
+    notifyListeners();
+    await _saveWatchlist();
+  }
+
+  Future<int> downloadWatchlistVideos(
+    List<WatchlistVideo> videos,
+    MediaFormat preset, {
+    String? watchlistItemId,
+  }) async {
+    if (videos.isEmpty) return 0;
+    final dir = effectiveDownloadDir;
+    final baseTs = DateTime.now().millisecondsSinceEpoch;
+
+    for (int i = videos.length - 1; i >= 0; i--) {
+      final v = videos[i];
+      final task = DownloadTask(
+        id: 'wl_dl_${baseTs}_${i}_${v.id}',
+        url: v.url,
+        title: v.title,
+        thumbnail: v.thumbnail,
+        platform: 'YouTube',
+        formatLabel: preset.label,
+        ext: preset.ext,
+        durationString: v.durationString,
+        resolution: preset.resolution.isNotEmpty ? preset.resolution : preset.quality,
+        outputDir: dir,
+        fileName: sanitizeFileName(v.title),
+        formatSelector: preset.formatSelector,
+        isMp3: preset.isMp3,
+        mp3Bitrate: preset.mp3Bitrate,
+        needsMerge: preset.needsMerge,
+        isHls: preset.isHls,
+        status: DownloadStatus.queued,
+        progress: 0,
+        statusLine: 'Queued...',
+      );
+      downloads.insert(0, task);
+    }
+
+    if (watchlistItemId != null) {
+      final idx = watchlist.indexWhere((w) => w.id == watchlistItemId);
+      if (idx != -1) {
+        final item = watchlist[idx];
+        for (final v in videos) {
+          if (v.id.isNotEmpty && !item.seenVideoIds.contains(v.id)) {
+            item.seenVideoIds.add(v.id);
+          }
+        }
+        unawaited(_saveWatchlist());
+      }
+    }
+
+    notifyListeners();
+    unawaited(_saveHistory());
+    _pumpQueue();
+    return videos.length;
+  }
+
   /// Launches the native Android QR scanner and auto-extracts any scanned URL
   /// (or starts a local Wi-Fi File Beam transfer if a Beam QR is scanned).
   Future<String?> scanQrAndExtract() async {
@@ -1261,6 +1756,9 @@ class AppController extends ChangeNotifier {
     final urlMatch = RegExp(r'https?://\S+', caseSensitive: false).firstMatch(scanned);
     if (urlMatch == null) return null;
     final url = urlMatch.group(0)!.trim();
+    if (isLanBeamPushUrl(url)) {
+      return url;
+    }
     _handleIncomingSharedText(url);
     return url;
   }
@@ -1333,6 +1831,12 @@ class AppController extends ChangeNotifier {
       } catch (_) {}
     }
     _activeBeamClients.clear();
+    for (final client in _activePushClients.values) {
+      try {
+        client.close(force: true);
+      } catch (_) {}
+    }
+    _activePushClients.clear();
     _progressSub?.cancel();
     _sharedSub?.cancel();
     _completedController.close();
