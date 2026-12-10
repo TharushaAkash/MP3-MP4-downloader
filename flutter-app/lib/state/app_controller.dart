@@ -133,7 +133,46 @@ class AppController extends ChangeNotifier {
   String get veloShareOutputDir {
     final base = effectiveDownloadDir;
     if (base.isEmpty) return '';
+    if (p.basename(base).toLowerCase() == 'veloshare') return base;
     return p.join(base, 'VeloShare');
+  }
+
+  static const Set<String> _audioExtensions = {
+    'mp3',
+    'm4a',
+    'wav',
+    'flac',
+    'aac',
+    'opus',
+    'ogg',
+    'wma',
+  };
+
+  /// Returns true when [format] represents an audio-only / MP3 download.
+  static bool isAudioFormat(MediaFormat format) {
+    if (format.isMp3) return true;
+    if (format.type.toLowerCase() == 'audio') return true;
+    return _audioExtensions.contains(format.ext.toLowerCase());
+  }
+
+  /// Auto-routes default downloads into `<baseDir>/Audio` or `<baseDir>/Video`
+  /// while guarding against double-nesting if the user's folder already has that name.
+  static String categorizedDir(String baseDir, {required bool isAudio}) {
+    final clean = baseDir.trim();
+    if (clean.isEmpty) return '';
+    final sub = isAudio ? 'Audio' : 'Video';
+    if (p.basename(clean).toLowerCase() == sub.toLowerCase()) return clean;
+    return p.join(clean, sub);
+  }
+
+  String resolveCategorizedOutputDir({
+    required bool isAudio,
+    String? overrideOutputDir,
+  }) {
+    if (overrideOutputDir != null && overrideOutputDir.trim().isNotEmpty) {
+      return overrideOutputDir.trim();
+    }
+    return categorizedDir(effectiveDownloadDir, isAudio: isAudio);
   }
 
   void stageShareFiles(List<String> paths, {bool navigateToTab = true}) {
@@ -956,9 +995,11 @@ class AppController extends ChangeNotifier {
     bool isPrivate = false,
     DateTime? scheduledAt,
   }) async {
-    final dir = (overrideOutputDir != null && overrideOutputDir.trim().isNotEmpty)
-        ? overrideOutputDir.trim()
-        : effectiveDownloadDir;
+    final isAudio = isAudioFormat(format);
+    final dir = resolveCategorizedOutputDir(
+      isAudio: isAudio,
+      overrideOutputDir: overrideOutputDir,
+    );
     final processId = 'dl_${DateTime.now().millisecondsSinceEpoch}_${format.formatId}';
     final safeName = sanitizeFileName(media.title);
     final downloadUrl = (format.directUrl != null && format.directUrl!.isNotEmpty)
@@ -1012,9 +1053,10 @@ class AppController extends ChangeNotifier {
     final chosen = pl.entries.where((e) => selectedPlaylistIds.contains(e.id)).toList();
     if (chosen.isEmpty) return 0;
 
-    final dir = (overrideOutputDir != null && overrideOutputDir.trim().isNotEmpty)
-        ? overrideOutputDir.trim()
-        : effectiveDownloadDir;
+    final dir = resolveCategorizedOutputDir(
+      isAudio: isAudioFormat(presetFormat),
+      overrideOutputDir: overrideOutputDir,
+    );
     final baseTs = DateTime.now().millisecondsSinceEpoch;
     final effectiveSchedule =
         (scheduledAt != null && scheduledAt.isAfter(DateTime.now())) ? scheduledAt : null;
@@ -1103,7 +1145,9 @@ class AppController extends ChangeNotifier {
   }
 
   Future<void> _executeTask(DownloadTask task) async {
-    final dir = task.outputDir.isNotEmpty ? task.outputDir : effectiveDownloadDir;
+    final dir = task.outputDir.isNotEmpty
+        ? task.outputDir
+        : resolveCategorizedOutputDir(isAudio: task.isMp3);
     task.status = DownloadStatus.downloading;
     task.error = null;
     task.speed = '';
@@ -1384,9 +1428,9 @@ class AppController extends ChangeNotifier {
     final baseRaw = p.basenameWithoutExtension(rawFileName);
     final safeBase = sanitizeFileName(baseRaw.isNotEmpty ? baseRaw : 'VeloGrab_Beam');
     final finalFileName = '$safeBase.$ext';
-    final isAudio = ext == 'mp3' || ext == 'm4a' || ext == 'wav' || ext == 'flac' || ext == 'aac';
+    final isAudio = _audioExtensions.contains(ext);
 
-    final dirPath = effectiveDownloadDir;
+    final dirPath = resolveCategorizedOutputDir(isAudio: isAudio);
     final taskId = 'beam_${DateTime.now().millisecondsSinceEpoch}';
     final task = DownloadTask(
       id: taskId,
@@ -1953,7 +1997,7 @@ class AppController extends ChangeNotifier {
     String? watchlistItemId,
   }) async {
     if (videos.isEmpty) return 0;
-    final dir = effectiveDownloadDir;
+    final dir = resolveCategorizedOutputDir(isAudio: isAudioFormat(preset));
     final baseTs = DateTime.now().millisecondsSinceEpoch;
 
     for (int i = videos.length - 1; i >= 0; i--) {

@@ -522,4 +522,80 @@ Network Destination        Netmask          Gateway       Interface  Metric
       await tmpDir.delete(recursive: true);
     }
   });
+
+  test('Auto-categorizes Audio, Video, and VeloShare subfolders cleanly without double-nesting', () async {
+    const mp3Format = MediaFormat(
+      formatId: 'mp3_320',
+      formatSelector: 'bestaudio/best',
+      quality: '320 kbps',
+      label: 'MP3 320 kbps',
+      badge: 'MP3',
+      resolution: 'Audio',
+      height: 0,
+      fps: null,
+      bitrate: 320,
+      ext: 'mp3',
+      type: 'Audio',
+      vcodec: '',
+      acodec: 'mp3',
+      filesize: null,
+      filesizeEstimated: true,
+      needsMerge: false,
+      isHls: false,
+      isMp3: true,
+      mp3Bitrate: 320,
+    );
+    const mp4Format = MediaFormat(
+      formatId: '137',
+      formatSelector: '137+bestaudio/best',
+      quality: '1080p',
+      label: '1080p MP4',
+      badge: 'FHD',
+      resolution: '1920x1080',
+      height: 1080,
+      fps: 30,
+      bitrate: null,
+      ext: 'mp4',
+      type: 'Video',
+      vcodec: 'avc1',
+      acodec: 'mp4a',
+      filesize: null,
+      filesizeEstimated: true,
+      needsMerge: true,
+      isHls: false,
+      isMp3: false,
+    );
+
+    expect(AppController.isAudioFormat(mp3Format), isTrue);
+    expect(AppController.isAudioFormat(mp4Format), isFalse);
+    expect(AppController.categorizedDir('C:/Downloads/VeloGrab', isAudio: true).endsWith('Audio'), isTrue);
+    expect(AppController.categorizedDir('C:/Downloads/VeloGrab', isAudio: false).endsWith('Video'), isTrue);
+    expect(AppController.categorizedDir('C:/Downloads/VeloGrab/Audio', isAudio: true), 'C:/Downloads/VeloGrab/Audio');
+
+    final tmpDir = await Directory.systemTemp.createTemp('velograb_cat_rx_');
+    final rx = LanBeamReceiverServer();
+    try {
+      final started = await rx.start(outputDir: tmpDir.path, categorizeMedia: true);
+      final client = HttpClient();
+      try {
+        for (final name in ['track.mp3', 'clip.mp4']) {
+          final uri = Uri.parse('http://127.0.0.1:${started.port}${started.pushRoute}').replace(
+            queryParameters: {'velograb_push': '1', 'name': name, 'size': '4'},
+          );
+          final req = await client.postUrl(uri);
+          req.add(utf8.encode('test'));
+          final resp = await req.close();
+          expect(resp.statusCode, HttpStatus.ok);
+          await resp.drain<void>();
+        }
+        expect(File('${tmpDir.path}${Platform.pathSeparator}Audio${Platform.pathSeparator}track.mp3').existsSync(), isTrue);
+        expect(File('${tmpDir.path}${Platform.pathSeparator}Video${Platform.pathSeparator}clip.mp4').existsSync(), isTrue);
+      } finally {
+        client.close(force: true);
+      }
+    } finally {
+      rx.dispose();
+      await tmpDir.delete(recursive: true);
+    }
+  });
 }

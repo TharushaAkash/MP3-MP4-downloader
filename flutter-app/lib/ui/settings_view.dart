@@ -845,7 +845,12 @@ class SettingsView extends StatelessWidget {
                       ),
                     ),
                   ),
-                  const SizedBox(height: 13),
+                  const SizedBox(height: 8),
+                  const Text(
+                    'Auto-sorted into /Video, /Audio, and /VeloShare subfolders.',
+                    style: TextStyle(fontSize: 12, color: AppTheme.textSecondary),
+                  ),
+                  const SizedBox(height: 11),
                   Wrap(
                     spacing: 10,
                     runSpacing: 8,

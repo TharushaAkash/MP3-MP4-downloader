@@ -710,6 +710,7 @@ class _LanBeamReceiveDialogState extends State<_LanBeamReceiveDialog> {
       }
       final started = await _receiver.start(
         outputDir: dir,
+        categorizeMedia: true,
         onFileReceived: (received) async {
           await widget.controller.recordReceivedBeamFile(received);
           if (mounted) {

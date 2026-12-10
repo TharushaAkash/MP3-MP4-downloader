@@ -460,6 +460,17 @@ class LanBeamReceiverServer {
     return File(p.join(outputDir, '${stem}_${DateTime.now().millisecondsSinceEpoch}$ext'));
   }
 
+  static const Set<String> _audioExts = {
+    '.mp3',
+    '.m4a',
+    '.wav',
+    '.flac',
+    '.aac',
+    '.opus',
+    '.ogg',
+    '.wma',
+  };
+
   Future<({
     String pushUrl,
     String ip,
@@ -468,6 +479,7 @@ class LanBeamReceiverServer {
     List<LanIpCandidate> candidates,
   })> start({
     required String outputDir,
+    bool categorizeMedia = false,
     Future<void> Function(LanBeamReceivedFile received)? onFileReceived,
   }) async {
     await stop();
@@ -540,7 +552,20 @@ class LanBeamReceiverServer {
           final expectedSize = int.tryParse(req.uri.queryParameters['size'] ?? '') ??
               (req.contentLength > 0 ? req.contentLength : 0);
 
-          outFile = _resolveUniqueOutputFile(outputDir, safeFileName);
+          String targetDir = outputDir;
+          if (categorizeMedia) {
+            final extLower = p.extension(safeFileName).toLowerCase();
+            final sub = _audioExts.contains(extLower) ? 'Audio' : 'Video';
+            if (p.basename(outputDir).toLowerCase() != sub.toLowerCase()) {
+              targetDir = p.join(outputDir, sub);
+            }
+            final subDir = Directory(targetDir);
+            if (!await subDir.exists()) {
+              await subDir.create(recursive: true);
+            }
+          }
+
+          outFile = _resolveUniqueOutputFile(targetDir, safeFileName);
           sink = outFile.openWrite();
 
           int received = 0;
