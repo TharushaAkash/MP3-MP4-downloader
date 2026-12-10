@@ -9,6 +9,7 @@ import '../state/app_controller.dart';
 import 'app_theme.dart';
 import 'qr_link_dialog.dart';
 import 'sniffer_dialog.dart';
+import 'vault_pin_dialog.dart';
 
 class DownloaderView extends StatefulWidget {
   final AppController controller;
@@ -33,6 +34,7 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
   int _selectedPlaylistPresetIndex = 0;
   String? _customVideoSaveDir;
   String? _detectedClipboardUrl;
+  bool _saveToPrivateVault = false;
   String? _dismissedClipboardUrl;
   bool _savingThumbnail = false;
 
@@ -239,6 +241,9 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
         _urlController.text = c.currentInputUrl;
         _customVideoSaveDir = null;
         _detectedClipboardUrl = null;
+        _saveToPrivateVault = c.autoVaultAdultSites &&
+            c.hasVaultPin &&
+            AppController.isLikelyPrivateSite(c.currentInputUrl);
       }
       if (mounted) setState(() {});
     }
@@ -275,10 +280,14 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
     if (overrideUrl != null && referer == null) {
       _urlController.text = url;
     }
+    final autoPrivate = widget.controller.autoVaultAdultSites &&
+        widget.controller.hasVaultPin &&
+        AppController.isLikelyPrivateSite(referer ?? url);
     setState(() {
       _showErrorDetails = false;
       _showDescription = false;
       _customVideoSaveDir = null;
+      _saveToPrivateVault = autoPrivate;
     });
     await widget.controller.extract(
       url,
@@ -319,16 +328,34 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
     }
   }
 
+  Future<void> _togglePrivateVault(bool enable) async {
+    if (enable && !widget.controller.hasVaultPin) {
+      final created = await showVaultPinDialog(
+        context,
+        mode: VaultPinMode.setup,
+        controller: widget.controller,
+      );
+      if (!mounted) return;
+      if (!created) return;
+    }
+    setState(() => _saveToPrivateVault = enable);
+  }
+
   Future<void> _startPlaylistBatchDownload() async {
     final preset = _playlistPresets[_selectedPlaylistPresetIndex];
     final count = await widget.controller.startPlaylistDownloads(
       preset,
       overrideOutputDir: _customVideoSaveDir,
+      isPrivate: _saveToPrivateVault,
     );
     if (!mounted || count == 0) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-        content: Text('Queued $count video${count > 1 ? 's' : ''} (${preset.label})'),
+        content: Text(
+          _saveToPrivateVault
+              ? 'Queued $count item${count > 1 ? 's' : ''} in Private Vault'
+              : 'Queued $count video${count > 1 ? 's' : ''} (${preset.label})',
+        ),
         behavior: SnackBarBehavior.floating,
         action: SnackBarAction(
           label: 'Downloads',
@@ -414,11 +441,16 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
       media,
       format,
       overrideOutputDir: _customVideoSaveDir,
+      isPrivate: _saveToPrivateVault,
     );
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-        content: Text('Started downloading ${format.label}'),
+        content: Text(
+          _saveToPrivateVault
+              ? 'Started download in Private Vault (hidden from normal list)'
+              : 'Started downloading ${format.label}',
+        ),
         behavior: SnackBarBehavior.floating,
         action: SnackBarAction(
           label: 'Downloads',
@@ -454,7 +486,7 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
     final status = c.engineStatus;
     final media = c.currentMedia;
     final playlist = c.currentPlaylist;
-    final activeDownloads = c.activeDownloads;
+    final activeDownloads = c.activePublicDownloads;
     final isWide = MediaQuery.of(context).size.width >= 760;
     final typedIsPlaylist = isYouTubePlaylistUrl(_urlController.text);
 
@@ -1246,6 +1278,8 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
               ),
               const SizedBox(height: 14),
               _buildSaveLocationStrip(isPlaylist: true),
+              const SizedBox(height: 8),
+              _buildPrivateVaultStrip(isPlaylist: true),
               const SizedBox(height: 14),
 
               // Select All / Untick All + Download Selected Action Bar
@@ -1930,6 +1964,102 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
     );
   }
 
+  Widget _buildPrivateVaultStrip({required bool isPlaylist}) {
+    const vaultAccent = Color(0xFFA855F7);
+    final enabled = _saveToPrivateVault;
+
+    return InkWell(
+      onTap: () => _togglePrivateVault(!enabled),
+      borderRadius: isPlaylist ? BorderRadius.circular(13) : BorderRadius.zero,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 180),
+        width: double.infinity,
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+        decoration: BoxDecoration(
+          color: enabled
+              ? vaultAccent.withValues(alpha: 0.14)
+              : Colors.white.withValues(alpha: 0.025),
+          borderRadius: isPlaylist ? BorderRadius.circular(13) : BorderRadius.zero,
+          border: isPlaylist
+              ? Border.all(
+                  color: enabled
+                      ? vaultAccent.withValues(alpha: 0.50)
+                      : Colors.white.withValues(alpha: 0.09),
+                )
+              : Border(
+                  bottom: BorderSide(
+                    color: enabled
+                        ? vaultAccent.withValues(alpha: 0.35)
+                        : Colors.white.withValues(alpha: 0.07),
+                  ),
+                ),
+        ),
+        child: Row(
+          children: [
+            Icon(
+              enabled ? Icons.shield_rounded : Icons.lock_outline_rounded,
+              size: 18,
+              color: enabled ? vaultAccent : AppTheme.textSecondary,
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Text(
+                        'Save to Private Vault',
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w800,
+                          color: enabled ? Colors.white : AppTheme.textPrimary,
+                        ),
+                      ),
+                      if (enabled) ...[
+                        const SizedBox(width: 7),
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 6.5, vertical: 1.5),
+                          decoration: BoxDecoration(
+                            color: vaultAccent.withValues(alpha: 0.25),
+                            borderRadius: BorderRadius.circular(99),
+                            border: Border.all(color: vaultAccent.withValues(alpha: 0.55)),
+                          ),
+                          child: const Text(
+                            'PIN LOCKED',
+                            style: TextStyle(
+                              fontSize: 9.5,
+                              fontWeight: FontWeight.w900,
+                              color: Color(0xFFE9D5FF),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                  const SizedBox(height: 1),
+                  Text(
+                    enabled
+                        ? 'Hidden from normal Download Center • Discreet completion notification'
+                        : 'Hide from normal Download Center list behind your Vault PIN',
+                    style: const TextStyle(fontSize: 11, color: AppTheme.textSecondary),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 8),
+            Switch.adaptive(
+              value: enabled,
+              activeThumbColor: Colors.white,
+              activeTrackColor: vaultAccent,
+              onChanged: _togglePrivateVault,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _buildFormatsCard(MediaInfo media) {
     final formats = _activeTab == 'Video' ? media.videoFormats : media.audioFormats;
     final looksGenericLowRes = _activeTab == 'Video' &&
@@ -1970,6 +2100,7 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
             ),
           ),
           _buildSaveLocationStrip(isPlaylist: false),
+          _buildPrivateVaultStrip(isPlaylist: false),
           if (looksGenericLowRes)
             Container(
               width: double.infinity,

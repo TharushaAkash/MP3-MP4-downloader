@@ -21,6 +21,8 @@ class AppController extends ChangeNotifier {
   static const _embedMp3MetadataKey = 'embed_mp3_metadata_v1';
   static const _desktopBrowserCookiesKey = 'desktop_browser_cookies_v1';
   static const _customCookiesFileKey = 'custom_cookies_file_v1';
+  static const _vaultPinHashKey = 'private_vault_pin_hash_v1';
+  static const _autoVaultAdultKey = 'auto_vault_adult_v1';
 
   final MediaEngine _engine = createMediaEngine();
   final _completedController = StreamController<DownloadTask>.broadcast();
@@ -55,6 +57,13 @@ class AppController extends ChangeNotifier {
   String desktopBrowserCookies = '';
   String customCookiesFile = '';
   bool androidCookiesConnected = false;
+
+  // Private Vault state (hides private items from normal Download Center; no .nomedia)
+  String _vaultPinHash = '';
+  bool vaultUnlocked = false;
+  bool autoVaultAdultSites = false;
+
+  bool get hasVaultPin => _vaultPinHash.isNotEmpty;
 
   String currentInputUrl = '';
   int sharedUrlVersion = 0;
@@ -106,8 +115,13 @@ class AppController extends ChangeNotifier {
     return engineStatus?.defaultDownloadDir ?? '';
   }
 
+  List<DownloadTask> get publicDownloads => downloads.where((d) => !d.isPrivate).toList();
+  List<DownloadTask> get privateDownloads => downloads.where((d) => d.isPrivate).toList();
+
   List<DownloadTask> get activeDownloads => downloads.where((d) => d.isActive).toList();
-  int get activeDownloadCount => activeDownloads.length;
+  List<DownloadTask> get activePublicDownloads => publicDownloads.where((d) => d.isActive).toList();
+  int get activeDownloadCount =>
+      vaultUnlocked ? activeDownloads.length : activePublicDownloads.length;
 
   int get selectedPlaylistCount => selectedPlaylistIds.length;
   bool get allPlaylistSelected =>
@@ -205,6 +219,8 @@ class AppController extends ChangeNotifier {
       embedMp3Metadata = prefs.getBool(_embedMp3MetadataKey) ?? true;
       desktopBrowserCookies = prefs.getString(_desktopBrowserCookiesKey) ?? '';
       customCookiesFile = prefs.getString(_customCookiesFileKey) ?? '';
+      _vaultPinHash = prefs.getString(_vaultPinHashKey) ?? '';
+      autoVaultAdultSites = prefs.getBool(_autoVaultAdultKey) ?? false;
       _engine.configureDesktopCookies(
         browser: desktopBrowserCookies,
         cookiesFilePath: customCookiesFile,
@@ -336,6 +352,107 @@ class AppController extends ChangeNotifier {
     await _engine.clearSocialCookies();
     androidCookiesConnected = false;
     notifyListeners();
+  }
+
+  /// Salted deterministic hash for the local Private Vault PIN (4–6 digits).
+  static String hashVaultPin(String pin) {
+    final clean = pin.trim();
+    const salt = 'VeloGrab#Vault!2026:';
+    final bytes = utf8.encode('$salt$clean');
+    int h1 = 0x811c9dc5;
+    int h2 = 0x01000193;
+    for (int round = 0; round < 64; round++) {
+      for (final b in bytes) {
+        h1 = ((h1 ^ (b + round)) * 0x01000193) & 0xFFFFFFFF;
+        h2 = ((h2 ^ ((h1 >> 3) + b + round * 7)) * 0x85ebca6b) & 0xFFFFFFFF;
+      }
+    }
+    return '${h1.toRadixString(16).padLeft(8, '0')}${h2.toRadixString(16).padLeft(8, '0')}';
+  }
+
+  /// Detects common adult domains when optional Auto-Vault is enabled in Settings.
+  static bool isLikelyPrivateSite(String rawUrl) {
+    final host = (Uri.tryParse(rawUrl.trim())?.host ?? '').toLowerCase();
+    if (host.isEmpty) return false;
+    const markers = [
+      'pornhub',
+      'xhamster',
+      'xhaccess',
+      'xvideos',
+      'xnxx',
+      'redtube',
+      'youporn',
+      'spankbang',
+      'eporner',
+      'tube8',
+      'teenxy',
+      'xv-videos',
+      'brazzers',
+      'onlyfans',
+      'chaturbate',
+      'stripchat',
+      'hqporner',
+      'beeg',
+      'tnaflix',
+      'drtuber',
+      'txxx',
+      'hclips',
+    ];
+    return markers.any((m) => host.contains(m));
+  }
+
+  Future<void> setVaultPin(String pin) async {
+    final clean = pin.trim();
+    if (clean.length < 4) return;
+    _vaultPinHash = hashVaultPin(clean);
+    vaultUnlocked = true;
+    notifyListeners();
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_vaultPinHashKey, _vaultPinHash);
+    } catch (_) {}
+  }
+
+  bool verifyVaultPin(String pin) {
+    if (_vaultPinHash.isEmpty) return false;
+    return hashVaultPin(pin) == _vaultPinHash;
+  }
+
+  bool unlockVault(String pin) {
+    if (!verifyVaultPin(pin)) return false;
+    vaultUnlocked = true;
+    notifyListeners();
+    return true;
+  }
+
+  void lockVault() {
+    if (!vaultUnlocked) return;
+    vaultUnlocked = false;
+    notifyListeners();
+  }
+
+  Future<bool> changeVaultPin(String currentPin, String newPin) async {
+    if (!verifyVaultPin(currentPin)) return false;
+    await setVaultPin(newPin);
+    return true;
+  }
+
+  Future<void> setAutoVaultAdultSites(bool enabled) async {
+    if (autoVaultAdultSites == enabled) return;
+    autoVaultAdultSites = enabled;
+    notifyListeners();
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool(_autoVaultAdultKey, enabled);
+    } catch (_) {}
+  }
+
+  Future<void> toggleTaskPrivacy(String id) async {
+    final idx = downloads.indexWhere((d) => d.id == id);
+    if (idx == -1) return;
+    downloads[idx].isPrivate = !downloads[idx].isPrivate;
+    notifyListeners();
+    await _saveHistory();
   }
 
   Future<AppUpdateInfo?> checkForAppUpdate({bool silent = false}) async {
@@ -494,6 +611,7 @@ class AppController extends ChangeNotifier {
     MediaInfo media,
     MediaFormat format, {
     String? overrideOutputDir,
+    bool isPrivate = false,
   }) async {
     final dir = (overrideOutputDir != null && overrideOutputDir.trim().isNotEmpty)
         ? overrideOutputDir.trim()
@@ -523,6 +641,7 @@ class AppController extends ChangeNotifier {
       isHls: format.isHls,
       referer: media.referer,
       userAgent: media.userAgent,
+      isPrivate: isPrivate,
       status: DownloadStatus.queued,
       progress: 0,
       statusLine: 'Queued...',
@@ -538,6 +657,7 @@ class AppController extends ChangeNotifier {
   Future<int> startPlaylistDownloads(
     MediaFormat presetFormat, {
     String? overrideOutputDir,
+    bool isPrivate = false,
   }) async {
     final pl = currentPlaylist;
     if (pl == null) return 0;
@@ -572,6 +692,7 @@ class AppController extends ChangeNotifier {
         mp3Bitrate: presetFormat.mp3Bitrate,
         needsMerge: presetFormat.needsMerge,
         isHls: presetFormat.isHls,
+        isPrivate: isPrivate,
         status: DownloadStatus.queued,
         progress: 0,
         statusLine: 'Queued...',
@@ -682,7 +803,9 @@ class AppController extends ChangeNotifier {
       final sizeLabel = res.fileSize > 0 ? ' • ${formatFileSize(res.fileSize)}' : '';
       unawaited(_engine.showCompletionNotification(
         title: 'Download Completed — VeloGrab',
-        body: '${task.title} (${task.ext.toUpperCase()}$sizeLabel)',
+        body: task.isPrivate
+            ? '1 private file saved to Vault$sizeLabel'
+            : '${task.title} (${task.ext.toUpperCase()}$sizeLabel)',
       ));
     } catch (e) {
       if (task.status == DownloadStatus.cancelled || task.status == DownloadStatus.paused) {
@@ -839,11 +962,12 @@ class AppController extends ChangeNotifier {
     await _saveHistory();
   }
 
-  Future<void> clearCompletedHistory() async {
+  Future<void> clearCompletedHistory({bool privateOnly = false}) async {
     downloads.removeWhere((d) =>
-        d.status == DownloadStatus.completed ||
-        d.status == DownloadStatus.cancelled ||
-        d.status == DownloadStatus.failed);
+        d.isPrivate == privateOnly &&
+        (d.status == DownloadStatus.completed ||
+            d.status == DownloadStatus.cancelled ||
+            d.status == DownloadStatus.failed));
     notifyListeners();
     await _saveHistory();
   }

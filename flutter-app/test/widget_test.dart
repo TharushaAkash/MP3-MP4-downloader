@@ -264,4 +264,30 @@ void main() {
       await tmpDir.delete(recursive: true);
     }
   });
+
+  test('Private Vault PIN hashing, site detection, and DownloadTask.isPrivate roundtrip cleanly', () {
+    final h1 = AppController.hashVaultPin('1234');
+    final h2 = AppController.hashVaultPin('1234');
+    final h3 = AppController.hashVaultPin('9876');
+    expect(h1, equals(h2));
+    expect(h1, isNot(equals(h3)));
+    expect(h1.length, 16);
+
+    expect(AppController.isLikelyPrivateSite('https://www.pornhub.com/view_video.php?viewkey=123'), isTrue);
+    expect(AppController.isLikelyPrivateSite('https://xhaccess.com/videos/demo'), isTrue);
+    expect(AppController.isLikelyPrivateSite('https://www.youtube.com/watch?v=abc'), isFalse);
+
+    final privateTask = DownloadTask(
+      id: 'pv1',
+      url: 'https://example.com/v',
+      title: 'Hidden Item',
+      thumbnail: null,
+      platform: 'Web',
+      formatLabel: 'HD 720p',
+      ext: 'mp4',
+      isPrivate: true,
+    );
+    final restored = DownloadTask.fromJson(privateTask.toJson());
+    expect(restored.isPrivate, isTrue);
+  });
 }

@@ -19,7 +19,7 @@ class HomeShell extends StatefulWidget {
   State<HomeShell> createState() => _HomeShellState();
 }
 
-class _HomeShellState extends State<HomeShell> {
+class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   int _selectedIndex = 0;
   int _lastSeenSharedVersion = 0;
   int _lastSeenDownloadsNavVersion = 0;
@@ -28,45 +28,60 @@ class _HomeShellState extends State<HomeShell> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _lastSeenSharedVersion = widget.controller.sharedUrlVersion;
     _lastSeenDownloadsNavVersion = widget.controller.navigateToDownloadsVersion;
     widget.controller.addListener(_onControllerChanged);
     _completedSub = widget.controller.completedStream.listen(_onDownloadCompleted);
   }
 
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused || state == AppLifecycleState.hidden) {
+      widget.controller.lockVault();
+    }
+  }
+
   void _onDownloadCompleted(DownloadTask task) {
     if (!mounted) return;
     final sizeText = task.fileSize > 0 ? ' • ${formatFileSize(task.fileSize)}' : '';
+    final isPrivate = task.isPrivate;
     final messenger = ScaffoldMessenger.of(context);
     messenger.hideCurrentSnackBar();
     messenger.showSnackBar(
       SnackBar(
         behavior: SnackBarBehavior.floating,
-        backgroundColor: const Color(0xFF0B1F1C),
+        backgroundColor: isPrivate ? const Color(0xFF19102B) : const Color(0xFF0B1F1C),
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(16),
-          side: BorderSide(color: AppTheme.emerald.withValues(alpha: 0.45)),
+          side: BorderSide(
+            color: (isPrivate ? const Color(0xFFA855F7) : AppTheme.emerald).withValues(alpha: 0.45),
+          ),
         ),
         duration: const Duration(seconds: 5),
         content: Row(
           children: [
-            const Icon(Icons.check_circle_rounded, color: AppTheme.emerald, size: 22),
+            Icon(
+              isPrivate ? Icons.shield_rounded : Icons.check_circle_rounded,
+              color: isPrivate ? const Color(0xFFA855F7) : AppTheme.emerald,
+              size: 22,
+            ),
             const SizedBox(width: 10),
             Expanded(
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Text(
-                    'Download Completed',
+                  Text(
+                    isPrivate ? 'Private Download Completed' : 'Download Completed',
                     style: TextStyle(
                       fontWeight: FontWeight.w800,
                       fontSize: 13,
-                      color: AppTheme.emerald,
+                      color: isPrivate ? const Color(0xFFD8B4FE) : AppTheme.emerald,
                     ),
                   ),
                   Text(
-                    '${task.title}$sizeText',
+                    isPrivate ? '1 private file saved to Vault$sizeText' : '${task.title}$sizeText',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(fontSize: 12.5, color: Colors.white),
@@ -104,6 +119,7 @@ class _HomeShellState extends State<HomeShell> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _completedSub?.cancel();
     widget.controller.removeListener(_onControllerChanged);
     super.dispose();

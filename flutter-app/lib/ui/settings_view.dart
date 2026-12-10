@@ -3,6 +3,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import '../state/app_controller.dart';
 import 'app_theme.dart';
+import 'vault_pin_dialog.dart';
 
 class SettingsView extends StatelessWidget {
   final AppController controller;
@@ -287,6 +288,147 @@ class SettingsView extends StatelessWidget {
                       Switch(
                         value: controller.embedMp3Metadata,
                         onChanged: controller.setEmbedMp3Metadata,
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 14),
+
+            // Private Vault Privacy Card
+            GlassCard(
+              padding: const EdgeInsets.all(18),
+              radius: 22,
+              borderColor: const Color(0xFFA855F7).withValues(alpha: 0.30),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      const Icon(Icons.shield_rounded, size: 19, color: Color(0xFFA855F7)),
+                      const SizedBox(width: 9),
+                      const Expanded(
+                        child: Text(
+                          'Private Vault',
+                          style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w800),
+                        ),
+                      ),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3.5),
+                        decoration: BoxDecoration(
+                          color: (controller.hasVaultPin
+                                  ? const Color(0xFFA855F7)
+                                  : AppTheme.textSecondary)
+                              .withValues(alpha: 0.16),
+                          borderRadius: BorderRadius.circular(99),
+                          border: Border.all(
+                            color: (controller.hasVaultPin
+                                    ? const Color(0xFFA855F7)
+                                    : AppTheme.textSecondary)
+                                .withValues(alpha: 0.40),
+                          ),
+                        ),
+                        child: Text(
+                          controller.hasVaultPin ? 'PIN Active' : 'Not Set',
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w800,
+                            color: controller.hasVaultPin
+                                ? const Color(0xFFD8B4FE)
+                                : AppTheme.textSecondary,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  const Text(
+                    'Hide private downloads from the normal Download Center behind a 4–6 digit PIN with discreet completion notifications. Files still save normally to your chosen folder.',
+                    style: TextStyle(fontSize: 12, color: AppTheme.textSecondary, height: 1.4),
+                  ),
+                  const SizedBox(height: 14),
+                  Wrap(
+                    spacing: 10,
+                    runSpacing: 8,
+                    children: [
+                      FilledButton.icon(
+                        onPressed: () async {
+                          final ok = await showVaultPinDialog(
+                            context,
+                            mode: controller.hasVaultPin ? VaultPinMode.change : VaultPinMode.setup,
+                            controller: controller,
+                          );
+                          if (ok && context.mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(
+                                behavior: SnackBarBehavior.floating,
+                                content: Text(
+                                  controller.hasVaultPin
+                                      ? 'Private Vault PIN updated!'
+                                      : 'Private Vault PIN created!',
+                                ),
+                              ),
+                            );
+                          }
+                        },
+                        style: FilledButton.styleFrom(
+                          backgroundColor: const Color(0xFFA855F7),
+                          foregroundColor: Colors.white,
+                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                        ),
+                        icon: Icon(
+                          controller.hasVaultPin ? Icons.password_rounded : Icons.lock_rounded,
+                          size: 16,
+                        ),
+                        label: Text(
+                          controller.hasVaultPin ? 'Change Vault PIN' : 'Set Vault PIN',
+                          style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 12.5),
+                        ),
+                      ),
+                      if (controller.vaultUnlocked)
+                        OutlinedButton.icon(
+                          onPressed: controller.lockVault,
+                          icon: const Icon(Icons.lock_outline_rounded, size: 16),
+                          label: const Text('Lock Now', style: TextStyle(fontWeight: FontWeight.w700)),
+                        ),
+                    ],
+                  ),
+                  Divider(height: 26, color: Colors.white.withValues(alpha: 0.08)),
+                  Row(
+                    children: [
+                      const Icon(Icons.auto_awesome_rounded, size: 19, color: Color(0xFFD8B4FE)),
+                      const SizedBox(width: 11),
+                      const Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'Auto-Toggle Vault on 18+ Sites',
+                              style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700),
+                            ),
+                            SizedBox(height: 2),
+                            Text(
+                              'Automatically pre-enables "Save to Private Vault" after extracting adult links',
+                              style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondary),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Switch(
+                        value: controller.autoVaultAdultSites,
+                        onChanged: (v) async {
+                          if (v && !controller.hasVaultPin) {
+                            final ok = await showVaultPinDialog(
+                              context,
+                              mode: VaultPinMode.setup,
+                              controller: controller,
+                            );
+                            if (!ok) return;
+                          }
+                          await controller.setAutoVaultAdultSites(v);
+                        },
                       ),
                     ],
                   ),

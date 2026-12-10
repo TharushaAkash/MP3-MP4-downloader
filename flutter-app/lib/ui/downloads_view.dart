@@ -6,6 +6,7 @@ import '../services/format_parser.dart';
 import '../state/app_controller.dart';
 import 'app_theme.dart';
 import 'qr_link_dialog.dart';
+import 'vault_pin_dialog.dart';
 
 enum _DownloadFilter { all, downloading, paused, completed, cancelled, failed }
 
@@ -20,6 +21,38 @@ class DownloadsView extends StatefulWidget {
 
 class _DownloadsViewState extends State<DownloadsView> {
   _DownloadFilter _filter = _DownloadFilter.all;
+  bool _viewingVault = false;
+
+  Future<void> _openVault() async {
+    final c = widget.controller;
+    if (c.vaultUnlocked) {
+      setState(() {
+        _viewingVault = true;
+        _filter = _DownloadFilter.all;
+      });
+      return;
+    }
+
+    final ok = await showVaultPinDialog(
+      context,
+      mode: c.hasVaultPin ? VaultPinMode.unlock : VaultPinMode.setup,
+      controller: c,
+    );
+    if (ok && mounted) {
+      setState(() {
+        _viewingVault = true;
+        _filter = _DownloadFilter.all;
+      });
+    }
+  }
+
+  void _lockAndExitVault() {
+    widget.controller.lockVault();
+    setState(() {
+      _viewingVault = false;
+      _filter = _DownloadFilter.all;
+    });
+  }
 
   bool _matchesFilter(DownloadTask task, _DownloadFilter filter) {
     switch (filter) {
@@ -63,12 +96,14 @@ class _DownloadsViewState extends State<DownloadsView> {
   @override
   Widget build(BuildContext context) {
     final controller = widget.controller;
-    final allItems = controller.downloads;
+    final inVault = _viewingVault && controller.vaultUnlocked;
+    final allItems = inVault ? controller.privateDownloads : controller.publicDownloads;
     final filtered = allItems.where((d) => _matchesFilter(d, _filter)).toList();
     final hasFinished = allItems.any((d) =>
         d.status == DownloadStatus.completed ||
         d.status == DownloadStatus.cancelled ||
         d.status == DownloadStatus.failed);
+    const vaultAccent = Color(0xFFA855F7);
 
     return Align(
       alignment: Alignment.topCenter,
@@ -79,53 +114,125 @@ class _DownloadsViewState extends State<DownloadsView> {
             // Header
             Padding(
               padding: const EdgeInsets.fromLTRB(18, 22, 18, 14),
-              child: Row(
+              child: Wrap(
+                spacing: 10,
+                runSpacing: 10,
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        ShaderMask(
-                          shaderCallback: (bounds) => AppTheme.brandTextGradient.createShader(bounds),
-                          child: const Text(
-                            'Download Center',
-                            style: TextStyle(
-                              fontSize: 26,
-                              fontWeight: FontWeight.w900,
-                              letterSpacing: -0.6,
-                              color: Colors.white,
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          if (inVault) ...[
+                            Container(
+                              width: 30,
+                              height: 30,
+                              margin: const EdgeInsets.only(right: 9),
+                              decoration: BoxDecoration(
+                                gradient: const LinearGradient(
+                                  colors: [Color(0xFF8B5CF6), Color(0xFFEC4899)],
+                                ),
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                              child: const Icon(Icons.shield_rounded, size: 17, color: Colors.white),
+                            ),
+                          ],
+                          ShaderMask(
+                            shaderCallback: (bounds) => (inVault
+                                    ? const LinearGradient(
+                                        colors: [Colors.white, Color(0xFFE9D5FF), Color(0xFFF472B6)],
+                                      )
+                                    : AppTheme.brandTextGradient)
+                                .createShader(bounds),
+                            child: Text(
+                              inVault ? 'Private Vault' : 'Download Center',
+                              style: const TextStyle(
+                                fontSize: 26,
+                                fontWeight: FontWeight.w900,
+                                letterSpacing: -0.6,
+                                color: Colors.white,
+                              ),
                             ),
                           ),
-                        ),
-                        const SizedBox(height: 3),
-                        const Text(
-                          'Manage active, paused, completed & cancelled downloads',
-                          style: TextStyle(fontSize: 13, color: AppTheme.textSecondary),
-                        ),
-                      ],
-                    ),
+                        ],
+                      ),
+                      const SizedBox(height: 3),
+                      Text(
+                        inVault
+                            ? 'PIN-protected downloads • Hidden from normal Download Center'
+                            : 'Manage active, paused, completed & cancelled downloads',
+                        style: const TextStyle(fontSize: 13, color: AppTheme.textSecondary),
+                      ),
+                    ],
                   ),
-                  if (!Platform.isAndroid && controller.effectiveDownloadDir.isNotEmpty)
-                    OutlinedButton.icon(
-                      onPressed: () => controller.openFile(controller.effectiveDownloadDir),
-                      style: OutlinedButton.styleFrom(
-                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                      ),
-                      icon: const Icon(Icons.folder_open_rounded, size: 17),
-                      label: const Text('Folder', style: TextStyle(fontWeight: FontWeight.w700)),
-                    ),
-                  if (hasFinished) ...[
-                    const SizedBox(width: 8),
-                    OutlinedButton.icon(
-                      onPressed: controller.clearCompletedHistory,
-                      style: OutlinedButton.styleFrom(
-                        foregroundColor: AppTheme.textSecondary,
-                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                      ),
-                      icon: const Icon(Icons.delete_sweep_rounded, size: 17),
-                      label: const Text('Clear Finished', style: TextStyle(fontWeight: FontWeight.w700)),
-                    ),
-                  ],
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      if (inVault) ...[
+                        OutlinedButton.icon(
+                          onPressed: () => setState(() {
+                            _viewingVault = false;
+                            _filter = _DownloadFilter.all;
+                          }),
+                          style: OutlinedButton.styleFrom(
+                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                          ),
+                          icon: const Icon(Icons.arrow_back_rounded, size: 17),
+                          label: const Text('Normal', style: TextStyle(fontWeight: FontWeight.w700)),
+                        ),
+                        FilledButton.icon(
+                          onPressed: _lockAndExitVault,
+                          style: FilledButton.styleFrom(
+                            backgroundColor: vaultAccent,
+                            foregroundColor: Colors.white,
+                            padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 10),
+                          ),
+                          icon: const Icon(Icons.lock_rounded, size: 16),
+                          label: const Text('Lock Vault', style: TextStyle(fontWeight: FontWeight.w800)),
+                        ),
+                      ] else ...[
+                        OutlinedButton.icon(
+                          onPressed: _openVault,
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: const Color(0xFFD8B4FE),
+                            side: BorderSide(color: vaultAccent.withValues(alpha: 0.45)),
+                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                          ),
+                          icon: Icon(
+                            controller.vaultUnlocked
+                                ? Icons.lock_open_rounded
+                                : Icons.lock_outline_rounded,
+                            size: 16,
+                            color: vaultAccent,
+                          ),
+                          label: const Text('Vault', style: TextStyle(fontWeight: FontWeight.w800)),
+                        ),
+                        if (!Platform.isAndroid && controller.effectiveDownloadDir.isNotEmpty)
+                          OutlinedButton.icon(
+                            onPressed: () => controller.openFile(controller.effectiveDownloadDir),
+                            style: OutlinedButton.styleFrom(
+                              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                            ),
+                            icon: const Icon(Icons.folder_open_rounded, size: 17),
+                            label: const Text('Folder', style: TextStyle(fontWeight: FontWeight.w700)),
+                          ),
+                      ],
+                      if (hasFinished)
+                        OutlinedButton.icon(
+                          onPressed: () => controller.clearCompletedHistory(privateOnly: inVault),
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: AppTheme.textSecondary,
+                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                          ),
+                          icon: const Icon(Icons.delete_sweep_rounded, size: 17),
+                          label: const Text('Clear Finished', style: TextStyle(fontWeight: FontWeight.w700)),
+                        ),
+                    ],
+                  ),
                 ],
               ),
             ),
@@ -249,14 +356,16 @@ class _DownloadsViewState extends State<DownloadsView> {
                               const SizedBox(height: 14),
                               Text(
                                 _filter == _DownloadFilter.all
-                                    ? 'No downloads yet'
+                                    ? (inVault ? 'Private Vault is empty' : 'No downloads yet')
                                     : 'No ${_filterLabel(_filter).toLowerCase()} downloads',
                                 style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
                               ),
                               const SizedBox(height: 6),
                               Text(
                                 _filter == _DownloadFilter.all
-                                    ? 'Paste a video or YouTube playlist link on Home\nto start downloading in HD or MP3.'
+                                    ? (inVault
+                                        ? 'Toggle "Save to Private Vault" after extracting a video\nto hide its download here behind your PIN.'
+                                        : 'Paste a video or YouTube playlist link on Home\nto start downloading in HD or MP3.')
                                     : 'Switch to another filter tab to view your other downloads.',
                                 textAlign: TextAlign.center,
                                 style: const TextStyle(fontSize: 13, color: AppTheme.textSecondary, height: 1.45),
@@ -674,7 +783,7 @@ class _DownloadTaskCard extends StatelessWidget {
                     ),
                   ],
 
-                  // Completed -> Play + Folder + Wi-Fi Beam (desktop) + Remove
+                  // Completed -> Play + Beam + Folder (desktop) + Vault move + Remove
                   if (task.status == DownloadStatus.completed) ...[
                     if (isDesktop && task.filePath != null && task.filePath!.isNotEmpty) ...[
                       _ActionChipButton(
@@ -703,6 +812,23 @@ class _DownloadTaskCard extends StatelessWidget {
                       ),
                       const SizedBox(width: 7),
                     ],
+                    _ActionChipButton(
+                      icon: task.isPrivate ? Icons.lock_open_rounded : Icons.lock_outline_rounded,
+                      label: task.isPrivate ? 'Unhide' : 'Vault',
+                      accent: const Color(0xFFA855F7),
+                      onTap: () async {
+                        if (!task.isPrivate && !controller.hasVaultPin) {
+                          final ok = await showVaultPinDialog(
+                            context,
+                            mode: VaultPinMode.setup,
+                            controller: controller,
+                          );
+                          if (!ok) return;
+                        }
+                        await controller.toggleTaskPrivacy(task.id);
+                      },
+                    ),
+                    const SizedBox(width: 7),
                     _ActionChipButton(
                       icon: Icons.delete_outline_rounded,
                       label: 'Remove',

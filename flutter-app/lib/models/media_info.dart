@@ -254,6 +254,7 @@ class DownloadTask {
   final String? referer;
   final String? userAgent;
 
+  bool isPrivate;
   DownloadStatus status;
   double progress; // 0.0 to 100.0
   String speed;
@@ -285,6 +286,7 @@ class DownloadTask {
     this.isHls = false,
     this.referer,
     this.userAgent,
+    this.isPrivate = false,
     this.status = DownloadStatus.downloading,
     this.progress = 0,
     this.speed = '',
@@ -334,6 +336,7 @@ class DownloadTask {
         'isHls': isHls,
         'referer': referer,
         'userAgent': userAgent,
+        'isPrivate': isPrivate,
         'status': status.name,
         'progress': progress,
         'downloadedText': downloadedText,
@@ -376,6 +379,7 @@ class DownloadTask {
       isHls: json['isHls'] == true,
       referer: json['referer'] as String?,
       userAgent: json['userAgent'] as String?,
+      isPrivate: json['isPrivate'] == true,
       status: restoredStatus,
       progress: (json['progress'] as num?)?.toDouble() ??
           (restoredStatus == DownloadStatus.completed ? 100.0 : 0.0),
