@@ -79,39 +79,64 @@ class LanBeamServer {
     return null;
   }
 
-  /// Checks whether Windows Defender Firewall already has the inbound VeloGrab Wi-Fi Beam rule.
+  /// Checks whether Windows Defender Firewall has our inbound Allow rule AND has NO
+  /// conflicting Inbound Block rule for `media_downloader.exe` (Windows automatically
+  /// creates hidden Public-profile Block rules when users dismiss the first firewall popup,
+  /// and Block rules always override Allow rules in Windows Firewall!).
   static Future<bool> hasWindowsFirewallRule() async {
     if (!Platform.isWindows) return true;
     try {
-      final res = await Process.run(
-        'netsh',
-        ['advfirewall', 'firewall', 'show', 'rule', 'name=$firewallRuleName'],
-      ).timeout(const Duration(seconds: 3));
-      return res.exitCode == 0 && res.stdout.toString().contains(firewallRuleName);
-    } catch (_) {
-      return false;
-    }
-  }
-
-  /// Prompts Windows UAC once to add an inbound Windows Firewall allow rule for VeloGrab
-  /// Wi-Fi Beam (ports 47392-47393 & executable, Public + Private profiles) so phone hotspots work.
-  static Future<bool> allowWindowsFirewall() async {
-    if (!Platform.isWindows) return true;
-    try {
-      final exe = Platform.resolvedExecutable;
-      final psScript = '''
-netsh advfirewall firewall delete rule name="$firewallRuleName" | Out-Null
-netsh advfirewall firewall add rule name="$firewallRuleName" dir=in action=allow protocol=TCP localport=47392-47393 profile=any enable=yes | Out-Null
-netsh advfirewall firewall add rule name="$firewallRuleName" dir=in action=allow program="$exe" profile=any enable=yes | Out-Null
-''';
-      final escaped = psScript.replaceAll('"', '\\"');
       final res = await Process.run(
         'powershell',
         [
           '-NoProfile',
           '-NonInteractive',
           '-Command',
-          'Start-Process powershell -Verb RunAs -Wait -WindowStyle Hidden -ArgumentList \'-NoProfile -NonInteractive -Command "$escaped"\'',
+          r'$hasAllow = (Get-NetFirewallRule -DisplayName "VeloGrab Wi-Fi Beam" -ErrorAction SilentlyContinue | Where-Object { $_.Enabled -eq "True" -and $_.Action -eq "Allow" }).Count -gt 0; '
+          r'$hasBlock = (Get-NetFirewallApplicationFilter -ErrorAction SilentlyContinue | Where-Object { $_.Program -like "*media_downloader*" } | Get-NetFirewallRule -ErrorAction SilentlyContinue | Where-Object { $_.Direction -eq "Inbound" -and $_.Action -eq "Block" -and $_.Enabled -eq "True" }).Count -gt 0; '
+          r'if ($hasAllow -and -not $hasBlock) { Write-Output "OK" } else { Write-Output "NEEDS_FIX" }',
+        ],
+      ).timeout(const Duration(seconds: 5));
+      return res.exitCode == 0 && res.stdout.toString().trim() == 'OK';
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Prompts Windows UAC once to:
+  /// 1. Remove any hidden Windows Firewall `Inbound Block` rules for `media_downloader.exe`
+  ///    (which otherwise override Allow rules on Public/Hotspot Wi-Fi!).
+  /// 2. Add clean `Inbound Allow` rules for ports 47392-47393 and the VeloGrab executable
+  ///    across Domain, Private, and Public profiles.
+  static Future<bool> allowWindowsFirewall() async {
+    if (!Platform.isWindows) return true;
+    try {
+      final exe = Platform.resolvedExecutable;
+      final psBody =
+          'Get-NetFirewallApplicationFilter -ErrorAction SilentlyContinue | '
+          'Where-Object { \$_.Program -like "*media_downloader*" } | '
+          'Get-NetFirewallRule -ErrorAction SilentlyContinue | '
+          'Where-Object { \$_.Direction -eq "Inbound" -and \$_.Action -eq "Block" } | '
+          'Remove-NetFirewallRule -ErrorAction SilentlyContinue; '
+          'netsh advfirewall firewall delete rule name="$firewallRuleName" | Out-Null; '
+          'netsh advfirewall firewall add rule name="$firewallRuleName" dir=in action=allow protocol=TCP localport=47392-47393 profile=any enable=yes | Out-Null; '
+          'netsh advfirewall firewall add rule name="$firewallRuleName" dir=in action=allow program="$exe" profile=any enable=yes | Out-Null';
+
+      // Base64-encode UTF-16LE for PowerShell -EncodedCommand so quotes/newlines never break UAC elevation
+      final bytes = <int>[];
+      for (final u in psBody.codeUnits) {
+        bytes.add(u & 0xFF);
+        bytes.add((u >> 8) & 0xFF);
+      }
+      final encoded = base64Encode(bytes);
+
+      final res = await Process.run(
+        'powershell',
+        [
+          '-NoProfile',
+          '-NonInteractive',
+          '-Command',
+          'Start-Process powershell -Verb RunAs -Wait -WindowStyle Hidden -ArgumentList \'-NoProfile -NonInteractive -EncodedCommand $encoded\'',
         ],
       ).timeout(const Duration(seconds: 30));
       if (res.exitCode != 0) return false;
