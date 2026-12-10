@@ -147,6 +147,7 @@ class MediaInfo {
   });
 
   MediaInfo copyWith({
+    String? title,
     bool? cached,
     String? referer,
     String? userAgent,
@@ -155,7 +156,7 @@ class MediaInfo {
         url: url,
         webpageUrl: webpageUrl,
         id: id,
-        title: title,
+        title: title ?? this.title,
         thumbnail: thumbnail,
         duration: duration,
         durationString: durationString,
@@ -305,7 +306,8 @@ class DownloadTask {
   bool get isPaused => status == DownloadStatus.paused;
 
   bool get canPause =>
-      status == DownloadStatus.downloading || status == DownloadStatus.queued;
+      platform != 'Wi-Fi Beam' &&
+      (status == DownloadStatus.downloading || status == DownloadStatus.queued);
 
   bool get canResume => status == DownloadStatus.paused && url.isNotEmpty;
 

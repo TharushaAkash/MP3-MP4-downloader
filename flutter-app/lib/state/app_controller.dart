@@ -6,6 +6,7 @@ import 'package:http/http.dart' as http;
 import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
 import '../models/media_info.dart';
+import '../services/desktop_bridge.dart';
 import '../services/format_parser.dart';
 import '../services/media_engine.dart';
 import '../services/update_checker.dart';
@@ -26,6 +27,7 @@ class AppController extends ChangeNotifier {
   StreamSubscription<DownloadProgressEvent>? _progressSub;
   StreamSubscription<String>? _sharedSub;
   final Set<String> _runningTaskIds = {};
+  final Map<String, http.Client> _activeBeamClients = {};
 
   Stream<DownloadTask> get completedStream => _completedController.stream;
 
@@ -56,6 +58,7 @@ class AppController extends ChangeNotifier {
 
   String currentInputUrl = '';
   int sharedUrlVersion = 0;
+  int navigateToDownloadsVersion = 0;
 
   bool extracting = false;
   int _extractSeq = 0;
@@ -72,14 +75,30 @@ class AppController extends ChangeNotifier {
     _sharedSub = _engine.sharedTextStream.listen(_handleIncomingSharedText);
   }
 
+  static bool isLanBeamUrl(String url) {
+    final uri = Uri.tryParse(url.trim());
+    return uri != null && uri.queryParameters['velograb_beam'] == '1';
+  }
+
   void _handleIncomingSharedText(String text) {
-    final urlMatch = RegExp(r'https?://\S+').firstMatch(text);
-    if (urlMatch == null) return;
-    final url = urlMatch.group(0)!.trim();
-    currentInputUrl = url;
+    final payload = IncomingMediaPayload.parseWireString(text);
+    if (payload == null) return;
+
+    if (isLanBeamUrl(payload.url)) {
+      unawaited(receiveLanBeamFile(payload.url));
+      return;
+    }
+
+    currentInputUrl = payload.url;
     sharedUrlVersion++;
     notifyListeners();
-    unawaited(extract(url));
+    unawaited(extract(
+      payload.url,
+      forceRefresh: payload.referer != null,
+      referer: payload.referer,
+      userAgent: payload.userAgent,
+      preferredTitle: payload.title,
+    ));
   }
 
   String get effectiveDownloadDir {
@@ -397,12 +416,18 @@ class AppController extends ChangeNotifier {
     bool forceSingleVideo = false,
     String? referer,
     String? userAgent,
+    String? preferredTitle,
   }) async {
     final url = rawUrl.trim();
     if (url.isEmpty || !RegExp(r'^https?://', caseSensitive: false).hasMatch(url)) {
       extractError = 'Please enter a valid http:// or https:// media URL.';
       extractErrorDetails = null;
       notifyListeners();
+      return;
+    }
+
+    if (isLanBeamUrl(url)) {
+      unawaited(receiveLanBeamFile(url));
       return;
     }
 
@@ -424,13 +449,28 @@ class AppController extends ChangeNotifier {
           ..clear()
           ..addAll(playlist.entries.map((e) => e.id));
       } else {
-        final info = await _engine.extractInfo(
+        MediaInfo info = await _engine.extractInfo(
           url,
           forceRefresh: forceRefresh,
           referer: referer,
           userAgent: userAgent,
         );
         if (mySeq != _extractSeq) return;
+        if (preferredTitle != null && preferredTitle.trim().isNotEmpty) {
+          final lowerTitle = info.title.trim().toLowerCase();
+          final isGeneric = lowerTitle.isEmpty ||
+              lowerTitle == 'master' ||
+              lowerTitle == 'playlist' ||
+              lowerTitle == 'index' ||
+              lowerTitle == 'video' ||
+              lowerTitle == 'stream' ||
+              lowerTitle == 'media' ||
+              lowerTitle == 'manifest' ||
+              RegExp(r'^(master|index|playlist|video|hls|chunklist)[\w.-]*$').hasMatch(lowerTitle);
+          if (isGeneric) {
+            info = info.copyWith(title: preferredTitle.trim());
+          }
+        }
         currentPlaylist = null;
         selectedPlaylistIds.clear();
         currentMedia = info;
@@ -726,6 +766,13 @@ class AppController extends ChangeNotifier {
     final task = downloads[idx];
     if (!task.canRetry) return;
 
+    if (task.platform == 'Wi-Fi Beam' || isLanBeamUrl(task.url)) {
+      downloads.removeAt(idx);
+      notifyListeners();
+      unawaited(receiveLanBeamFile(task.url));
+      return;
+    }
+
     task.status = DownloadStatus.queued;
     task.progress = 0;
     task.speed = '';
@@ -752,9 +799,16 @@ class AppController extends ChangeNotifier {
       task.statusLine = 'Cancelled';
       notifyListeners();
     }
-    await _engine.cancelDownload(processId);
-    if (fName.isNotEmpty) {
-      await _engine.cleanupPartialFiles(dir, fName);
+    final beamClient = _activeBeamClients.remove(processId);
+    if (beamClient != null) {
+      try {
+        beamClient.close();
+      } catch (_) {}
+    } else {
+      await _engine.cancelDownload(processId);
+      if (fName.isNotEmpty) {
+        await _engine.cleanupPartialFiles(dir, fName);
+      }
     }
     await _saveHistory();
     _pumpQueue();
@@ -765,7 +819,14 @@ class AppController extends ChangeNotifier {
     if (idx == -1) return;
     final task = downloads[idx];
     if (task.isActive) {
-      await _engine.cancelDownload(id);
+      final beamClient = _activeBeamClients.remove(id);
+      if (beamClient != null) {
+        try {
+          beamClient.close();
+        } catch (_) {}
+      } else {
+        await _engine.cancelDownload(id);
+      }
     }
     if (deleteFile && task.filePath != null && task.filePath!.isNotEmpty) {
       try {
@@ -791,7 +852,186 @@ class AppController extends ChangeNotifier {
     await _engine.openFileOrFolder(path, revealInFolder: revealInFolder);
   }
 
-  /// Launches the native Android QR scanner and auto-extracts any scanned URL.
+  /// Streams a file directly from VeloGrab Desktop over local Wi-Fi (zero internet data)
+  /// when a `velograb_beam=1` QR code is scanned on mobile.
+  Future<void> receiveLanBeamFile(String beamUrl) async {
+    final uri = Uri.tryParse(beamUrl.trim());
+    if (uri == null) return;
+
+    final rawName = uri.queryParameters['name']?.trim();
+    final expectedSize = int.tryParse(uri.queryParameters['size'] ?? '') ?? 0;
+    final rawFileName = (rawName != null && rawName.isNotEmpty)
+        ? rawName
+        : 'VeloGrab_Beam_${DateTime.now().millisecondsSinceEpoch}.mp4';
+
+    final extRaw = p.extension(rawFileName).replaceFirst('.', '').toLowerCase();
+    final ext = extRaw.isNotEmpty ? extRaw : 'mp4';
+    final baseRaw = p.basenameWithoutExtension(rawFileName);
+    final safeBase = sanitizeFileName(baseRaw.isNotEmpty ? baseRaw : 'VeloGrab_Beam');
+    final finalFileName = '$safeBase.$ext';
+    final isAudio = ext == 'mp3' || ext == 'm4a' || ext == 'wav' || ext == 'flac' || ext == 'aac';
+
+    final dirPath = effectiveDownloadDir;
+    final taskId = 'beam_${DateTime.now().millisecondsSinceEpoch}';
+    final task = DownloadTask(
+      id: taskId,
+      url: beamUrl.trim(),
+      title: baseRaw.isNotEmpty ? baseRaw : finalFileName,
+      thumbnail: null,
+      platform: 'Wi-Fi Beam',
+      formatLabel: 'Local Wi-Fi Beam',
+      ext: ext,
+      resolution: 'Original',
+      outputDir: dirPath,
+      fileName: safeBase,
+      isMp3: isAudio,
+      status: DownloadStatus.downloading,
+      progress: 0,
+      totalSizeText: expectedSize > 0 ? formatFileSize(expectedSize) : '',
+      statusLine: 'Connecting to PC over local Wi-Fi...',
+    );
+
+    downloads.insert(0, task);
+    navigateToDownloadsVersion++;
+    notifyListeners();
+    unawaited(_saveHistory());
+
+    if (dirPath.isEmpty) {
+      task.status = DownloadStatus.failed;
+      task.error = 'Download folder is not ready yet.';
+      task.statusLine = 'Transfer failed';
+      notifyListeners();
+      await _saveHistory();
+      return;
+    }
+
+    final client = http.Client();
+    _activeBeamClients[taskId] = client;
+    IOSink? sink;
+    File? outFile;
+
+    try {
+      final dir = Directory(dirPath);
+      if (!await dir.exists()) {
+        await dir.create(recursive: true);
+      }
+      outFile = File(p.join(dirPath, finalFileName));
+      sink = outFile.openWrite();
+
+      final request = http.Request('GET', uri);
+      final response = await client.send(request).timeout(const Duration(seconds: 15));
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        throw Exception('PC Beam server returned HTTP ${response.statusCode}. Make sure the QR dialog is still open on PC.');
+      }
+
+      final totalBytes = (response.contentLength != null && response.contentLength! > 0)
+          ? response.contentLength!
+          : expectedSize;
+      if (totalBytes > 0) {
+        task.totalSizeText = formatFileSize(totalBytes);
+      }
+      task.statusLine = 'Beaming over local Wi-Fi...';
+      notifyListeners();
+
+      int received = 0;
+      final startedAt = DateTime.now();
+      int lastEmitMs = 0;
+
+      await for (final chunk in response.stream) {
+        if (task.status == DownloadStatus.cancelled) {
+          throw Exception('Cancelled');
+        }
+        sink.add(chunk);
+        received += chunk.length;
+
+        final nowMs = DateTime.now().millisecondsSinceEpoch;
+        if (nowMs - lastEmitMs >= 150) {
+          lastEmitMs = nowMs;
+          final elapsedSec = DateTime.now().difference(startedAt).inMilliseconds / 1000.0;
+          final bytesPerSec = elapsedSec > 0.05 ? (received / elapsedSec) : 0.0;
+
+          if (totalBytes > 0) {
+            task.progress = ((received / totalBytes) * 100.0).clamp(0.0, 99.9);
+            if (bytesPerSec > 0) {
+              final remSec = ((totalBytes - received) / bytesPerSec).round();
+              task.eta = formatDuration(remSec < 0 ? 0 : remSec);
+            }
+          }
+          task.downloadedText = formatFileSize(received);
+          if (bytesPerSec >= 1024 * 1024) {
+            task.speed = '${(bytesPerSec / (1024 * 1024)).toStringAsFixed(1)} MB/s';
+          } else if (bytesPerSec >= 1024) {
+            task.speed = '${(bytesPerSec / 1024).toStringAsFixed(0)} KB/s';
+          }
+          task.statusLine = 'Receiving via local Wi-Fi...';
+          notifyListeners();
+        }
+      }
+
+      await sink.flush();
+      await sink.close();
+      sink = null;
+
+      if (task.status == DownloadStatus.cancelled) {
+        try {
+          if (await outFile.exists()) await outFile.delete();
+        } catch (_) {}
+        return;
+      }
+
+      final savedSize = await outFile.length();
+      task.status = DownloadStatus.completed;
+      task.progress = 100.0;
+      task.speed = '';
+      task.eta = '';
+      task.filePath = outFile.path;
+      task.fileSize = savedSize;
+      task.downloadedText = formatFileSize(savedSize);
+      task.totalSizeText = formatFileSize(savedSize);
+      task.statusLine = 'Completed';
+      notifyListeners();
+      await _saveHistory();
+
+      await _engine.notifyMediaSaved(outFile.path);
+      if (!_completedController.isClosed) {
+        _completedController.add(task);
+      }
+      final sizeLabel = savedSize > 0 ? ' • ${formatFileSize(savedSize)}' : '';
+      unawaited(_engine.showCompletionNotification(
+        title: 'Wi-Fi Beam Received — VeloGrab',
+        body: '${task.title} (${task.ext.toUpperCase()}$sizeLabel)',
+      ));
+    } catch (e) {
+      try {
+        await sink?.close();
+      } catch (_) {}
+      try {
+        if (outFile != null && await outFile.exists()) {
+          await outFile.delete();
+        }
+      } catch (_) {}
+      if (task.status != DownloadStatus.cancelled) {
+        task.status = DownloadStatus.failed;
+        task.speed = '';
+        task.eta = '';
+        final raw = e.toString().replaceFirst('Exception: ', '');
+        task.error = raw.contains('SocketException') || raw.contains('TimeoutException')
+            ? 'Could not reach PC. Ensure both devices are on the same Wi-Fi and the Beam QR dialog is open.'
+            : raw;
+        task.statusLine = 'Wi-Fi Beam failed';
+        notifyListeners();
+        await _saveHistory();
+      }
+    } finally {
+      _activeBeamClients.remove(taskId);
+      try {
+        client.close();
+      } catch (_) {}
+    }
+  }
+
+  /// Launches the native Android QR scanner and auto-extracts any scanned URL
+  /// (or starts a local Wi-Fi File Beam transfer if a Beam QR is scanned).
   Future<String?> scanQrAndExtract() async {
     final scanned = await _engine.scanQrCode();
     if (scanned == null || scanned.trim().isEmpty) return null;
@@ -863,6 +1103,12 @@ class AppController extends ChangeNotifier {
 
   @override
   void dispose() {
+    for (final client in _activeBeamClients.values) {
+      try {
+        client.close();
+      } catch (_) {}
+    }
+    _activeBeamClients.clear();
     _progressSub?.cancel();
     _sharedSub?.cancel();
     _completedController.close();

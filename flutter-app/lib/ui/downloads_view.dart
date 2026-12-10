@@ -5,6 +5,7 @@ import '../models/media_info.dart';
 import '../services/format_parser.dart';
 import '../state/app_controller.dart';
 import 'app_theme.dart';
+import 'qr_link_dialog.dart';
 
 enum _DownloadFilter { all, downloading, paused, completed, cancelled, failed }
 
@@ -673,7 +674,7 @@ class _DownloadTaskCard extends StatelessWidget {
                     ),
                   ],
 
-                  // Completed -> Play + Folder (desktop) + Remove
+                  // Completed -> Play + Folder + Wi-Fi Beam (desktop) + Remove
                   if (task.status == DownloadStatus.completed) ...[
                     if (isDesktop && task.filePath != null && task.filePath!.isNotEmpty) ...[
                       _ActionChipButton(
@@ -681,6 +682,17 @@ class _DownloadTaskCard extends StatelessWidget {
                         label: 'Play',
                         accent: AppTheme.emerald,
                         onTap: () => controller.openFile(task.filePath!),
+                      ),
+                      const SizedBox(width: 7),
+                      _ActionChipButton(
+                        icon: Icons.wifi_tethering_rounded,
+                        label: 'Beam',
+                        accent: AppTheme.cyan,
+                        onTap: () => showLanBeamDialog(
+                          context,
+                          filePath: task.filePath!,
+                          title: task.title,
+                        ),
                       ),
                       const SizedBox(width: 7),
                       _ActionChipButton(

@@ -84,9 +84,9 @@ class DesktopMediaEngine implements MediaEngine {
 
   @override
   Future<EngineStatus> initialize() async {
-    unawaited(_bridge.start((url) {
+    unawaited(_bridge.start((payload) {
       if (!_sharedTextController.isClosed) {
-        _sharedTextController.add(url);
+        _sharedTextController.add(payload.toWireString());
       }
     }));
     unawaited(DesktopBridge.registerWindowsProtocol());

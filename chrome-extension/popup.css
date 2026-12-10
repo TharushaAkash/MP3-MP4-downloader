@@ -5,12 +5,14 @@
 }
 
 body {
-  width: 356px;
+  width: 376px;
+  max-height: 560px;
   background: #050814;
   color: #f8fafc;
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   position: relative;
-  overflow: hidden;
+  overflow-x: hidden;
+  overflow-y: auto;
 }
 
 .bg-orb {
@@ -239,14 +241,80 @@ body {
 .section-label {
   font-size: 11.5px;
   font-weight: 800;
+  color: #cbd5e1;
+  margin-bottom: 8px;
+}
+
+.section-label.no-margin {
+  margin-bottom: 0;
+}
+
+.streams-card {
+  border-color: rgba(56, 189, 248, 0.32);
+  background: linear-gradient(135deg, rgba(14, 30, 56, 0.90), rgba(10, 18, 36, 0.94));
+}
+
+.section-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 5px;
+}
+
+.section-title-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.live-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #06b6d4;
+  box-shadow: 0 0 8px #06b6d4;
+}
+
+.count-pill {
+  font-size: 10px;
+  font-weight: 800;
+  color: #38bdf8;
+  background: rgba(56, 189, 248, 0.16);
+  border: 1px solid rgba(56, 189, 248, 0.32);
+  padding: 1px 6px;
+  border-radius: 999px;
+}
+
+.clear-btn {
+  background: transparent;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  color: #94a3b8;
+  font-size: 10.5px;
+  font-weight: 700;
+  border-radius: 7px;
+  padding: 2px 7px;
+  cursor: pointer;
+}
+
+.clear-btn:hover {
+  color: #f8fafc;
+  border-color: rgba(255, 255, 255, 0.25);
+}
+
+.section-hint {
+  font-size: 10.5px;
   color: #94a3b8;
   margin-bottom: 8px;
+  line-height: 1.35;
 }
 
 .detected-list {
   display: flex;
   flex-direction: column;
   gap: 6px;
+  max-height: 185px;
+  overflow-y: auto;
 }
 
 .detected-item {
@@ -256,8 +324,55 @@ body {
   gap: 8px;
   background: rgba(255, 255, 255, 0.04);
   border: 1px solid rgba(255, 255, 255, 0.08);
-  border-radius: 10px;
+  border-radius: 11px;
   padding: 7px 9px;
+}
+
+.stream-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  flex: 1;
+}
+
+.stream-badges {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.kind-pill {
+  font-size: 9.5px;
+  font-weight: 900;
+  letter-spacing: 0.2px;
+  padding: 1.5px 6px;
+  border-radius: 6px;
+  color: #e0f2fe;
+  background: rgba(6, 182, 212, 0.24);
+  border: 1px solid rgba(56, 189, 248, 0.40);
+}
+
+.kind-pill.master {
+  color: #ecfdf5;
+  background: rgba(16, 185, 129, 0.24);
+  border-color: rgba(52, 211, 153, 0.45);
+}
+
+.kind-pill.mp4 {
+  color: #ede9fe;
+  background: rgba(139, 92, 246, 0.24);
+  border-color: rgba(167, 139, 250, 0.45);
+}
+
+.quality-pill {
+  font-size: 9.5px;
+  font-weight: 800;
+  color: #fbbf24;
+  background: rgba(245, 158, 11, 0.16);
+  border: 1px solid rgba(251, 191, 36, 0.35);
+  padding: 1.5px 5px;
+  border-radius: 6px;
 }
 
 .detected-url {
@@ -274,10 +389,22 @@ body {
   background: rgba(56, 189, 248, 0.14);
   color: #38bdf8;
   border-radius: 8px;
-  padding: 4px 9px;
+  padding: 5px 10px;
   font-size: 11px;
   font-weight: 800;
   cursor: pointer;
+  white-space: nowrap;
+}
+
+.mini-btn.grab {
+  border: none;
+  color: #ffffff;
+  background: linear-gradient(135deg, #06b6d4, #6366f1);
+  box-shadow: 0 3px 10px rgba(6, 182, 212, 0.32);
+}
+
+.mini-btn:hover {
+  opacity: 0.92;
 }
 
 .footer {

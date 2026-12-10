@@ -8,15 +8,15 @@ import 'ui/splash_screen.dart';
 Future<void> main(List<String> args) async {
   WidgetsFlutterBinding.ensureInitialized();
 
-  final incomingUrl = DesktopBridge.parseIncomingArgUrl(args);
-  if (!Platform.isAndroid && !Platform.isIOS && incomingUrl != null) {
-    final forwarded = await DesktopBridge.forwardToRunningInstance(incomingUrl);
+  final incomingPayload = DesktopBridge.parseIncomingArgPayload(args);
+  if (!Platform.isAndroid && !Platform.isIOS && incomingPayload != null) {
+    final forwarded = await DesktopBridge.forwardToRunningInstance(incomingPayload);
     if (forwarded) {
       exit(0);
     }
   }
 
-  runApp(VeloGrabApp(initialIncomingUrl: incomingUrl));
+  runApp(VeloGrabApp(initialIncomingUrl: incomingPayload?.toWireString()));
 }
 
 class VeloGrabApp extends StatefulWidget {

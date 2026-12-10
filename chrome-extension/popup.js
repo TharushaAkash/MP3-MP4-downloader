@@ -6,10 +6,17 @@ const urlInput = document.getElementById('urlInput');
 const sendBtn = document.getElementById('sendBtn');
 const sendBtnLabel = document.getElementById('sendBtnLabel');
 const feedback = document.getElementById('feedback');
+const streamsSection = document.getElementById('streamsSection');
+const streamsCount = document.getElementById('streamsCount');
+const streamsList = document.getElementById('streamsList');
+const clearStreamsBtn = document.getElementById('clearStreamsBtn');
 const detectedSection = document.getElementById('detectedSection');
 const detectedList = document.getElementById('detectedList');
 
 let activeTabId = null;
+let activeTabUrl = '';
+let activeTabTitle = '';
+const capturedUrlsSet = new Set();
 
 function detectPlatform(url) {
   try {
@@ -49,6 +56,74 @@ async function refreshDesktopStatus() {
   }
 }
 
+async function loadCapturedStreams(tabId) {
+  capturedUrlsSet.clear();
+  try {
+    const res = await chrome.runtime.sendMessage({ type: 'GET_TAB_STREAMS', tabId });
+    const streams = Array.isArray(res?.streams) ? res.streams : [];
+    streamsList.innerHTML = '';
+
+    if (streams.length === 0) {
+      streamsSection.classList.add('hidden');
+      return;
+    }
+
+    streamsSection.classList.remove('hidden');
+    streamsCount.textContent = String(streams.length);
+
+    for (const s of streams) {
+      capturedUrlsSet.add(s.url);
+
+      const row = document.createElement('div');
+      row.className = 'detected-item';
+
+      const meta = document.createElement('div');
+      meta.className = 'stream-meta';
+
+      const badges = document.createElement('div');
+      badges.className = 'stream-badges';
+
+      const kindPill = document.createElement('span');
+      const kindLower = (s.kind || 'HLS').toLowerCase();
+      kindPill.className =
+        'kind-pill' +
+        (kindLower.includes('master') ? ' master' : kindLower === 'mp4' ? ' mp4' : '');
+      kindPill.textContent = s.kind || 'HLS';
+      badges.appendChild(kindPill);
+
+      if (s.qualityHint) {
+        const qPill = document.createElement('span');
+        qPill.className = 'quality-pill';
+        qPill.textContent = s.qualityHint;
+        badges.appendChild(qPill);
+      }
+
+      const label = document.createElement('span');
+      label.className = 'detected-url';
+      label.textContent = s.label || s.url;
+      label.title = s.url;
+
+      meta.appendChild(badges);
+      meta.appendChild(label);
+
+      const btn = document.createElement('button');
+      btn.className = 'mini-btn grab';
+      btn.textContent = 'Grab HD';
+      btn.addEventListener('click', () =>
+        triggerSend(s.url, {
+          referer: s.referer || activeTabUrl,
+          userAgent: s.userAgent || navigator.userAgent,
+          title: activeTabTitle
+        })
+      );
+
+      row.appendChild(meta);
+      row.appendChild(btn);
+      streamsList.appendChild(row);
+    }
+  } catch (_) {}
+}
+
 async function scanPageForDirectVideos(tabId) {
   try {
     const results = await chrome.scripting.executeScript({
@@ -62,7 +137,7 @@ async function scanPageForDirectVideos(tabId) {
         return Array.from(urls).slice(0, 4);
       }
     });
-    const list = results?.[0]?.result || [];
+    const list = (results?.[0]?.result || []).filter((u) => !capturedUrlsSet.has(u));
     if (list.length > 0) {
       detectedSection.classList.remove('hidden');
       detectedList.innerHTML = '';
@@ -78,7 +153,13 @@ async function scanPageForDirectVideos(tabId) {
         const btn = document.createElement('button');
         btn.className = 'mini-btn';
         btn.textContent = 'Send';
-        btn.addEventListener('click', () => triggerSend(mediaUrl));
+        btn.addEventListener('click', () =>
+          triggerSend(mediaUrl, {
+            referer: activeTabUrl,
+            userAgent: navigator.userAgent,
+            title: activeTabTitle
+          })
+        );
 
         row.appendChild(label);
         row.appendChild(btn);
@@ -90,7 +171,7 @@ async function scanPageForDirectVideos(tabId) {
   }
 }
 
-async function triggerSend(targetUrl) {
+async function triggerSend(targetUrl, opts = {}) {
   const url = (targetUrl || urlInput.value || '').trim();
   if (!/^https?:\/\//i.test(url)) {
     showFeedback('Please enter a valid http:// or https:// URL.', true);
@@ -102,26 +183,41 @@ async function triggerSend(targetUrl) {
   const res = await chrome.runtime.sendMessage({
     type: 'SEND_URL',
     url,
-    tabId: activeTabId
+    tabId: activeTabId,
+    referer: opts.referer || '',
+    userAgent: opts.userAgent || '',
+    title: opts.title || ''
   });
   sendBtn.disabled = false;
 
   if (res && res.ok) {
     if (res.mode === 'bridge') {
       sendBtnLabel.textContent = 'Sent to VeloGrab ✓';
-      showFeedback('Opened in VeloGrab Desktop & started extracting!');
+      showFeedback(
+        opts.referer
+          ? 'HD stream + browser headers sent to VeloGrab Desktop!'
+          : 'Opened in VeloGrab Desktop & started extracting!'
+      );
     } else {
       sendBtnLabel.textContent = 'Launching VeloGrab...';
       showFeedback('Launching VeloGrab Desktop with this link...');
     }
     setTimeout(() => {
-      sendBtnLabel.textContent = 'Send to VeloGrab Desktop';
+      sendBtnLabel.textContent = 'Send Page to VeloGrab Desktop';
     }, 2200);
   } else {
-    sendBtnLabel.textContent = 'Send to VeloGrab Desktop';
+    sendBtnLabel.textContent = 'Send Page to VeloGrab Desktop';
     showFeedback(res?.error || 'Could not reach VeloGrab Desktop.', true);
   }
 }
+
+clearStreamsBtn.addEventListener('click', async () => {
+  if (activeTabId == null) return;
+  await chrome.runtime.sendMessage({ type: 'CLEAR_TAB_STREAMS', tabId: activeTabId });
+  streamsSection.classList.add('hidden');
+  streamsList.innerHTML = '';
+  capturedUrlsSet.clear();
+});
 
 async function init() {
   refreshDesktopStatus();
@@ -129,10 +225,13 @@ async function init() {
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
   if (tab) {
     activeTabId = tab.id;
+    activeTabUrl = tab.url || '';
+    activeTabTitle = tab.title || '';
     pageTitle.textContent = tab.title || 'Active Browser Tab';
     if (tab.url && /^https?:\/\//i.test(tab.url)) {
       urlInput.value = tab.url;
       platformBadge.textContent = detectPlatform(tab.url);
+      await loadCapturedStreams(tab.id);
       scanPageForDirectVideos(tab.id);
     } else {
       platformBadge.textContent = 'Browser Page';

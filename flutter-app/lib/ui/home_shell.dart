@@ -22,12 +22,14 @@ class HomeShell extends StatefulWidget {
 class _HomeShellState extends State<HomeShell> {
   int _selectedIndex = 0;
   int _lastSeenSharedVersion = 0;
+  int _lastSeenDownloadsNavVersion = 0;
   StreamSubscription<DownloadTask>? _completedSub;
 
   @override
   void initState() {
     super.initState();
     _lastSeenSharedVersion = widget.controller.sharedUrlVersion;
+    _lastSeenDownloadsNavVersion = widget.controller.navigateToDownloadsVersion;
     widget.controller.addListener(_onControllerChanged);
     _completedSub = widget.controller.completedStream.listen(_onDownloadCompleted);
   }
@@ -90,6 +92,12 @@ class _HomeShellState extends State<HomeShell> {
       _lastSeenSharedVersion = widget.controller.sharedUrlVersion;
       if (_selectedIndex != 0 && mounted) {
         setState(() => _selectedIndex = 0);
+      }
+    }
+    if (widget.controller.navigateToDownloadsVersion != _lastSeenDownloadsNavVersion) {
+      _lastSeenDownloadsNavVersion = widget.controller.navigateToDownloadsVersion;
+      if (_selectedIndex != 1 && mounted) {
+        setState(() => _selectedIndex = 1);
       }
     }
   }

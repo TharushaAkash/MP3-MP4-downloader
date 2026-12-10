@@ -1,10 +1,13 @@
 import 'dart:convert';
+import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:media_downloader/models/media_info.dart';
 import 'package:media_downloader/services/desktop_bridge.dart';
 import 'package:media_downloader/services/format_parser.dart';
+import 'package:media_downloader/services/lan_beam_server.dart';
 import 'package:media_downloader/services/smart_web_extractor.dart';
 import 'package:media_downloader/services/update_checker.dart';
+import 'package:media_downloader/state/app_controller.dart';
 import 'package:media_downloader/ui/app_theme.dart';
 
 void main() {
@@ -207,7 +210,7 @@ void main() {
     expect(AccentPreset.fromId('unknown_value'), AccentPreset.indigo);
   });
 
-  test('DesktopBridge.parseIncomingArgUrl parses velograb:// protocol links and raw URLs', () {
+  test('DesktopBridge.parseIncomingArgUrl and IncomingMediaPayload handle referer/title roundtrip', () {
     expect(
       DesktopBridge.parseIncomingArgUrl(['velograb://extract?url=https%3A%2F%2Fyoutu.be%2Fabc123']),
       'https://youtu.be/abc123',
@@ -217,5 +220,48 @@ void main() {
       'https://www.youtube.com/watch?v=xyz',
     );
     expect(DesktopBridge.parseIncomingArgUrl(['--some-flag']), isNull);
+
+    final parsed = DesktopBridge.parseIncomingArgPayload([
+      'velograb://extract?url=https%3A%2F%2Fcdn.site%2Fmaster.m3u8&referer=https%3A%2F%2Fsite.com%2Fv1&title=My%20HD%20Video',
+    ]);
+    expect(parsed, isNotNull);
+    expect(parsed!.url, 'https://cdn.site/master.m3u8');
+    expect(parsed.referer, 'https://site.com/v1');
+    expect(parsed.title, 'My HD Video');
+
+    final wire = parsed.toWireString();
+    final restored = IncomingMediaPayload.parseWireString(wire);
+    expect(restored, isNotNull);
+    expect(restored!.url, parsed.url);
+    expect(restored.referer, parsed.referer);
+    expect(restored.title, parsed.title);
+  });
+
+  test('LanBeamServer & AppController.isLanBeamUrl validate Wi-Fi Beam URLs and transfer progress', () async {
+    expect(
+      AppController.isLanBeamUrl('http://192.168.1.10:47392/file/abc123?velograb_beam=1&name=test.mp4&size=1024'),
+      isTrue,
+    );
+    expect(AppController.isLanBeamUrl('https://youtu.be/abc123'), isFalse);
+
+    const status = LanBeamTransferStatus(active: true, bytesSent: 512, totalBytes: 1024, completedCount: 0);
+    expect(status.progress, closeTo(50.0, 0.01));
+
+    final tmpDir = await Directory.systemTemp.createTemp('velograb_beam_test_');
+    final tmpFile = File('${tmpDir.path}${Platform.pathSeparator}sample_clip.mp4');
+    await tmpFile.writeAsBytes(List<int>.filled(4096, 42));
+    final server = LanBeamServer();
+    try {
+      final ip = await LanBeamServer.detectLocalLanIp();
+      if (ip != null) {
+        final started = await server.startForFile(tmpFile.path);
+        expect(AppController.isLanBeamUrl(started.beamUrl), isTrue);
+        expect(started.fileName, 'sample_clip.mp4');
+        expect(started.fileSize, 4096);
+      }
+    } finally {
+      server.dispose();
+      await tmpDir.delete(recursive: true);
+    }
   });
 }

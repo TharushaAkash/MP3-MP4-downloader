@@ -360,9 +360,14 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
     final scanned = await widget.controller.scanQrAndExtract();
     if (!mounted) return;
     if (scanned == null) return;
+    final isBeam = AppController.isLanBeamUrl(scanned);
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-        content: Text('Scanned QR link — extracting...'),
+        content: Text(
+          isBeam
+              ? 'Wi-Fi Beam connected — receiving file directly from PC...'
+              : 'Scanned QR link — extracting...',
+        ),
         behavior: SnackBarBehavior.floating,
         duration: const Duration(seconds: 2),
       ),

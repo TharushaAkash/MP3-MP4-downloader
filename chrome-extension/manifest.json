@@ -1,15 +1,18 @@
 {
   "manifest_version": 3,
-  "name": "VeloGrab — Send to Desktop",
-  "version": "1.0.0",
-  "description": "Send any video, playlist, or media link straight to VeloGrab Desktop in 1 click or via right-click menu.",
+  "name": "VeloGrab — HD Stream Capture & Desktop Companion",
+  "version": "1.1.0",
+  "description": "IDM-style live HD stream sniffer (.m3u8, .mpd, .mp4) and 1-click sender for VeloGrab Desktop.",
   "permissions": [
     "contextMenus",
     "activeTab",
     "tabs",
-    "scripting"
+    "scripting",
+    "webRequest",
+    "storage"
   ],
   "host_permissions": [
+    "<all_urls>",
     "http://127.0.0.1:47391/*"
   ],
   "icons": {
@@ -19,7 +22,7 @@
   },
   "action": {
     "default_popup": "popup.html",
-    "default_title": "Send to VeloGrab Desktop",
+    "default_title": "VeloGrab — Send or Capture HD Streams",
     "default_icon": {
       "16": "icons/icon16.png",
       "48": "icons/icon48.png",

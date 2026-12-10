@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>VeloGrab — Send to Desktop</title>
+  <title>VeloGrab — Desktop Companion</title>
   <link rel="stylesheet" href="popup.css" />
 </head>
 <body>
@@ -16,7 +16,7 @@
         <img src="icons/icon48.png" alt="VeloGrab" class="logo" />
         <div>
           <div class="brand-name">VeloGrab</div>
-          <div class="brand-sub">Desktop Companion</div>
+          <div class="brand-sub">HD Stream Capture</div>
         </div>
       </div>
       <div id="statusPill" class="status-pill checking">
@@ -40,19 +40,31 @@
       />
       <button id="sendBtn" class="primary-btn">
         <span class="btn-icon">⚡</span>
-        <span id="sendBtnLabel">Send to VeloGrab Desktop</span>
+        <span id="sendBtnLabel">Send Page to VeloGrab Desktop</span>
       </button>
       <div id="feedback" class="feedback hidden"></div>
     </section>
 
+    <section id="streamsSection" class="card streams-card hidden">
+      <div class="section-header">
+        <div class="section-title-row">
+          <span class="live-dot"></span>
+          <span class="section-label no-margin">Captured HD Streams</span>
+          <span id="streamsCount" class="count-pill">0</span>
+        </div>
+        <button id="clearStreamsBtn" class="clear-btn" title="Clear captured streams for this tab">Clear</button>
+      </div>
+      <div class="section-hint">Play the video for 2 seconds to sniff protected HLS / MP4 streams with browser headers.</div>
+      <div id="streamsList" class="detected-list"></div>
+    </section>
+
     <section id="detectedSection" class="card hidden">
-      <div class="section-label">Detected Videos on Page</div>
+      <div class="section-label">Embedded Page Videos</div>
       <div id="detectedList" class="detected-list"></div>
     </section>
 
     <footer class="footer">
-      Tip: Right-click any video or link on any website and choose
-      <strong>Send link to VeloGrab Desktop</strong>.
+      Right-click any video/link → <strong>Send link to VeloGrab Desktop</strong>
     </footer>
   </div>
 
