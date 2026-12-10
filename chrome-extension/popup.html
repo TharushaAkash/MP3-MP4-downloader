@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>VeloGrab — Send to Desktop</title>
+  <link rel="stylesheet" href="popup.css" />
+</head>
+<body>
+  <div class="bg-orb orb-1"></div>
+  <div class="bg-orb orb-2"></div>
+
+  <div class="container">
+    <header class="header">
+      <div class="brand">
+        <img src="icons/icon48.png" alt="VeloGrab" class="logo" />
+        <div>
+          <div class="brand-name">VeloGrab</div>
+          <div class="brand-sub">Desktop Companion</div>
+        </div>
+      </div>
+      <div id="statusPill" class="status-pill checking">
+        <span class="dot"></span>
+        <span id="statusText">Checking...</span>
+      </div>
+    </header>
+
+    <section class="card">
+      <div class="card-top">
+        <span id="platformBadge" class="platform-badge">Web Page</span>
+        <span class="shortcut-hint">Alt+Shift+V</span>
+      </div>
+      <div id="pageTitle" class="page-title">Detecting current tab...</div>
+      <input
+        id="urlInput"
+        type="url"
+        class="url-input"
+        placeholder="https://youtube.com/watch?v=..."
+        spellcheck="false"
+      />
+      <button id="sendBtn" class="primary-btn">
+        <span class="btn-icon">⚡</span>
+        <span id="sendBtnLabel">Send to VeloGrab Desktop</span>
+      </button>
+      <div id="feedback" class="feedback hidden"></div>
+    </section>
+
+    <section id="detectedSection" class="card hidden">
+      <div class="section-label">Detected Videos on Page</div>
+      <div id="detectedList" class="detected-list"></div>
+    </section>
+
+    <footer class="footer">
+      Tip: Right-click any video or link on any website and choose
+      <strong>Send link to VeloGrab Desktop</strong>.
+    </footer>
+  </div>
+
+  <script src="popup.js"></script>
+</body>
+</html>

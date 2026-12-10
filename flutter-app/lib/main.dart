@@ -1,15 +1,28 @@
+import 'dart:io';
 import 'package:flutter/material.dart';
+import 'services/desktop_bridge.dart';
 import 'state/app_controller.dart';
 import 'ui/app_theme.dart';
 import 'ui/splash_screen.dart';
 
-void main() {
+Future<void> main(List<String> args) async {
   WidgetsFlutterBinding.ensureInitialized();
-  runApp(const VeloGrabApp());
+
+  final incomingUrl = DesktopBridge.parseIncomingArgUrl(args);
+  if (!Platform.isAndroid && !Platform.isIOS && incomingUrl != null) {
+    final forwarded = await DesktopBridge.forwardToRunningInstance(incomingUrl);
+    if (forwarded) {
+      exit(0);
+    }
+  }
+
+  runApp(VeloGrabApp(initialIncomingUrl: incomingUrl));
 }
 
 class VeloGrabApp extends StatefulWidget {
-  const VeloGrabApp({super.key});
+  final String? initialIncomingUrl;
+
+  const VeloGrabApp({super.key, this.initialIncomingUrl});
 
   @override
   State<VeloGrabApp> createState() => _VeloGrabAppState();
@@ -21,7 +34,7 @@ class _VeloGrabAppState extends State<VeloGrabApp> {
   @override
   void initState() {
     super.initState();
-    _controller = AppController()..init();
+    _controller = AppController()..init(initialUrl: widget.initialIncomingUrl);
   }
 
   @override

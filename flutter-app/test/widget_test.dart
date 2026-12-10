@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:media_downloader/models/media_info.dart';
+import 'package:media_downloader/services/desktop_bridge.dart';
 import 'package:media_downloader/services/format_parser.dart';
 import 'package:media_downloader/services/smart_web_extractor.dart';
 import 'package:media_downloader/services/update_checker.dart';
@@ -204,5 +205,17 @@ void main() {
     expect(AccentPreset.fromId('rose'), AccentPreset.rose);
     expect(AccentPreset.fromId('amber'), AccentPreset.amber);
     expect(AccentPreset.fromId('unknown_value'), AccentPreset.indigo);
+  });
+
+  test('DesktopBridge.parseIncomingArgUrl parses velograb:// protocol links and raw URLs', () {
+    expect(
+      DesktopBridge.parseIncomingArgUrl(['velograb://extract?url=https%3A%2F%2Fyoutu.be%2Fabc123']),
+      'https://youtu.be/abc123',
+    );
+    expect(
+      DesktopBridge.parseIncomingArgUrl(['https://www.youtube.com/watch?v=xyz']),
+      'https://www.youtube.com/watch?v=xyz',
+    );
+    expect(DesktopBridge.parseIncomingArgUrl(['--some-flag']), isNull);
   });
 }

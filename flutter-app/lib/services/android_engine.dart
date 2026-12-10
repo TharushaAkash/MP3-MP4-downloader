@@ -430,6 +430,24 @@ class AndroidMediaEngine implements MediaEngine {
   }
 
   @override
+  Future<String?> scanQrCode() async {
+    try {
+      final raw = await _methodChannel.invokeMethod<String>('scanQrCode');
+      final trimmed = raw?.trim() ?? '';
+      return trimmed.isNotEmpty ? trimmed : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  @override
+  Future<void> notifyMediaSaved(String path) async {
+    try {
+      await _methodChannel.invokeMethod('scanMediaFile', {'path': path});
+    } catch (_) {}
+  }
+
+  @override
   void dispose() {
     _eventSub?.cancel();
     _progressController.close();

@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -6,6 +7,7 @@ import '../models/media_info.dart';
 import '../services/format_parser.dart';
 import '../state/app_controller.dart';
 import 'app_theme.dart';
+import 'qr_link_dialog.dart';
 import 'sniffer_dialog.dart';
 
 class DownloaderView extends StatefulWidget {
@@ -32,6 +34,7 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
   String? _customVideoSaveDir;
   String? _detectedClipboardUrl;
   String? _dismissedClipboardUrl;
+  bool _savingThumbnail = false;
 
   static const List<MediaFormat> _playlistPresets = [
     MediaFormat(
@@ -353,6 +356,54 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
     );
   }
 
+  Future<void> _handleScanQr() async {
+    final scanned = await widget.controller.scanQrAndExtract();
+    if (!mounted) return;
+    if (scanned == null) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text('Scanned QR link — extracting...'),
+        behavior: SnackBarBehavior.floating,
+        duration: const Duration(seconds: 2),
+      ),
+    );
+  }
+
+  Future<void> _handleSaveThumbnail(MediaInfo media) async {
+    if (_savingThumbnail) return;
+    setState(() => _savingThumbnail = true);
+    try {
+      final savedPath = await widget.controller.saveThumbnail(
+        media,
+        overrideOutputDir: _customVideoSaveDir,
+      );
+      if (!mounted) return;
+      final isDesktop = !Platform.isAndroid && !Platform.isIOS;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          behavior: SnackBarBehavior.floating,
+          content: const Text('HD Thumbnail saved!'),
+          action: isDesktop
+              ? SnackBarAction(
+                  label: 'Open',
+                  onPressed: () => widget.controller.openFile(savedPath),
+                )
+              : null,
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          behavior: SnackBarBehavior.floating,
+          content: Text('Could not save thumbnail: ${e.toString().replaceFirst('Exception: ', '')}'),
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _savingThumbnail = false);
+    }
+  }
+
   Future<void> _startDownload(MediaInfo media, MediaFormat format) async {
     widget.controller.startDownload(
       media,
@@ -454,6 +505,54 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
                   ),
                 ),
                 const SizedBox(width: 8),
+                if (Platform.isAndroid) ...[
+                  Tooltip(
+                    message: 'Scan QR code from VeloGrab Desktop',
+                    child: InkWell(
+                      onTap: c.extracting ? null : _handleScanQr,
+                      borderRadius: BorderRadius.circular(99),
+                      child: Container(
+                        width: 38,
+                        height: 38,
+                        decoration: BoxDecoration(
+                          gradient: AppTheme.primaryGradient,
+                          shape: BoxShape.circle,
+                          boxShadow: [
+                            BoxShadow(
+                              color: AppTheme.accentPrimary.withValues(alpha: 0.35),
+                              blurRadius: 12,
+                            ),
+                          ],
+                        ),
+                        child: const Icon(Icons.qr_code_scanner_rounded, size: 19, color: Colors.white),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                ] else if (RegExp(r'^https?://', caseSensitive: false).hasMatch(_urlController.text.trim())) ...[
+                  Tooltip(
+                    message: 'Send link to phone via QR',
+                    child: InkWell(
+                      onTap: () => showQrLinkDialog(
+                        context,
+                        url: _urlController.text.trim(),
+                        title: media?.title ?? playlist?.title,
+                      ),
+                      borderRadius: BorderRadius.circular(99),
+                      child: Container(
+                        width: 38,
+                        height: 38,
+                        decoration: BoxDecoration(
+                          color: AppTheme.surface.withValues(alpha: 0.85),
+                          shape: BoxShape.circle,
+                          border: Border.all(color: AppTheme.accentPrimary.withValues(alpha: 0.4)),
+                        ),
+                        child: Icon(Icons.qr_code_2_rounded, size: 19, color: AppTheme.accentHighlight),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                ],
                 Tooltip(
                   message: _urlController.text.trim().isNotEmpty ? 'Re-extract link' : 'Refresh Home & Engine',
                   child: InkWell(
@@ -1036,6 +1135,37 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
                                   ),
                                 ),
                               ),
+                            InkWell(
+                              onTap: () => showQrLinkDialog(
+                                context,
+                                url: playlist.url,
+                                title: playlist.title,
+                              ),
+                              borderRadius: BorderRadius.circular(99),
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
+                                decoration: BoxDecoration(
+                                  color: Colors.white.withValues(alpha: 0.06),
+                                  borderRadius: BorderRadius.circular(99),
+                                  border: Border.all(color: Colors.white.withValues(alpha: 0.14)),
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(Icons.qr_code_2_rounded, size: 13, color: AppTheme.accentHighlight),
+                                    const SizedBox(width: 4),
+                                    Text(
+                                      'QR to Phone',
+                                      style: TextStyle(
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w700,
+                                        color: AppTheme.accentHighlight,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
                           ],
                         ),
                         const SizedBox(height: 8),
@@ -1602,6 +1732,30 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
                         },
                         icon: const Icon(Icons.open_in_new_rounded, size: 16),
                         label: const Text('Source', style: TextStyle(fontSize: 12)),
+                      ),
+                      if (media.thumbnail != null && media.thumbnail!.isNotEmpty)
+                        OutlinedButton.icon(
+                          onPressed: _savingThumbnail ? null : () => _handleSaveThumbnail(media),
+                          icon: _savingThumbnail
+                              ? const SizedBox(
+                                  width: 14,
+                                  height: 14,
+                                  child: CircularProgressIndicator(strokeWidth: 2),
+                                )
+                              : Icon(Icons.image_outlined, size: 16, color: AppTheme.accentHighlight),
+                          label: Text(
+                            _savingThumbnail ? 'Saving...' : 'Save Thumbnail',
+                            style: const TextStyle(fontSize: 12),
+                          ),
+                        ),
+                      OutlinedButton.icon(
+                        onPressed: () => showQrLinkDialog(
+                          context,
+                          url: media.webpageUrl,
+                          title: media.title,
+                        ),
+                        icon: Icon(Icons.qr_code_2_rounded, size: 16, color: AppTheme.accentHighlight),
+                        label: const Text('QR to Phone', style: TextStyle(fontSize: 12)),
                       ),
                       if (media.description != null)
                         OutlinedButton(

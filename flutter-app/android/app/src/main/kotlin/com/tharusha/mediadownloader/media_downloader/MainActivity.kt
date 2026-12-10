@@ -14,6 +14,7 @@ import android.os.Build
 import android.os.Environment
 import android.os.Handler
 import android.os.Looper
+import com.google.zxing.integration.android.IntentIntegrator
 import com.yausername.aria2c.Aria2c
 import com.yausername.ffmpeg.FFmpeg
 import com.yausername.youtubedl_android.YoutubeDL
@@ -39,6 +40,7 @@ class MainActivity : FlutterActivity() {
         private const val REQ_SNIFFER = 9041
         private const val REQ_POST_NOTIF = 9042
         private const val REQ_COOKIE_LOGIN = 9043
+        private const val REQ_QR_SCAN = 9044
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -50,6 +52,7 @@ class MainActivity : FlutterActivity() {
     private var sharedText: String? = null
     private var pendingSnifferResult: MethodChannel.Result? = null
     private var pendingCookieLoginResult: MethodChannel.Result? = null
+    private var pendingQrResult: MethodChannel.Result? = null
     private val activeDownloadsCount = AtomicInteger(0)
     @Volatile
     private var lastProgressNotifMs = 0L
@@ -193,6 +196,13 @@ class MainActivity : FlutterActivity() {
             }
             return
         }
+        if (requestCode == REQ_QR_SCAN) {
+            val cb = pendingQrResult
+            pendingQrResult = null
+            val scanResult = IntentIntegrator.parseActivityResult(resultCode, data)
+            cb?.success(scanResult?.contents)
+            return
+        }
         super.onActivityResult(requestCode, resultCode, data)
     }
 
@@ -326,6 +336,35 @@ class MainActivity : FlutterActivity() {
                             android.webkit.CookieManager.getInstance().removeAllCookies(null)
                             android.webkit.CookieManager.getInstance().flush()
                         } catch (_: Throwable) {}
+                        result.success(true)
+                    }
+
+                    "scanQrCode" -> {
+                        pendingQrResult = result
+                        try {
+                            val integrator = IntentIntegrator(this)
+                            integrator.setDesiredBarcodeFormats(IntentIntegrator.QR_CODE)
+                            integrator.setPrompt("Point camera at VeloGrab Desktop QR code")
+                            integrator.setBeepEnabled(true)
+                            integrator.setOrientationLocked(false)
+                            integrator.setRequestCode(REQ_QR_SCAN)
+                            integrator.initiateScan()
+                        } catch (e: Throwable) {
+                            pendingQrResult = null
+                            result.error("QR_SCAN_FAILED", e.message ?: e.toString(), null)
+                        }
+                    }
+
+                    "scanMediaFile" -> {
+                        val path = call.argument<String>("path")
+                        if (!path.isNullOrBlank() && File(path).exists()) {
+                            MediaScannerConnection.scanFile(
+                                applicationContext,
+                                arrayOf(path),
+                                null,
+                                null
+                            )
+                        }
                         result.success(true)
                     }
 

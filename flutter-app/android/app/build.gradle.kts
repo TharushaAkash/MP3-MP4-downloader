@@ -48,6 +48,7 @@ dependencies {
     implementation("io.github.junkfood02.youtubedl-android:ffmpeg:$youtubedlAndroidVersion")
     implementation("io.github.junkfood02.youtubedl-android:aria2c:$youtubedlAndroidVersion")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
+    implementation("com.journeyapps:zxing-android-embedded:4.3.0")
 }
 
 kotlin {

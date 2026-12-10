@@ -1,0 +1,40 @@
+{
+  "manifest_version": 3,
+  "name": "VeloGrab — Send to Desktop",
+  "version": "1.0.0",
+  "description": "Send any video, playlist, or media link straight to VeloGrab Desktop in 1 click or via right-click menu.",
+  "permissions": [
+    "contextMenus",
+    "activeTab",
+    "tabs",
+    "scripting"
+  ],
+  "host_permissions": [
+    "http://127.0.0.1:47391/*"
+  ],
+  "icons": {
+    "16": "icons/icon16.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "Send to VeloGrab Desktop",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    }
+  },
+  "background": {
+    "service_worker": "background.js"
+  },
+  "commands": {
+    "send-current-tab": {
+      "suggested_key": {
+        "default": "Alt+Shift+V"
+      },
+      "description": "Send current page link to VeloGrab Desktop"
+    }
+  }
+}

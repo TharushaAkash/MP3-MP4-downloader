@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
+import 'package:http/http.dart' as http;
+import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
 import '../models/media_info.dart';
 import '../services/format_parser.dart';
@@ -94,7 +96,7 @@ class AppController extends ChangeNotifier {
       currentPlaylist!.entries.isNotEmpty &&
       selectedPlaylistIds.length == currentPlaylist!.entries.length;
 
-  Future<void> init() async {
+  Future<void> init({String? initialUrl}) async {
     initializing = true;
     notifyListeners();
 
@@ -104,9 +106,13 @@ class AppController extends ChangeNotifier {
     initializing = false;
     notifyListeners();
 
-    final shared = await _engine.getInitialSharedText();
-    if (shared != null && shared.trim().isNotEmpty) {
-      _handleIncomingSharedText(shared);
+    if (initialUrl != null && initialUrl.trim().isNotEmpty) {
+      _handleIncomingSharedText(initialUrl);
+    } else {
+      final shared = await _engine.getInitialSharedText();
+      if (shared != null && shared.trim().isNotEmpty) {
+        _handleIncomingSharedText(shared);
+      }
     }
 
     // Silent background check for newer GitHub releases
@@ -783,6 +789,76 @@ class AppController extends ChangeNotifier {
 
   Future<void> openFile(String path, {bool revealInFolder = false}) async {
     await _engine.openFileOrFolder(path, revealInFolder: revealInFolder);
+  }
+
+  /// Launches the native Android QR scanner and auto-extracts any scanned URL.
+  Future<String?> scanQrAndExtract() async {
+    final scanned = await _engine.scanQrCode();
+    if (scanned == null || scanned.trim().isEmpty) return null;
+    final urlMatch = RegExp(r'https?://\S+', caseSensitive: false).firstMatch(scanned);
+    if (urlMatch == null) return null;
+    final url = urlMatch.group(0)!.trim();
+    _handleIncomingSharedText(url);
+    return url;
+  }
+
+  /// Downloads the highest-resolution thumbnail image (trying YouTube maxresdefault first)
+  /// to the target folder and indexes it in Android Gallery if on mobile.
+  Future<String> saveThumbnail(MediaInfo media, {String? overrideOutputDir}) async {
+    final thumbUrl = media.thumbnail?.trim() ?? '';
+    if (thumbUrl.isEmpty) {
+      throw Exception('No thumbnail image available for this video.');
+    }
+
+    final dirPath = (overrideOutputDir != null && overrideOutputDir.trim().isNotEmpty)
+        ? overrideOutputDir.trim()
+        : effectiveDownloadDir;
+    if (dirPath.isEmpty) {
+      throw Exception('Download folder is not ready yet.');
+    }
+    final dir = Directory(dirPath);
+    if (!await dir.exists()) {
+      await dir.create(recursive: true);
+    }
+
+    final headers = <String, String>{
+      'User-Agent': media.userAgent ??
+          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
+              '(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+      if (media.referer != null && media.referer!.isNotEmpty) 'Referer': media.referer!,
+    };
+
+    http.Response? resp;
+    // Try uncompressed 1280x720 YouTube maxresdefault first
+    if (media.platform == 'YouTube' && media.id != null && media.id!.isNotEmpty) {
+      try {
+        final maxRes = await http
+            .get(Uri.parse('https://i.ytimg.com/vi/${media.id}/maxresdefault.jpg'), headers: headers)
+            .timeout(const Duration(seconds: 10));
+        if (maxRes.statusCode == 200 && maxRes.bodyBytes.length > 10000) {
+          resp = maxRes;
+        }
+      } catch (_) {}
+    }
+
+    resp ??= await http.get(Uri.parse(thumbUrl), headers: headers).timeout(const Duration(seconds: 15));
+    if (resp.statusCode < 200 || resp.statusCode >= 300 || resp.bodyBytes.isEmpty) {
+      throw Exception('Failed to download thumbnail (HTTP ${resp.statusCode}).');
+    }
+
+    final contentType = (resp.headers['content-type'] ?? '').toLowerCase();
+    String ext = 'jpg';
+    if (contentType.contains('png') || thumbUrl.toLowerCase().contains('.png')) {
+      ext = 'png';
+    } else if (contentType.contains('webp') || thumbUrl.toLowerCase().contains('.webp')) {
+      ext = 'webp';
+    }
+
+    final baseName = sanitizeFileName(media.title);
+    final filePath = p.join(dirPath, '$baseName - thumbnail.$ext');
+    await File(filePath).writeAsBytes(resp.bodyBytes);
+    await _engine.notifyMediaSaved(filePath);
+    return filePath;
   }
 
   @override

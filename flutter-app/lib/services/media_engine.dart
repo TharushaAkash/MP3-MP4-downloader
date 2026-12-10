@@ -60,6 +60,10 @@ abstract class MediaEngine {
 
   Future<void> clearSocialCookies();
 
+  Future<String?> scanQrCode();
+
+  Future<void> notifyMediaSaved(String path);
+
   void dispose();
 }
 

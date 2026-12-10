@@ -6,12 +6,15 @@ import 'package:http/http.dart' as http;
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import '../models/media_info.dart';
+import 'desktop_bridge.dart';
 import 'format_parser.dart';
 import 'media_engine.dart';
 import 'smart_web_extractor.dart';
 
 class DesktopMediaEngine implements MediaEngine {
   final _progressController = StreamController<DownloadProgressEvent>.broadcast();
+  final _sharedTextController = StreamController<String>.broadcast();
+  final DesktopBridge _bridge = DesktopBridge();
   final Map<String, Process> _activeProcesses = {};
   final Map<String, ({MediaInfo info, DateTime expiresAt})> _cache = {};
   final Map<String, ({PlaylistInfo info, DateTime expiresAt})> _playlistCache = {};
@@ -28,7 +31,7 @@ class DesktopMediaEngine implements MediaEngine {
   Stream<DownloadProgressEvent> get progressStream => _progressController.stream;
 
   @override
-  Stream<String> get sharedTextStream => const Stream<String>.empty();
+  Stream<String> get sharedTextStream => _sharedTextController.stream;
 
   String get _exeSuffix => Platform.isWindows ? '.exe' : '';
 
@@ -81,6 +84,13 @@ class DesktopMediaEngine implements MediaEngine {
 
   @override
   Future<EngineStatus> initialize() async {
+    unawaited(_bridge.start((url) {
+      if (!_sharedTextController.isClosed) {
+        _sharedTextController.add(url);
+      }
+    }));
+    unawaited(DesktopBridge.registerWindowsProtocol());
+
     _ytDlpPath = await _findExecutable('yt-dlp');
     _ffmpegPath = await _findExecutable('ffmpeg');
     _denoPath = await _findExecutable('deno');
@@ -753,7 +763,14 @@ class DesktopMediaEngine implements MediaEngine {
   }
 
   @override
+  Future<String?> scanQrCode() async => null;
+
+  @override
+  Future<void> notifyMediaSaved(String path) async {}
+
+  @override
   void dispose() {
+    _bridge.stop();
     _activeExtractProc?.kill(ProcessSignal.sigkill);
     _activeExtractProc = null;
     for (final proc in _activeProcesses.values) {
@@ -761,5 +778,6 @@ class DesktopMediaEngine implements MediaEngine {
     }
     _activeProcesses.clear();
     _progressController.close();
+    _sharedTextController.close();
   }
 }
