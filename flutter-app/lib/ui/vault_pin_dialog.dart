@@ -43,12 +43,37 @@ class _VaultPinDialogState extends State<_VaultPinDialog> {
   // change -> 0: verify current pin, 1: create new pin, 2: confirm new pin
   int _step = 0;
 
+  bool _biometricBusy = false;
+
+  bool get _canBiometric =>
+      widget.mode == VaultPinMode.unlock &&
+      widget.controller.biometricAvailable &&
+      widget.controller.biometricVaultEnabled;
+
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _focusNode.requestFocus();
+      if (!mounted) return;
+      _focusNode.requestFocus();
+      if (_canBiometric) {
+        _triggerBiometricUnlock();
+      }
     });
+  }
+
+  Future<void> _triggerBiometricUnlock() async {
+    if (_biometricBusy || !_canBiometric) return;
+    setState(() {
+      _biometricBusy = true;
+      _error = null;
+    });
+    final ok = await widget.controller.unlockVaultWithBiometrics();
+    if (!mounted) return;
+    setState(() => _biometricBusy = false);
+    if (ok) {
+      Navigator.of(context).pop(true);
+    }
   }
 
   @override
@@ -342,6 +367,26 @@ class _VaultPinDialogState extends State<_VaultPinDialog> {
                         ),
                       ],
                     ),
+                    if (_canBiometric) ...[
+                      const SizedBox(height: 16),
+                      SizedBox(
+                        width: double.infinity,
+                        child: OutlinedButton.icon(
+                          onPressed: _biometricBusy ? null : _triggerBiometricUnlock,
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: const Color(0xFFE9D5FF),
+                            side: BorderSide(color: vaultAccent.withValues(alpha: 0.55)),
+                            padding: const EdgeInsets.symmetric(vertical: 11),
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                          ),
+                          icon: const Icon(Icons.fingerprint_rounded, size: 21, color: vaultAccent),
+                          label: Text(
+                            _biometricBusy ? 'Checking Biometrics...' : 'Unlock with Fingerprint / Face',
+                            style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13),
+                          ),
+                        ),
+                      ),
+                    ],
                   ],
                 ),
               ],

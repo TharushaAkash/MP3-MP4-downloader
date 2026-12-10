@@ -25,6 +25,8 @@ class AppController extends ChangeNotifier {
   static const _customCookiesFileKey = 'custom_cookies_file_v1';
   static const _vaultPinHashKey = 'private_vault_pin_hash_v1';
   static const _autoVaultAdultKey = 'auto_vault_adult_v1';
+  static const _biometricVaultKey = 'private_vault_biometric_v1';
+  static const _vaultAutoLockKey = 'private_vault_autolock_v1';
   static const _totalDataBytesKey = 'stats_total_data_bytes_v1';
   static const _monthlyDataBytesKey = 'stats_monthly_data_bytes_v1';
   static const _monthlyBucketKey = 'stats_monthly_bucket_v1';
@@ -39,6 +41,7 @@ class AppController extends ChangeNotifier {
   final Set<String> _runningTaskIds = {};
   final Map<String, http.Client> _activeBeamClients = {};
   final Map<String, HttpClient> _activePushClients = {};
+  Timer? _vaultAutoLockTimer;
 
   Stream<DownloadTask> get completedStream => _completedController.stream;
 
@@ -71,6 +74,9 @@ class AppController extends ChangeNotifier {
   String _vaultPinHash = '';
   bool vaultUnlocked = false;
   bool autoVaultAdultSites = false;
+  bool biometricAvailable = false;
+  bool biometricVaultEnabled = true;
+  String vaultAutoLockMode = 'leave'; // 'leave', '1m', '5m', 'minimize'
 
   // Persistent Data Usage telemetry (MB / GB)
   int totalDataUsedBytes = 0;
@@ -164,6 +170,7 @@ class AppController extends ChangeNotifier {
     await _loadPrefs();
     engineStatus = await _engine.initialize();
     androidCookiesConnected = await _engine.hasSocialCookies();
+    biometricAvailable = await _engine.canUseBiometrics();
     initializing = false;
     notifyListeners();
 
@@ -260,6 +267,8 @@ class AppController extends ChangeNotifier {
       customCookiesFile = prefs.getString(_customCookiesFileKey) ?? '';
       _vaultPinHash = prefs.getString(_vaultPinHashKey) ?? '';
       autoVaultAdultSites = prefs.getBool(_autoVaultAdultKey) ?? false;
+      biometricVaultEnabled = prefs.getBool(_biometricVaultKey) ?? true;
+      vaultAutoLockMode = prefs.getString(_vaultAutoLockKey) ?? 'leave';
       _engine.configureDesktopCookies(
         browser: desktopBrowserCookies,
         cookiesFilePath: customCookiesFile,
@@ -540,6 +549,7 @@ class AppController extends ChangeNotifier {
     if (clean.length < 4) return;
     _vaultPinHash = hashVaultPin(clean);
     vaultUnlocked = true;
+    _scheduleVaultAutoLock();
     notifyListeners();
     try {
       final prefs = await SharedPreferences.getInstance();
@@ -555,14 +565,71 @@ class AppController extends ChangeNotifier {
   bool unlockVault(String pin) {
     if (!verifyVaultPin(pin)) return false;
     vaultUnlocked = true;
+    _scheduleVaultAutoLock();
     notifyListeners();
     return true;
   }
 
+  Future<bool> unlockVaultWithBiometrics() async {
+    if (!biometricAvailable || !biometricVaultEnabled) return false;
+    final ok = await _engine.authenticateBiometric(
+      reason: 'Verify with Fingerprint or Face to open Private Vault',
+    );
+    if (!ok) return false;
+    vaultUnlocked = true;
+    _scheduleVaultAutoLock();
+    notifyListeners();
+    return true;
+  }
+
+  void _scheduleVaultAutoLock() {
+    _vaultAutoLockTimer?.cancel();
+    _vaultAutoLockTimer = null;
+    if (!vaultUnlocked) return;
+    Duration? delay;
+    if (vaultAutoLockMode == '1m') {
+      delay = const Duration(minutes: 1);
+    } else if (vaultAutoLockMode == '5m') {
+      delay = const Duration(minutes: 5);
+    }
+    if (delay != null) {
+      _vaultAutoLockTimer = Timer(delay, lockVault);
+    }
+  }
+
+  void onTabChanged(int newTabIndex) {
+    if (vaultUnlocked && vaultAutoLockMode == 'leave' && newTabIndex != 1) {
+      lockVault();
+    }
+  }
+
   void lockVault() {
+    _vaultAutoLockTimer?.cancel();
+    _vaultAutoLockTimer = null;
     if (!vaultUnlocked) return;
     vaultUnlocked = false;
     notifyListeners();
+  }
+
+  Future<void> setBiometricVaultEnabled(bool enabled) async {
+    if (biometricVaultEnabled == enabled) return;
+    biometricVaultEnabled = enabled;
+    notifyListeners();
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool(_biometricVaultKey, enabled);
+    } catch (_) {}
+  }
+
+  Future<void> setVaultAutoLockMode(String mode) async {
+    if (vaultAutoLockMode == mode) return;
+    vaultAutoLockMode = mode;
+    _scheduleVaultAutoLock();
+    notifyListeners();
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_vaultAutoLockKey, mode);
+    } catch (_) {}
   }
 
   Future<bool> changeVaultPin(String currentPin, String newPin) async {
@@ -1825,6 +1892,7 @@ class AppController extends ChangeNotifier {
 
   @override
   void dispose() {
+    _vaultAutoLockTimer?.cancel();
     for (final client in _activeBeamClients.values) {
       try {
         client.close();

@@ -494,6 +494,81 @@ class SettingsView extends StatelessWidget {
                     ],
                   ),
                   Divider(height: 26, color: Colors.white.withValues(alpha: 0.08)),
+                  const Text(
+                    'Auto-Lock Vault (plus Manual Lock anytime)',
+                    style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: AppTheme.textSecondary),
+                  ),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: const [
+                      ('leave', 'On Tab Leave'),
+                      ('1m', 'After 1 min'),
+                      ('5m', 'After 5 min'),
+                      ('minimize', 'Minimize Only'),
+                    ].map((opt) {
+                      final selected = controller.vaultAutoLockMode == opt.$1;
+                      return InkWell(
+                        onTap: () => controller.setVaultAutoLockMode(opt.$1),
+                        borderRadius: BorderRadius.circular(11),
+                        child: AnimatedContainer(
+                          duration: const Duration(milliseconds: 160),
+                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                          decoration: BoxDecoration(
+                            color: selected
+                                ? const Color(0xFFA855F7).withValues(alpha: 0.28)
+                                : Colors.white.withValues(alpha: 0.04),
+                            borderRadius: BorderRadius.circular(11),
+                            border: Border.all(
+                              color: selected
+                                  ? const Color(0xFFA855F7)
+                                  : Colors.white.withValues(alpha: 0.10),
+                            ),
+                          ),
+                          child: Text(
+                            opt.$2,
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: selected ? FontWeight.w800 : FontWeight.w600,
+                              color: selected ? Colors.white : AppTheme.textSecondary,
+                            ),
+                          ),
+                        ),
+                      );
+                    }).toList(),
+                  ),
+                  if (Platform.isAndroid && controller.biometricAvailable) ...[
+                    Divider(height: 26, color: Colors.white.withValues(alpha: 0.08)),
+                    Row(
+                      children: [
+                        const Icon(Icons.fingerprint_rounded, size: 21, color: Color(0xFFD8B4FE)),
+                        const SizedBox(width: 11),
+                        const Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                'Fingerprint / Face Unlock',
+                                style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700),
+                              ),
+                              SizedBox(height: 2),
+                              Text(
+                                'Unlock Private Vault instantly with your Android biometrics',
+                                style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondary),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Switch(
+                          value: controller.biometricVaultEnabled,
+                          onChanged: controller.setBiometricVaultEnabled,
+                        ),
+                      ],
+                    ),
+                  ],
+                  Divider(height: 26, color: Colors.white.withValues(alpha: 0.08)),
                   Row(
                     children: [
                       const Icon(Icons.auto_awesome_rounded, size: 19, color: Color(0xFFD8B4FE)),
@@ -503,12 +578,12 @@ class SettingsView extends StatelessWidget {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text(
-                              'Auto-Toggle Vault on 18+ Sites',
+                              'Smart Auto-Vault',
                               style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700),
                             ),
                             SizedBox(height: 2),
                             Text(
-                              'Automatically pre-enables "Save to Private Vault" after extracting adult links',
+                              'Automatically pre-enables "Save to Private Vault" for sensitive or private links',
                               style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondary),
                             ),
                           ],

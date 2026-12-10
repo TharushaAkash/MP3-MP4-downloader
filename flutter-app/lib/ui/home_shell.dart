@@ -103,17 +103,23 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
     );
   }
 
+  void _selectTab(int idx) {
+    if (_selectedIndex == idx) return;
+    setState(() => _selectedIndex = idx);
+    widget.controller.onTabChanged(idx);
+  }
+
   void _onControllerChanged() {
     if (widget.controller.sharedUrlVersion != _lastSeenSharedVersion) {
       _lastSeenSharedVersion = widget.controller.sharedUrlVersion;
       if (_selectedIndex != 0 && mounted) {
-        setState(() => _selectedIndex = 0);
+        _selectTab(0);
       }
     }
     if (widget.controller.navigateToDownloadsVersion != _lastSeenDownloadsNavVersion) {
       _lastSeenDownloadsNavVersion = widget.controller.navigateToDownloadsVersion;
       if (_selectedIndex != 1 && mounted) {
-        setState(() => _selectedIndex = 1);
+        _selectTab(1);
       }
     }
   }
@@ -139,12 +145,12 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
         final pages = [
           DownloaderView(
             controller: widget.controller,
-            onNavigateToDownloads: () => setState(() => _selectedIndex = 1),
+            onNavigateToDownloads: () => _selectTab(1),
           ),
           DownloadsView(controller: widget.controller),
           WatchlistView(
             controller: widget.controller,
-            onNavigateToDownloads: () => setState(() => _selectedIndex = 1),
+            onNavigateToDownloads: () => _selectTab(1),
           ),
           SettingsView(controller: widget.controller),
           AboutView(controller: widget.controller),
@@ -226,7 +232,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                               icon: Icons.auto_awesome_rounded,
                               label: 'Extract',
                               selected: _selectedIndex == 0,
-                              onTap: () => setState(() => _selectedIndex = 0),
+                              onTap: () => _selectTab(0),
                             ),
                             const SizedBox(height: 6),
                             _SidebarNavItem(
@@ -234,7 +240,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                               label: 'Downloads',
                               badgeCount: activeCount,
                               selected: _selectedIndex == 1,
-                              onTap: () => setState(() => _selectedIndex = 1),
+                              onTap: () => _selectTab(1),
                             ),
                             const SizedBox(height: 6),
                             _SidebarNavItem(
@@ -242,14 +248,14 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                               label: 'Watchlist',
                               badgeCount: watchlistNewCount,
                               selected: _selectedIndex == 2,
-                              onTap: () => setState(() => _selectedIndex = 2),
+                              onTap: () => _selectTab(2),
                             ),
                             const SizedBox(height: 6),
                             _SidebarNavItem(
                               icon: Icons.tune_rounded,
                               label: 'Settings',
                               selected: _selectedIndex == 3,
-                              onTap: () => setState(() => _selectedIndex = 3),
+                              onTap: () => _selectTab(3),
                             ),
                             const SizedBox(height: 6),
                             _SidebarNavItem(
@@ -257,11 +263,11 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                               label: 'About',
                               badgeCount: hasAppUpdate ? 1 : 0,
                               selected: _selectedIndex == 4,
-                              onTap: () => setState(() => _selectedIndex = 4),
+                              onTap: () => _selectTab(4),
                             ),
                             const Spacer(),
                             InkWell(
-                              onTap: () => setState(() => _selectedIndex = 4),
+                              onTap: () => _selectTab(4),
                               borderRadius: BorderRadius.circular(14),
                               child: Container(
                                 padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
@@ -343,7 +349,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                             icon: Icons.auto_awesome_rounded,
                             label: 'Extract',
                             selected: _selectedIndex == 0,
-                            onTap: () => setState(() => _selectedIndex = 0),
+                            onTap: () => _selectTab(0),
                           ),
                         ),
                         Expanded(
@@ -352,7 +358,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                             label: 'Downloads',
                             badgeCount: activeCount,
                             selected: _selectedIndex == 1,
-                            onTap: () => setState(() => _selectedIndex = 1),
+                            onTap: () => _selectTab(1),
                           ),
                         ),
                         Expanded(
@@ -361,7 +367,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                             label: 'Watch',
                             badgeCount: watchlistNewCount,
                             selected: _selectedIndex == 2,
-                            onTap: () => setState(() => _selectedIndex = 2),
+                            onTap: () => _selectTab(2),
                           ),
                         ),
                         Expanded(
@@ -369,7 +375,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                             icon: Icons.tune_rounded,
                             label: 'Settings',
                             selected: _selectedIndex == 3,
-                            onTap: () => setState(() => _selectedIndex = 3),
+                            onTap: () => _selectTab(3),
                           ),
                         ),
                         Expanded(
@@ -378,7 +384,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                             label: 'About',
                             badgeCount: hasAppUpdate ? 1 : 0,
                             selected: _selectedIndex == 4,
-                            onTap: () => setState(() => _selectedIndex = 4),
+                            onTap: () => _selectTab(4),
                           ),
                         ),
                       ],

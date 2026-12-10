@@ -776,6 +776,12 @@ class DesktopMediaEngine implements MediaEngine {
   Future<void> notifyMediaSaved(String path) async {}
 
   @override
+  Future<bool> canUseBiometrics() async => false;
+
+  @override
+  Future<bool> authenticateBiometric({String reason = 'Verify to unlock Private Vault'}) async => false;
+
+  @override
   void dispose() {
     _bridge.stop();
     _activeExtractProc?.kill(ProcessSignal.sigkill);

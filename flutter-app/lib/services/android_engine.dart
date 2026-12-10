@@ -455,6 +455,24 @@ class AndroidMediaEngine implements MediaEngine {
   }
 
   @override
+  Future<bool> canUseBiometrics() async {
+    try {
+      return await _methodChannel.invokeMethod<bool>('canUseBiometrics') == true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  @override
+  Future<bool> authenticateBiometric({String reason = 'Verify to unlock Private Vault'}) async {
+    try {
+      return await _methodChannel.invokeMethod<bool>('authenticateBiometric', {'reason': reason}) == true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  @override
   void dispose() {
     _eventSub?.cancel();
     _progressController.close();

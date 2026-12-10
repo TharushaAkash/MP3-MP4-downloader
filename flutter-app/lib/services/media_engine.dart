@@ -65,6 +65,10 @@ abstract class MediaEngine {
 
   Future<void> notifyMediaSaved(String path);
 
+  Future<bool> canUseBiometrics();
+
+  Future<bool> authenticateBiometric({String reason = 'Verify to unlock Private Vault'});
+
   void dispose();
 }
 

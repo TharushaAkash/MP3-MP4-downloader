@@ -9,8 +9,11 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.hardware.biometrics.BiometricManager
+import android.hardware.biometrics.BiometricPrompt
 import android.media.MediaScannerConnection
 import android.os.Build
+import android.os.CancellationSignal
 import android.os.Environment
 import android.os.Handler
 import android.os.Looper
@@ -694,9 +697,93 @@ class MainActivity : FlutterActivity() {
                         result.success(true)
                     }
 
+                    "canUseBiometrics" -> {
+                        result.success(canAuthenticateWithBiometrics())
+                    }
+
+                    "authenticateBiometric" -> {
+                        val reason = call.argument<String>("reason") ?: "Unlock Private Vault"
+                        launchBiometricAuth(reason, result)
+                    }
+
                     else -> result.notImplemented()
                 }
             }
+    }
+
+    private fun canAuthenticateWithBiometrics(): Boolean {
+        return try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                val bm = getSystemService(BiometricManager::class.java) ?: return false
+                val status = bm.canAuthenticate(
+                    BiometricManager.Authenticators.BIOMETRIC_STRONG or
+                        BiometricManager.Authenticators.BIOMETRIC_WEAK
+                )
+                status == BiometricManager.BIOMETRIC_SUCCESS
+            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val bm = getSystemService(BiometricManager::class.java) ?: return false
+                @Suppress("DEPRECATION")
+                bm.canAuthenticate() == BiometricManager.BIOMETRIC_SUCCESS
+            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                packageManager.hasSystemFeature(PackageManager.FEATURE_FINGERPRINT)
+            } else {
+                false
+            }
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    private fun launchBiometricAuth(reason: String, result: MethodChannel.Result) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) {
+            result.success(false)
+            return
+        }
+        try {
+            var replied = false
+            fun replyOnce(ok: Boolean) {
+                if (!replied) {
+                    replied = true
+                    mainHandler.post { result.success(ok) }
+                }
+            }
+
+            val builder = BiometricPrompt.Builder(this)
+                .setTitle("Unlock Private Vault")
+                .setSubtitle(reason)
+                .setNegativeButton("Use PIN", mainExecutor) { _, _ ->
+                    replyOnce(false)
+                }
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                builder.setAllowedAuthenticators(
+                    BiometricManager.Authenticators.BIOMETRIC_STRONG or
+                        BiometricManager.Authenticators.BIOMETRIC_WEAK
+                )
+            }
+
+            val prompt = builder.build()
+            val cancelSignal = CancellationSignal()
+            prompt.authenticate(
+                cancelSignal,
+                mainExecutor,
+                object : BiometricPrompt.AuthenticationCallback() {
+                    override fun onAuthenticationSucceeded(authResult: BiometricPrompt.AuthenticationResult?) {
+                        replyOnce(true)
+                    }
+
+                    override fun onAuthenticationError(errorCode: Int, errString: CharSequence?) {
+                        replyOnce(false)
+                    }
+
+                    override fun onAuthenticationFailed() {
+                        // System prompt stays open for another finger/face retry
+                    }
+                }
+            )
+        } catch (_: Throwable) {
+            result.success(false)
+        }
     }
 
     override fun onDestroy() {
