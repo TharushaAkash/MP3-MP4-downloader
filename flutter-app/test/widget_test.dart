@@ -437,4 +437,33 @@ Network Destination        Netmask          Gateway       Interface  Metric
     // 16th request within 60s must be rate-limited
     expect(bridge.checkRateLimit(now: t0.add(const Duration(seconds: 40))), isNotNull);
   });
+
+  test('LanBeamReceiverServer accepts filenames with percent signs and avoids overwrite collisions', () async {
+    final tmpDir = await Directory.systemTemp.createTemp('velograb_rx_test_');
+    final rx = LanBeamReceiverServer();
+    try {
+      final started = await rx.start(outputDir: tmpDir.path);
+      final client = HttpClient();
+      try {
+        final uri = Uri.parse('http://127.0.0.1:${started.port}${started.pushRoute}').replace(
+          queryParameters: {'velograb_push': '1', 'name': '100% Real HD.mp4', 'size': '5'},
+        );
+        for (int attempt = 0; attempt < 2; attempt++) {
+          final req = await client.postUrl(uri);
+          req.add(utf8.encode('hello'));
+          final resp = await req.close();
+          expect(resp.statusCode, HttpStatus.ok);
+          await resp.drain<void>();
+        }
+        final files = tmpDir.listSync().whereType<File>().map((f) => f.uri.pathSegments.last).toSet();
+        expect(files.contains('100% Real HD.mp4'), isTrue);
+        expect(files.contains('100% Real HD (1).mp4'), isTrue);
+      } finally {
+        client.close();
+      }
+    } finally {
+      rx.dispose();
+      await tmpDir.delete(recursive: true);
+    }
+  });
 }

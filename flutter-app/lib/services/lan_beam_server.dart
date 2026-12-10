@@ -437,8 +437,27 @@ class LanBeamReceiverServer {
 
   static String _safeName(String raw) {
     final base = p.basename(raw.trim());
-    final cleaned = base.replaceAll(RegExp(r'[<>:"/\\|?*\x00-\x1F]'), '_').trim();
-    return cleaned.isNotEmpty ? cleaned : 'VeloGrab_Beam_${DateTime.now().millisecondsSinceEpoch}.mp4';
+    // Strip characters illegal on Windows filenames and trailing dots/spaces
+    var cleaned = base
+        .replaceAll(RegExp(r'[<>:"/\\|?*\x00-\x1F]'), '_')
+        .replaceAll(RegExp(r'[\s.]+$'), '')
+        .trim();
+    if (cleaned.isEmpty || cleaned == '.' || cleaned == '..') {
+      return 'VeloGrab_Beam_${DateTime.now().millisecondsSinceEpoch}.mp4';
+    }
+    return cleaned;
+  }
+
+  static File _resolveUniqueOutputFile(String outputDir, String safeFileName) {
+    var candidate = File(p.join(outputDir, safeFileName));
+    if (!candidate.existsSync()) return candidate;
+    final ext = p.extension(safeFileName);
+    final stem = p.basenameWithoutExtension(safeFileName);
+    for (int i = 1; i <= 999; i++) {
+      candidate = File(p.join(outputDir, '$stem ($i)$ext'));
+      if (!candidate.existsSync()) return candidate;
+    }
+    return File(p.join(outputDir, '${stem}_${DateTime.now().millisecondsSinceEpoch}$ext'));
   }
 
   Future<({
@@ -502,14 +521,26 @@ class LanBeamReceiverServer {
         IOSink? sink;
         File? outFile;
         try {
-          final rawName = req.uri.queryParameters['name'] ??
-              req.headers.value('x-file-name') ??
-              'VeloGrab_Beam_${DateTime.now().millisecondsSinceEpoch}.mp4';
-          final safeFileName = _safeName(Uri.decodeComponent(rawName));
+          // queryParameters['name'] is already URL-decoded by Uri; only decode the raw header fallback.
+          String rawName = req.uri.queryParameters['name'] ?? '';
+          if (rawName.trim().isEmpty) {
+            final headerName = req.headers.value('x-file-name') ?? '';
+            if (headerName.isNotEmpty) {
+              try {
+                rawName = Uri.decodeComponent(headerName);
+              } catch (_) {
+                rawName = headerName;
+              }
+            }
+          }
+          if (rawName.trim().isEmpty) {
+            rawName = 'VeloGrab_Beam_${DateTime.now().millisecondsSinceEpoch}.mp4';
+          }
+          final safeFileName = _safeName(rawName);
           final expectedSize = int.tryParse(req.uri.queryParameters['size'] ?? '') ??
               (req.contentLength > 0 ? req.contentLength : 0);
 
-          outFile = File(p.join(outputDir, safeFileName));
+          outFile = _resolveUniqueOutputFile(outputDir, safeFileName);
           sink = outFile.openWrite();
 
           int received = 0;
@@ -541,10 +572,11 @@ class LanBeamReceiverServer {
           sink = null;
 
           final savedSize = await outFile.length();
+          final finalFileName = p.basename(outFile.path);
           _completedCount++;
           final fileRecord = LanBeamReceivedFile(
             filePath: outFile.path,
-            fileName: safeFileName,
+            fileName: finalFileName,
             fileSize: savedSize,
           );
           _emitStatus(LanBeamTransferStatus(
@@ -556,17 +588,20 @@ class LanBeamReceiverServer {
           if (!_receivedController.isClosed) {
             _receivedController.add(fileRecord);
           }
-          if (onFileReceived != null) {
-            await onFileReceived(fileRecord);
-          }
 
           req.response.headers.contentType = ContentType.json;
           req.response.write(jsonEncode({
             'ok': true,
-            'fileName': safeFileName,
+            'fileName': finalFileName,
             'fileSize': savedSize,
           }));
           await req.response.close();
+
+          if (onFileReceived != null) {
+            try {
+              await onFileReceived(fileRecord);
+            } catch (_) {}
+          }
         } catch (e) {
           try {
             await sink?.close();
