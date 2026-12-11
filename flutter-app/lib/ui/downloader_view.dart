@@ -9,6 +9,7 @@ import '../services/format_parser.dart';
 import '../services/velo_share_server.dart';
 import '../state/app_controller.dart';
 import 'app_theme.dart';
+import 'error_prompt.dart';
 import 'qr_link_dialog.dart';
 import 'sniffer_dialog.dart';
 import 'vault_pin_dialog.dart';
@@ -30,7 +31,6 @@ class DownloaderView extends StatefulWidget {
 class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObserver {
   final _urlController = TextEditingController();
   String _activeTab = 'Video';
-  bool _showErrorDetails = false;
   bool _showDescription = false;
   int _lastSyncedSharedVersion = -1;
   int _selectedPlaylistPresetIndex = 0;
@@ -288,7 +288,6 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
         widget.controller.hasVaultPin &&
         AppController.isLikelyPrivateSite(referer ?? url);
     setState(() {
-      _showErrorDetails = false;
       _showDescription = false;
       _customVideoSaveDir = null;
       _scheduledAt = null;
@@ -1112,73 +1111,33 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
               ),
             ],
 
-            // Error Card with quick Browser Sniff fallback
+            // Dual-Mode User-Friendly + Technical Error Card with Browser Sniff fallback
             if (c.extractError != null) ...[
               const SizedBox(height: 14),
-              GlassCard(
-                padding: const EdgeInsets.all(15),
-                tintColor: AppTheme.rose.withValues(alpha: 0.11),
-                borderColor: AppTheme.rose.withValues(alpha: 0.35),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+              DualErrorCard(
+                error: c.extractError!,
+                contextHint: 'Extraction',
+                technicalDetails: (c.extractErrorDetails != null && c.extractErrorDetails!.isNotEmpty)
+                    ? '${c.extractError!}\n\n${c.extractErrorDetails!}'
+                    : c.extractError!,
+                extraAction: Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
                   children: [
-                    Row(
-                      children: [
-                        const Icon(Icons.error_outline_rounded, color: AppTheme.rose),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: Text(
-                            c.extractError!,
-                            style: const TextStyle(fontWeight: FontWeight.w700, color: Color(0xFFFECDD3)),
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 12),
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      children: [
-                        FilledButton.icon(
-                          onPressed: _launchBrowserSniffer,
-                          style: FilledButton.styleFrom(
-                            backgroundColor: AppTheme.emerald,
-                            foregroundColor: Colors.black,
-                          ),
-                          icon: const Icon(Icons.radar_rounded, size: 17),
-                          label: const Text('Try Browser Sniff (HD)', style: TextStyle(fontWeight: FontWeight.w700)),
-                        ),
-                        OutlinedButton.icon(
-                          onPressed: () => _triggerExtract(null, true),
-                          icon: const Icon(Icons.refresh_rounded, size: 16),
-                          label: const Text('Retry'),
-                        ),
-                      ],
-                    ),
-                    if (c.extractErrorDetails != null && c.extractErrorDetails!.isNotEmpty) ...[
-                      const SizedBox(height: 6),
-                      TextButton(
-                        style: TextButton.styleFrom(padding: EdgeInsets.zero),
-                        onPressed: () => setState(() => _showErrorDetails = !_showErrorDetails),
-                        child: Text(
-                          _showErrorDetails ? 'Hide technical details' : 'Show technical details',
-                          style: const TextStyle(fontSize: 12, color: Color(0xFFFDA4AF)),
-                        ),
+                    FilledButton.icon(
+                      onPressed: _launchBrowserSniffer,
+                      style: FilledButton.styleFrom(
+                        backgroundColor: AppTheme.emerald,
+                        foregroundColor: Colors.black,
                       ),
-                      if (_showErrorDetails)
-                        Container(
-                          width: double.infinity,
-                          padding: const EdgeInsets.all(10),
-                          decoration: BoxDecoration(
-                            color: Colors.black.withValues(alpha: 0.45),
-                            borderRadius: BorderRadius.circular(12),
-                          ),
-                          child: SelectableText(
-                            c.extractErrorDetails!,
-                            style: const TextStyle(fontSize: 11, fontFamily: 'monospace', color: Color(0xFFFECDD3)),
-                          ),
-                        ),
-                    ],
+                      icon: const Icon(Icons.radar_rounded, size: 17),
+                      label: const Text('Try Browser Sniff (HD)', style: TextStyle(fontWeight: FontWeight.w700)),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: () => _triggerExtract(null, true),
+                      icon: const Icon(Icons.refresh_rounded, size: 16),
+                      label: const Text('Retry'),
+                    ),
                   ],
                 ),
               ),

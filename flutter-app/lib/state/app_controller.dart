@@ -101,6 +101,7 @@ class AppController extends ChangeNotifier {
   // Dedicated VeloShare (Device Files & Clipboard Share) state — separate from Downloads
   final List<String> stagedShareFiles = [];
   final List<VeloShareTransferItem> shareHistory = [];
+  final List<VeloShareTransferItem> recentReceivedFiles = [];
   String? pendingVeloShareQrUrl;
   String? latestReceivedClipboard;
 
@@ -223,6 +224,17 @@ class AppController extends ChangeNotifier {
     notifyListeners();
   }
 
+  void dismissReceivedFilePreview(String id) {
+    recentReceivedFiles.removeWhere((item) => item.id == id);
+    notifyListeners();
+  }
+
+  void clearReceivedFilePreviews() {
+    if (recentReceivedFiles.isEmpty) return;
+    recentReceivedFiles.clear();
+    notifyListeners();
+  }
+
   Future<void> recordVeloShareItem(VeloShareTransferItem item) async {
     shareHistory.insert(0, item);
     if (item.kind == 'clipboard' &&
@@ -238,6 +250,11 @@ class AppController extends ChangeNotifier {
         body: 'Copied to clipboard: ${item.title}',
       ));
     } else if (item.kind == 'file' && item.direction == 'received' && item.filePath != null) {
+      recentReceivedFiles.removeWhere((e) => e.id == item.id);
+      recentReceivedFiles.insert(0, item);
+      if (recentReceivedFiles.length > 12) {
+        recentReceivedFiles.removeRange(12, recentReceivedFiles.length);
+      }
       await _recordDataUsage(item.sizeBytes, isLocalBeam: true, countAsFile: false);
       await _engine.notifyMediaSaved(item.filePath!);
       unawaited(_engine.showCompletionNotification(

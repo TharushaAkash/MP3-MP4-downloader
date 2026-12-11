@@ -48,6 +48,7 @@ class MainActivity : FlutterActivity() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val mainHandler = Handler(Looper.getMainLooper())
     private var methodChannel: MethodChannel? = null
+    private var btShareManager: BluetoothShareManager? = null
     private var progressSink: EventChannel.EventSink? = null
     @Volatile
     private var initialized = false
@@ -272,6 +273,8 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        btShareManager?.dispose()
+        btShareManager = BluetoothShareManager(this, flutterEngine.dartExecutor.binaryMessenger)
 
         EventChannel(flutterEngine.dartExecutor.binaryMessenger, PROGRESS_CHANNEL)
             .setStreamHandler(object : EventChannel.StreamHandler {
@@ -810,7 +813,20 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray
+    ) {
+        if (btShareManager?.onRequestPermissionsResult(requestCode, grantResults) == true) {
+            return
+        }
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+    }
+
     override fun onDestroy() {
+        btShareManager?.dispose()
+        btShareManager = null
         scope.cancel()
         super.onDestroy()
     }

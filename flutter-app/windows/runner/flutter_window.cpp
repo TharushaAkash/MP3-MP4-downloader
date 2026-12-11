@@ -52,6 +52,10 @@ bool FlutterWindow::OnCreate() {
           "com.tharusha.mediadownloader/desktop_drop",
           &flutter::StandardMethodCodec::GetInstance());
 
+  // Register native Windows Bluetooth RFCOMM Quick Share channel.
+  bt_share_ = std::make_unique<BluetoothShareWindows>(
+      GetHandle(), flutter_controller_->engine()->messenger());
+
   flutter_controller_->engine()->SetNextFrameCallback([&]() {
     this->Show();
   });
@@ -65,6 +69,10 @@ bool FlutterWindow::OnCreate() {
 }
 
 void FlutterWindow::OnDestroy() {
+  if (bt_share_) {
+    bt_share_->Shutdown();
+    bt_share_ = nullptr;
+  }
   drop_channel_ = nullptr;
   if (flutter_controller_) {
     flutter_controller_ = nullptr;
@@ -77,6 +85,11 @@ LRESULT
 FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
                               WPARAM const wparam,
                               LPARAM const lparam) noexcept {
+  if (message == BluetoothShareWindows::kUiDispatchMessage && bt_share_) {
+    bt_share_->DrainUiTasks();
+    return 0;
+  }
+
   if (message == WM_DROPFILES && drop_channel_) {
     HDROP hdrop = reinterpret_cast<HDROP>(wparam);
     UINT count = DragQueryFileW(hdrop, 0xFFFFFFFF, nullptr, 0);

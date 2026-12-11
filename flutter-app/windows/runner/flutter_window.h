@@ -8,6 +8,7 @@
 
 #include <memory>
 
+#include "bt_share_windows.h"
 #include "win32_window.h"
 
 // A window that does nothing but host a Flutter view.
@@ -33,6 +34,9 @@ class FlutterWindow : public Win32Window {
 
   // Native Win32 Drag & Drop channel for VeloShare.
   std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>> drop_channel_;
+
+  // Native Win32 Bluetooth RFCOMM channel for VeloShare Quick Radar.
+  std::unique_ptr<BluetoothShareWindows> bt_share_;
 };
 
 #endif  // RUNNER_FLUTTER_WINDOW_H_

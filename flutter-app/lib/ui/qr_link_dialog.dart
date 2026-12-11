@@ -6,6 +6,7 @@ import '../services/format_parser.dart';
 import '../services/lan_beam_server.dart';
 import '../state/app_controller.dart';
 import 'app_theme.dart';
+import 'error_prompt.dart';
 
 Future<void> showQrLinkDialog(
   BuildContext context, {
@@ -400,27 +401,10 @@ class _LanBeamDialogState extends State<_LanBeamDialog> {
                 )
               else if (_error != null)
                 Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 16),
-                  child: Container(
-                    width: double.infinity,
-                    padding: const EdgeInsets.all(14),
-                    decoration: BoxDecoration(
-                      color: AppTheme.rose.withValues(alpha: 0.12),
-                      borderRadius: BorderRadius.circular(14),
-                      border: Border.all(color: AppTheme.rose.withValues(alpha: 0.35)),
-                    ),
-                    child: Row(
-                      children: [
-                        const Icon(Icons.error_outline_rounded, color: AppTheme.rose),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: Text(
-                            _error!,
-                            style: const TextStyle(fontSize: 12.5, color: AppTheme.textPrimary),
-                          ),
-                        ),
-                      ],
-                    ),
+                  padding: const EdgeInsets.symmetric(vertical: 12),
+                  child: DualErrorCard(
+                    error: _error!,
+                    contextHint: 'Wi-Fi Beam',
                   ),
                 )
               else ...[
@@ -850,15 +834,9 @@ class _LanBeamReceiveDialogState extends State<_LanBeamReceiveDialog> {
                     ),
                   )
                 else if (_error != null)
-                  Container(
-                    width: double.infinity,
-                    padding: const EdgeInsets.all(14),
-                    decoration: BoxDecoration(
-                      color: AppTheme.rose.withValues(alpha: 0.12),
-                      borderRadius: BorderRadius.circular(14),
-                      border: Border.all(color: AppTheme.rose.withValues(alpha: 0.35)),
-                    ),
-                    child: Text(_error!, style: const TextStyle(fontSize: 12.5)),
+                  DualErrorCard(
+                    error: _error!,
+                    contextHint: 'Wi-Fi Beam Receiver',
                   )
                 else ...[
                   Container(

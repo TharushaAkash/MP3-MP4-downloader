@@ -119,7 +119,8 @@ class LanBeamServer {
           'Where-Object { \$_.Direction -eq "Inbound" -and \$_.Action -eq "Block" } | '
           'Remove-NetFirewallRule -ErrorAction SilentlyContinue; '
           'netsh advfirewall firewall delete rule name="$firewallRuleName" | Out-Null; '
-          'netsh advfirewall firewall add rule name="$firewallRuleName" dir=in action=allow protocol=TCP localport=47392-47395 profile=any enable=yes | Out-Null; '
+          'netsh advfirewall firewall add rule name="$firewallRuleName" dir=in action=allow protocol=TCP localport=47392-47397 profile=any enable=yes | Out-Null; '
+          'netsh advfirewall firewall add rule name="$firewallRuleName" dir=in action=allow protocol=UDP localport=47396 profile=any enable=yes | Out-Null; '
           'netsh advfirewall firewall add rule name="$firewallRuleName" dir=in action=allow program="$exe" profile=any enable=yes | Out-Null';
 
       // Base64-encode UTF-16LE for PowerShell -EncodedCommand so quotes/newlines never break UAC elevation

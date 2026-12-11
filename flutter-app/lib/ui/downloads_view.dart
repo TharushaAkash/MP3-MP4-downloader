@@ -4,9 +4,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
 import '../models/media_info.dart';
+import '../services/error_formatter.dart';
 import '../services/format_parser.dart';
 import '../state/app_controller.dart';
 import 'app_theme.dart';
+import 'error_prompt.dart';
 import 'qr_link_dialog.dart';
 import 'vault_pin_dialog.dart';
 
@@ -558,7 +560,11 @@ class _DownloadTaskCard extends StatelessWidget {
       return 'Download cancelled';
     }
     if (task.status == DownloadStatus.failed) {
-      return task.error?.isNotEmpty == true ? task.error! : 'Download failed';
+      if (task.error?.isNotEmpty == true) {
+        final friendly = AppErrorFormatter.format(task.error!, contextHint: 'Download');
+        return '${friendly.title} — ${friendly.userMessage}';
+      }
+      return 'Download failed';
     }
     if (task.status == DownloadStatus.queued) {
       if (task.isScheduled && task.scheduledAt != null) {
@@ -978,8 +984,21 @@ class _DownloadTaskCard extends StatelessWidget {
                     ),
                   ],
 
-                  // Cancelled / Failed -> Retry + Remove
+                  // Cancelled / Failed -> Details + Retry + Remove
                   if (task.canRetry) ...[
+                    if (task.status == DownloadStatus.failed && task.error?.isNotEmpty == true) ...[
+                      _ActionChipButton(
+                        icon: Icons.info_outline_rounded,
+                        label: 'Details',
+                        accent: AppTheme.rose,
+                        onTap: () => showDualErrorDialog(
+                          context,
+                          task.error!,
+                          contextHint: 'Download',
+                        ),
+                      ),
+                      const SizedBox(width: 7),
+                    ],
                     _ActionChipButton(
                       icon: Icons.refresh_rounded,
                       label: 'Retry',

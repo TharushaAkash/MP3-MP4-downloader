@@ -4,14 +4,17 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:media_downloader/models/media_info.dart';
 import 'package:media_downloader/models/watchlist_item.dart';
 import 'package:media_downloader/services/desktop_bridge.dart';
+import 'package:media_downloader/services/error_formatter.dart';
 import 'package:media_downloader/services/format_parser.dart';
 import 'package:media_downloader/services/lan_beam_server.dart';
+import 'package:media_downloader/services/quick_radar_service.dart';
 import 'package:media_downloader/services/sha256_hasher.dart';
 import 'package:media_downloader/services/smart_web_extractor.dart';
 import 'package:media_downloader/services/update_checker.dart';
 import 'package:media_downloader/services/velo_share_server.dart';
 import 'package:media_downloader/state/app_controller.dart';
 import 'package:media_downloader/ui/app_theme.dart';
+import 'package:media_downloader/ui/quick_radar_widget.dart';
 
 void main() {
   test('parseYtDlpJson extracts video, audio, undefined codecs, and download sizes cleanly', () {
@@ -595,6 +598,94 @@ Network Destination        Netmask          Gateway       Interface  Metric
       }
     } finally {
       rx.dispose();
+      await tmpDir.delete(recursive: true);
+    }
+  });
+
+  test('ErrorFormatter maps technical errors into user-friendly explanations while keeping raw details', () {
+    final sock = AppErrorFormatter.format(
+      'SocketException: Connection timed out (errno = 110)',
+      contextHint: 'Quick Radar',
+    );
+    expect(sock.title, 'Could Not Reach Device');
+    expect(sock.userMessage.toLowerCase(), contains('same wi-fi'));
+    expect(sock.technicalMessage, contains('SocketException'));
+
+    final bt = AppErrorFormatter.format('BT_DISABLED: Bluetooth is turned off');
+    expect(bt.title, 'Bluetooth Is Turned Off');
+    expect(bt.technicalMessage, contains('BT_DISABLED'));
+
+    final ig = AppErrorFormatter.format('PlatformException: This content requires login / cookies');
+    expect(ig.title, 'Login or Cookies Required');
+    expect(ig.hint, contains('cookies'));
+
+    final declined = AppErrorFormatter.format('Transfer was declined by Pixel 9');
+    expect(declined.title, 'Transfer Declined');
+
+    expect(isPreviewableImagePath('C:/Downloads/VeloShare/photo.PNG'), isTrue);
+    expect(isPreviewableImagePath('C:/Downloads/VeloShare/movie.mp4'), isFalse);
+    expect(isPreviewableTextPath('C:/Downloads/VeloShare/notes.md'), isTrue);
+  });
+
+  test('QuickRadarLanService enforces Accept/Decline consent and verifies SHA-256 on received files', () async {
+    final tmpDir = await Directory.systemTemp.createTemp('velograb_radar_test_');
+    final srcDir = Directory('${tmpDir.path}${Platform.pathSeparator}src')..createSync();
+    final dstDir = Directory('${tmpDir.path}${Platform.pathSeparator}dst')..createSync();
+    final srcFile = File('${srcDir.path}${Platform.pathSeparator}preview.png')
+      ..writeAsBytesSync(List<int>.generate(2048, (i) => i % 251));
+
+    final radar = QuickRadarLanService();
+    final received = <VeloShareTransferItem>[];
+    bool allowNextOffer = false;
+
+    try {
+      final port = await radar.startVisibleReceiver(
+        outputDir: dstDir.path,
+        deviceName: 'Test-PC',
+        onIncomingOffer: (offer) async => allowNextOffer,
+        onItemReceived: (item) async => received.add(item),
+      );
+      final target = RadarDevice(
+        id: 'wifi_test',
+        name: 'Test-PC',
+        platform: 'windows',
+        transport: RadarTransport.wifiFast,
+        ip: '127.0.0.1',
+        port: port,
+        lastSeen: DateTime.now(),
+      );
+
+      // 1. Declined offer must be rejected
+      allowNextOffer = false;
+      await expectLater(
+        () => QuickRadarLanService.sendClipboardOverWifi(
+          target: target,
+          senderName: 'Test-Phone',
+          pin: '1234',
+          text: 'Blocked text',
+        ),
+        throwsException,
+      );
+
+      // 2. Accepted file + clipboard transfer must succeed and produce SHA-256 verified file
+      allowNextOffer = true;
+      await QuickRadarLanService.sendFilesOverWifi(
+        target: target,
+        senderName: 'Test-Phone',
+        pin: '4321',
+        filePaths: [srcFile.path],
+      );
+      await QuickRadarLanService.sendClipboardOverWifi(
+        target: target,
+        senderName: 'Test-Phone',
+        pin: '4321',
+        text: 'Radar hello!',
+      );
+
+      expect(received.any((i) => i.kind == 'file' && i.isVerified && i.title == 'preview.png'), isTrue);
+      expect(received.any((i) => i.kind == 'clipboard' && i.textContent == 'Radar hello!'), isTrue);
+    } finally {
+      await radar.dispose();
       await tmpDir.delete(recursive: true);
     }
   });

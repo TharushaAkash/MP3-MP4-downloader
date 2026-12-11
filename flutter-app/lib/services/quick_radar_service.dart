@@ -1,0 +1,1168 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:math';
+import 'package:flutter/services.dart';
+import 'package:path/path.dart' as p;
+import 'lan_beam_server.dart';
+import 'sha256_hasher.dart';
+import 'velo_share_server.dart';
+
+enum RadarTransport { wifiFast, bluetooth }
+
+class RadarDevice {
+  final String id;
+  final String name;
+  final String platform; // 'windows' | 'android' | 'other'
+  final RadarTransport transport;
+  final String? ip;
+  final int? port;
+  final String? btAddress;
+  final bool btPaired;
+  final DateTime lastSeen;
+
+  const RadarDevice({
+    required this.id,
+    required this.name,
+    required this.platform,
+    required this.transport,
+    this.ip,
+    this.port,
+    this.btAddress,
+    this.btPaired = false,
+    required this.lastSeen,
+  });
+
+  bool get isFastWifi => transport == RadarTransport.wifiFast;
+  bool get isBluetooth => transport == RadarTransport.bluetooth;
+
+  String get speedBadge => isFastWifi ? 'Fast Wi-Fi' : 'Bluetooth Offline';
+}
+
+class QuickRadarIncomingOffer {
+  final String requestId;
+  final String senderName;
+  final String senderPlatform;
+  final RadarTransport transport;
+  final String kind; // 'files' | 'clipboard'
+  final String pin;
+  final List<String> fileNames;
+  final int totalBytes;
+  final String? clipboardPreview;
+
+  const QuickRadarIncomingOffer({
+    required this.requestId,
+    required this.senderName,
+    required this.senderPlatform,
+    required this.transport,
+    required this.kind,
+    required this.pin,
+    required this.fileNames,
+    required this.totalBytes,
+    this.clipboardPreview,
+  });
+}
+
+class _ApprovedRadarSession {
+  final String sessionKey;
+  final DateTime expiresAt;
+  final String senderName;
+
+  _ApprovedRadarSession({
+    required this.sessionKey,
+    required this.expiresAt,
+    required this.senderName,
+  });
+}
+
+/// High-speed LAN / Hotspot Quick Radar Discovery (UDP 47396) + Consent-Gated
+/// 512 KB Zero-Buffer Direct Transfer Server/Client (TCP 47397).
+class QuickRadarLanService {
+  static const int discoveryPort = 47396;
+  static const int preferredTransferPort = 47397;
+  static const int _chunkSize = 512 * 1024;
+  static const int _maxOfferBytes = 32 * 1024;
+  static const int _maxClipboardBytes = 256 * 1024;
+
+  final String instanceId = _randomHex(8);
+  RawDatagramSocket? _udpSocket;
+  HttpServer? _tcpServer;
+  Timer? _beaconTimer;
+  Timer? _probeTimer;
+  Timer? _pruneTimer;
+
+  bool _visibleReceiverActive = false;
+  bool _scanningActive = false;
+  String _deviceName = _defaultDeviceName();
+  String _outputDir = '';
+  int _boundTcpPort = 0;
+
+  final Map<String, RadarDevice> _discovered = {};
+  final Map<String, _ApprovedRadarSession> _approvedSessions = {};
+  final Map<String, Completer<bool>> _pendingOffers = {};
+
+  final _devicesController = StreamController<List<RadarDevice>>.broadcast();
+  final _progressController = StreamController<VeloShareProgress>.broadcast();
+
+  Stream<List<RadarDevice>> get devicesStream => _devicesController.stream;
+  Stream<VeloShareProgress> get progressStream => _progressController.stream;
+  List<RadarDevice> get currentDevices => _discovered.values.toList(growable: false);
+  bool get isVisibleReceiverActive => _visibleReceiverActive;
+  bool get isScanning => _scanningActive;
+  int get boundTcpPort => _boundTcpPort;
+
+  Future<bool> Function(QuickRadarIncomingOffer offer)? _onIncomingOffer;
+  Future<void> Function(VeloShareTransferItem item)? _onItemReceived;
+
+  static String _defaultDeviceName() {
+    try {
+      final host = Platform.localHostname.trim();
+      if (host.isNotEmpty && host.toLowerCase() != 'localhost') {
+        return host;
+      }
+    } catch (_) {}
+    return Platform.isWindows ? 'Windows PC' : 'Android Device';
+  }
+
+  static String get currentPlatformTag => Platform.isWindows
+      ? 'windows'
+      : (Platform.isAndroid ? 'android' : 'other');
+
+  static String generatePin() {
+    final rng = Random.secure();
+    return (1000 + rng.nextInt(9000)).toString();
+  }
+
+  static String _randomHex(int bytes) {
+    final rng = Random.secure();
+    return List<int>.generate(bytes, (_) => rng.nextInt(256))
+        .map((b) => b.toRadixString(16).padLeft(2, '0'))
+        .join();
+  }
+
+  static bool _constantTimeEquals(String a, String b) {
+    if (a.length != b.length || a.isEmpty) return false;
+    int diff = 0;
+    for (int i = 0; i < a.length; i++) {
+      diff |= a.codeUnitAt(i) ^ b.codeUnitAt(i);
+    }
+    return diff == 0;
+  }
+
+  static String _formatSpeedText(double bytesPerSec) {
+    if (bytesPerSec >= 1024 * 1024) {
+      return '${(bytesPerSec / (1024 * 1024)).toStringAsFixed(1)} MB/s';
+    }
+    if (bytesPerSec >= 1024) {
+      return '${(bytesPerSec / 1024).toStringAsFixed(0)} KB/s';
+    }
+    if (bytesPerSec <= 0) return '';
+    return '${bytesPerSec.toStringAsFixed(0)} B/s';
+  }
+
+  static String _safeName(String raw) {
+    var clean = p.basename(raw.trim());
+    clean = clean.replaceAll(RegExp(r'[\\/:*?"<>|\x00-\x1F]'), '_').trim();
+    if (clean.isEmpty || clean == '.' || clean == '..') {
+      return 'VeloShare_${DateTime.now().millisecondsSinceEpoch}.bin';
+    }
+    return clean;
+  }
+
+  static File _resolveUniqueFile(String outputDir, String safeFileName) {
+    var candidate = File(p.join(outputDir, safeFileName));
+    if (!candidate.existsSync()) return candidate;
+    final stem = p.basenameWithoutExtension(safeFileName);
+    final ext = p.extension(safeFileName);
+    for (int i = 1; i <= 999; i++) {
+      candidate = File(p.join(outputDir, '$stem ($i)$ext'));
+      if (!candidate.existsSync()) return candidate;
+    }
+    return File(p.join(outputDir, '${stem}_${DateTime.now().millisecondsSinceEpoch}$ext'));
+  }
+
+  Future<void> _ensureUdpSocket() async {
+    if (_udpSocket != null) return;
+    RawDatagramSocket sock;
+    try {
+      sock = await RawDatagramSocket.bind(
+        InternetAddress.anyIPv4,
+        discoveryPort,
+        reuseAddress: true,
+      );
+    } catch (_) {
+      sock = await RawDatagramSocket.bind(
+        InternetAddress.anyIPv4,
+        0,
+        reuseAddress: true,
+      );
+    }
+    sock.broadcastEnabled = true;
+    _udpSocket = sock;
+    sock.listen(_handleUdpEvent, onError: (_) {});
+  }
+
+  void _handleUdpEvent(RawSocketEvent event) {
+    if (event != RawSocketEvent.read) return;
+    final sock = _udpSocket;
+    if (sock == null) return;
+    Datagram? dg;
+    while ((dg = sock.receive()) != null) {
+      try {
+        final raw = utf8.decode(dg!.data);
+        final decoded = jsonDecode(raw);
+        if (decoded is! Map<String, dynamic>) continue;
+        if (decoded['app'] != 'VeloGrabQuickRadar') continue;
+        final senderId = decoded['id']?.toString() ?? '';
+        if (senderId.isEmpty || senderId == instanceId) continue;
+
+        final type = decoded['type']?.toString() ?? '';
+        if (type == 'probe' && _visibleReceiverActive && _boundTcpPort > 0) {
+          // Immediately reply unicast to probing sender for instant (<300ms) discovery
+          _sendBeaconTo(dg.address, dg.port);
+        } else if (type == 'beacon' && _scanningActive) {
+          final tcpPort = (decoded['port'] as num?)?.toInt() ?? 0;
+          if (tcpPort <= 0 || tcpPort > 65535) continue;
+          final ip = dg.address.address;
+          final name = (decoded['name']?.toString() ?? '').trim();
+          final plat = (decoded['platform']?.toString() ?? 'other').trim();
+          final dev = RadarDevice(
+            id: 'wifi_$senderId',
+            name: name.isNotEmpty ? name : ip,
+            platform: plat,
+            transport: RadarTransport.wifiFast,
+            ip: ip,
+            port: tcpPort,
+            lastSeen: DateTime.now(),
+          );
+          _discovered[dev.id] = dev;
+          _emitDevices();
+        }
+      } catch (_) {}
+    }
+  }
+
+  Future<List<InternetAddress>> _broadcastTargets() async {
+    final targets = <String, InternetAddress>{
+      '255.255.255.255': InternetAddress('255.255.255.255'),
+    };
+    try {
+      final candidates = await LanBeamServer.detectAllLocalLanIps();
+      for (final c in candidates) {
+        final parts = c.ip.split('.');
+        if (parts.length == 4) {
+          final subnetBroadcast = '${parts[0]}.${parts[1]}.${parts[2]}.255';
+          targets[subnetBroadcast] = InternetAddress(subnetBroadcast);
+        }
+      }
+    } catch (_) {}
+    return targets.values.toList(growable: false);
+  }
+
+  void _sendBeaconTo(InternetAddress target, int port) {
+    final sock = _udpSocket;
+    if (sock == null || !_visibleReceiverActive || _boundTcpPort <= 0) return;
+    final payload = utf8.encode(jsonEncode({
+      'app': 'VeloGrabQuickRadar',
+      'type': 'beacon',
+      'v': 1,
+      'id': instanceId,
+      'name': _deviceName,
+      'platform': currentPlatformTag,
+      'port': _boundTcpPort,
+    }));
+    try {
+      sock.send(payload, target, port);
+    } catch (_) {}
+  }
+
+  Future<void> _broadcastBeacon() async {
+    if (!_visibleReceiverActive || _boundTcpPort <= 0) return;
+    final targets = await _broadcastTargets();
+    for (final t in targets) {
+      _sendBeaconTo(t, discoveryPort);
+    }
+  }
+
+  Future<void> _broadcastProbe() async {
+    final sock = _udpSocket;
+    if (sock == null || !_scanningActive) return;
+    final payload = utf8.encode(jsonEncode({
+      'app': 'VeloGrabQuickRadar',
+      'type': 'probe',
+      'v': 1,
+      'id': instanceId,
+    }));
+    final targets = await _broadcastTargets();
+    for (final t in targets) {
+      try {
+        sock.send(payload, t, discoveryPort);
+      } catch (_) {}
+    }
+  }
+
+  void _emitDevices() {
+    if (_devicesController.isClosed) return;
+    final list = _discovered.values.toList()
+      ..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+    _devicesController.add(list);
+  }
+
+  /// Starts advertising this device on the local Wi-Fi / Hotspot Radar and
+  /// listening for consent-gated incoming transfers.
+  Future<int> startVisibleReceiver({
+    required String outputDir,
+    required String deviceName,
+    required Future<bool> Function(QuickRadarIncomingOffer offer) onIncomingOffer,
+    required Future<void> Function(VeloShareTransferItem item) onItemReceived,
+  }) async {
+    await stopVisibleReceiver();
+    final dir = Directory(outputDir);
+    if (!await dir.exists()) {
+      await dir.create(recursive: true);
+    }
+    _outputDir = outputDir;
+    _deviceName = deviceName.trim().isNotEmpty ? deviceName.trim() : _defaultDeviceName();
+    _onIncomingOffer = onIncomingOffer;
+    _onItemReceived = onItemReceived;
+
+    HttpServer server;
+    try {
+      server = await HttpServer.bind(InternetAddress.anyIPv4, preferredTransferPort);
+    } catch (_) {
+      server = await HttpServer.bind(InternetAddress.anyIPv4, 0);
+    }
+    _tcpServer = server;
+    _boundTcpPort = server.port;
+    _visibleReceiverActive = true;
+
+    server.listen(_handleTcpRequest, onError: (_) {});
+
+    await _ensureUdpSocket();
+    await _broadcastBeacon();
+    _beaconTimer?.cancel();
+    _beaconTimer = Timer.periodic(const Duration(milliseconds: 1800), (_) {
+      unawaited(_broadcastBeacon());
+    });
+    return _boundTcpPort;
+  }
+
+  Future<void> stopVisibleReceiver() async {
+    _visibleReceiverActive = false;
+    _beaconTimer?.cancel();
+    _beaconTimer = null;
+    for (final c in _pendingOffers.values) {
+      if (!c.isCompleted) c.complete(false);
+    }
+    _pendingOffers.clear();
+    _approvedSessions.clear();
+    final srv = _tcpServer;
+    _tcpServer = null;
+    _boundTcpPort = 0;
+    if (srv != null) {
+      try {
+        await srv.close(force: true);
+      } catch (_) {}
+    }
+    if (!_scanningActive) {
+      _closeUdpSocket();
+    }
+  }
+
+  /// Starts scanning the local Wi-Fi / Hotspot network for visible VeloGrab devices.
+  Future<void> startScanning() async {
+    _scanningActive = true;
+    await _ensureUdpSocket();
+    await _broadcastProbe();
+    _probeTimer?.cancel();
+    _probeTimer = Timer.periodic(const Duration(seconds: 2), (_) {
+      unawaited(_broadcastProbe());
+    });
+    _pruneTimer?.cancel();
+    _pruneTimer = Timer.periodic(const Duration(seconds: 3), (_) {
+      final now = DateTime.now();
+      final before = _discovered.length;
+      _discovered.removeWhere((_, d) => now.difference(d.lastSeen).inSeconds > 8);
+      if (_discovered.length != before) _emitDevices();
+    });
+  }
+
+  Future<void> stopScanning() async {
+    _scanningActive = false;
+    _probeTimer?.cancel();
+    _probeTimer = null;
+    _pruneTimer?.cancel();
+    _pruneTimer = null;
+    _discovered.clear();
+    _emitDevices();
+    if (!_visibleReceiverActive) {
+      _closeUdpSocket();
+    }
+  }
+
+  void _closeUdpSocket() {
+    final sock = _udpSocket;
+    _udpSocket = null;
+    try {
+      sock?.close();
+    } catch (_) {}
+  }
+
+  void respondToOffer(String requestId, bool accepted) {
+    final completer = _pendingOffers.remove(requestId);
+    if (completer != null && !completer.isCompleted) {
+      completer.complete(accepted);
+    }
+  }
+
+  Future<void> _handleTcpRequest(HttpRequest req) async {
+    req.response.headers.set('Cache-Control', 'no-store');
+    try {
+      final path = req.uri.path;
+      if (req.method == 'POST' && path == '/radar/offer') {
+        await _handleOfferRequest(req);
+        return;
+      }
+      if (req.method == 'POST' && path == '/radar/upload') {
+        await _handleUploadRequest(req);
+        return;
+      }
+      if (req.method == 'POST' && path == '/radar/clipboard') {
+        await _handleClipboardRequest(req);
+        return;
+      }
+      req.response
+        ..statusCode = HttpStatus.notFound
+        ..write('Not found');
+      await req.response.close();
+    } catch (e) {
+      try {
+        req.response
+          ..statusCode = HttpStatus.internalServerError
+          ..write('Transfer error');
+        await req.response.close();
+      } catch (_) {}
+    }
+  }
+
+  Future<void> _handleOfferRequest(HttpRequest req) async {
+    final chunks = <int>[];
+    int total = 0;
+    await for (final c in req) {
+      total += c.length;
+      if (total > _maxOfferBytes) {
+        req.response
+          ..statusCode = HttpStatus.requestEntityTooLarge
+          ..write('Offer payload too large');
+        await req.response.close();
+        return;
+      }
+      chunks.addAll(c);
+    }
+
+    final decoded = jsonDecode(utf8.decode(chunks));
+    if (decoded is! Map<String, dynamic>) {
+      req.response
+        ..statusCode = HttpStatus.badRequest
+        ..write('Invalid offer');
+      await req.response.close();
+      return;
+    }
+
+    final reqId = 'radar_${DateTime.now().millisecondsSinceEpoch}_${_randomHex(4)}';
+    final filesRaw = (decoded['files'] as List<dynamic>?) ?? const [];
+    final fileNames = filesRaw
+        .whereType<Map<String, dynamic>>()
+        .map((m) => m['name']?.toString() ?? 'file')
+        .toList();
+    int totalBytes = 0;
+    for (final m in filesRaw.whereType<Map<String, dynamic>>()) {
+      totalBytes += (m['size'] as num?)?.toInt() ?? 0;
+    }
+
+    final offer = QuickRadarIncomingOffer(
+      requestId: reqId,
+      senderName: (decoded['senderName']?.toString() ?? 'Nearby Device').trim(),
+      senderPlatform: (decoded['senderPlatform']?.toString() ?? 'other').trim(),
+      transport: RadarTransport.wifiFast,
+      kind: (decoded['kind']?.toString() ?? 'files') == 'clipboard' ? 'clipboard' : 'files',
+      pin: (decoded['pin']?.toString() ?? '0000').trim(),
+      fileNames: fileNames,
+      totalBytes: totalBytes,
+      clipboardPreview: decoded['clipboardPreview']?.toString(),
+    );
+
+    bool accepted = false;
+    final handler = _onIncomingOffer;
+    if (handler != null) {
+      final completer = Completer<bool>();
+      _pendingOffers[reqId] = completer;
+      unawaited(handler(offer).then((ok) {
+        if (!completer.isCompleted) completer.complete(ok);
+      }).catchError((_) {
+        if (!completer.isCompleted) completer.complete(false);
+      }));
+      accepted = await completer.future.timeout(
+        const Duration(seconds: 60),
+        onTimeout: () {
+          _pendingOffers.remove(reqId);
+          return false;
+        },
+      );
+    }
+
+    if (!accepted) {
+      req.response
+        ..statusCode = HttpStatus.forbidden
+        ..headers.contentType = ContentType.json
+        ..write(jsonEncode({'accepted': false, 'reason': 'Declined by user'}));
+      await req.response.close();
+      return;
+    }
+
+    final sessionId = _randomHex(16);
+    final sessionKey = _randomHex(8);
+    _approvedSessions[sessionId] = _ApprovedRadarSession(
+      sessionKey: sessionKey,
+      expiresAt: DateTime.now().add(const Duration(minutes: 15)),
+      senderName: offer.senderName,
+    );
+
+    req.response
+      ..statusCode = HttpStatus.ok
+      ..headers.contentType = ContentType.json
+      ..write(jsonEncode({
+        'accepted': true,
+        'sessionId': sessionId,
+        'sessionKey': sessionKey,
+      }));
+    await req.response.close();
+  }
+
+  _ApprovedRadarSession? _validateSession(HttpRequest req) {
+    final sessionId = req.uri.queryParameters['session'] ?? '';
+    final key = req.headers.value('x-veloradar-key') ?? '';
+    final session = _approvedSessions[sessionId];
+    if (session == null) return null;
+    if (DateTime.now().isAfter(session.expiresAt)) {
+      _approvedSessions.remove(sessionId);
+      return null;
+    }
+    if (!_constantTimeEquals(key, session.sessionKey)) return null;
+    return session;
+  }
+
+  Future<void> _handleClipboardRequest(HttpRequest req) async {
+    if (_validateSession(req) == null) {
+      req.response
+        ..statusCode = HttpStatus.unauthorized
+        ..write('Unauthorized');
+      await req.response.close();
+      return;
+    }
+    final chunks = <int>[];
+    int total = 0;
+    await for (final c in req) {
+      total += c.length;
+      if (total > _maxClipboardBytes) {
+        req.response
+          ..statusCode = HttpStatus.requestEntityTooLarge
+          ..write('Clipboard exceeds 256 KB');
+        await req.response.close();
+        return;
+      }
+      chunks.addAll(c);
+    }
+    final decoded = jsonDecode(utf8.decode(chunks));
+    final text = decoded is Map ? (decoded['text']?.toString() ?? '') : '';
+    if (text.trim().isEmpty) {
+      req.response
+        ..statusCode = HttpStatus.badRequest
+        ..write('Empty clipboard');
+      await req.response.close();
+      return;
+    }
+
+    final item = VeloShareTransferItem(
+      id: 'radar_clip_${DateTime.now().millisecondsSinceEpoch}',
+      title: text.length > 60 ? '${text.substring(0, 60)}...' : text,
+      kind: 'clipboard',
+      direction: 'received',
+      sizeBytes: utf8.encode(text).length,
+      textContent: text,
+      timestamp: DateTime.now(),
+    );
+    if (_onItemReceived != null) {
+      await _onItemReceived!(item);
+    }
+    req.response
+      ..statusCode = HttpStatus.ok
+      ..headers.contentType = ContentType.json
+      ..write(jsonEncode({'ok': true}));
+    await req.response.close();
+  }
+
+  Future<void> _handleUploadRequest(HttpRequest req) async {
+    if (_validateSession(req) == null) {
+      req.response
+        ..statusCode = HttpStatus.unauthorized
+        ..write('Unauthorized');
+      await req.response.close();
+      return;
+    }
+
+    final rawName = req.uri.queryParameters['name']?.trim() ?? '';
+    final safeFileName = _safeName(rawName);
+    final expectedSize = int.tryParse(req.uri.queryParameters['size'] ?? '') ??
+        (req.contentLength > 0 ? req.contentLength : 0);
+
+    final dir = Directory(_outputDir);
+    if (!await dir.exists()) {
+      await dir.create(recursive: true);
+    }
+    final outFile = _resolveUniqueFile(_outputDir, safeFileName);
+    final sink = outFile.openWrite();
+    int received = 0;
+    final sw = Stopwatch()..start();
+    int lastEmitMs = 0;
+
+    try {
+      await for (final chunk in req) {
+        sink.add(chunk);
+        received += chunk.length;
+        final now = sw.elapsedMilliseconds;
+        if (now - lastEmitMs >= 140) {
+          lastEmitMs = now;
+          final sec = now / 1000.0;
+          _emitProgress(VeloShareProgress(
+            active: true,
+            label: 'Receiving $safeFileName (Fast Wi-Fi)...',
+            bytesTransferred: received,
+            totalBytes: expectedSize > 0 ? expectedSize : received,
+            speedText: _formatSpeedText(sec > 0.05 ? received / sec : 0),
+            currentFileIndex: 1,
+            totalFiles: 1,
+          ));
+        }
+      }
+      await sink.flush();
+      await sink.close();
+
+      final sec = sw.elapsedMilliseconds / 1000.0;
+      _emitProgress(VeloShareProgress(
+        active: false,
+        label: 'Received $safeFileName',
+        bytesTransferred: received,
+        totalBytes: received,
+        speedText: _formatSpeedText(sec > 0.05 ? received / sec : 0),
+        currentFileIndex: 1,
+        totalFiles: 1,
+      ));
+
+      String? sha;
+      try {
+        sha = await Sha256Hasher.hashFileAsync(outFile.path);
+      } catch (_) {}
+
+      final item = VeloShareTransferItem(
+        id: 'radar_rx_${DateTime.now().millisecondsSinceEpoch}',
+        title: p.basename(outFile.path),
+        kind: 'file',
+        direction: 'received',
+        sizeBytes: received,
+        filePath: outFile.path,
+        sha256: sha,
+        timestamp: DateTime.now(),
+      );
+      if (_onItemReceived != null) {
+        await _onItemReceived!(item);
+      }
+
+      req.response
+        ..statusCode = HttpStatus.ok
+        ..headers.contentType = ContentType.json
+        ..write(jsonEncode({'ok': true, 'size': received, 'sha256': sha}));
+      await req.response.close();
+    } catch (e) {
+      try {
+        await sink.close();
+      } catch (_) {}
+      try {
+        if (await outFile.exists()) await outFile.delete();
+      } catch (_) {}
+      rethrow;
+    }
+  }
+
+  void _emitProgress(VeloShareProgress p) {
+    if (!_progressController.isClosed) _progressController.add(p);
+  }
+
+  /// Sends staged files to a discovered Fast Wi-Fi Radar device after receiver consent.
+  static Future<List<VeloShareTransferItem>> sendFilesOverWifi({
+    required RadarDevice target,
+    required String senderName,
+    required String pin,
+    required List<String> filePaths,
+    void Function(VeloShareProgress progress)? onProgress,
+  }) async {
+    if (target.ip == null || target.port == null) {
+      throw Exception('Target device IP address is unavailable.');
+    }
+    final validFiles = <File>[];
+    int totalBytesAll = 0;
+    final meta = <Map<String, dynamic>>[];
+    for (final fp in filePaths) {
+      final f = File(fp);
+      if (await f.exists()) {
+        final sz = await f.length();
+        validFiles.add(f);
+        totalBytesAll += sz;
+        meta.add({'name': p.basename(fp), 'size': sz});
+      }
+    }
+    if (validFiles.isEmpty) {
+      throw Exception('No valid files selected to send.');
+    }
+
+    final client = HttpClient()
+      ..connectionTimeout = const Duration(seconds: 12)
+      ..autoUncompress = false;
+    try {
+      onProgress?.call(VeloShareProgress(
+        active: true,
+        label: 'Waiting for ${target.name} to accept (PIN $pin)...',
+        bytesTransferred: 0,
+        totalBytes: totalBytesAll,
+        currentFileIndex: 0,
+        totalFiles: validFiles.length,
+      ));
+
+      final offerUri = Uri.parse('http://${target.ip}:${target.port}/radar/offer');
+      final offerReq = await client.postUrl(offerUri);
+      offerReq.headers.contentType = ContentType.json;
+      offerReq.add(utf8.encode(jsonEncode({
+        'senderName': senderName,
+        'senderPlatform': currentPlatformTag,
+        'kind': 'files',
+        'pin': pin,
+        'files': meta,
+      })));
+      final offerResp = await offerReq.close().timeout(const Duration(seconds: 65));
+      final offerBody = await utf8.decoder.bind(offerResp).join();
+      if (offerResp.statusCode == HttpStatus.forbidden) {
+        throw Exception('Transfer was declined by ${target.name}.');
+      }
+      if (offerResp.statusCode != HttpStatus.ok) {
+        throw Exception('Receiver rejected offer (HTTP ${offerResp.statusCode}).');
+      }
+      final offerJson = jsonDecode(offerBody) as Map<String, dynamic>;
+      final sessionId = offerJson['sessionId']?.toString() ?? '';
+      final sessionKey = offerJson['sessionKey']?.toString() ?? '';
+      if (sessionId.isEmpty || sessionKey.isEmpty) {
+        throw Exception('Invalid receiver session response.');
+      }
+
+      final sw = Stopwatch()..start();
+      int bytesSentAll = 0;
+      int lastEmitMs = 0;
+      final sentItems = <VeloShareTransferItem>[];
+
+      for (int i = 0; i < validFiles.length; i++) {
+        final f = validFiles[i];
+        final name = p.basename(f.path);
+        final size = await f.length();
+        final uploadUri = Uri.parse('http://${target.ip}:${target.port}/radar/upload').replace(
+          queryParameters: {'session': sessionId, 'name': name, 'size': '$size'},
+        );
+        final req = await client.postUrl(uploadUri);
+        req.bufferOutput = false;
+        req.headers
+          ..set('X-VeloRadar-Key', sessionKey)
+          ..set(HttpHeaders.contentTypeHeader, 'application/octet-stream')
+          ..set(HttpHeaders.contentLengthHeader, '$size');
+
+        final raf = await f.open();
+        try {
+          int offset = 0;
+          while (offset < size) {
+            final toRead = min(_chunkSize, size - offset);
+            final bytes = await raf.read(toRead);
+            if (bytes.isEmpty) break;
+            req.add(bytes);
+            offset += bytes.length;
+            bytesSentAll += bytes.length;
+            final now = sw.elapsedMilliseconds;
+            if (now - lastEmitMs >= 120) {
+              lastEmitMs = now;
+              final sec = now / 1000.0;
+              onProgress?.call(VeloShareProgress(
+                active: true,
+                label: 'Sending $name (${i + 1}/${validFiles.length})...',
+                bytesTransferred: bytesSentAll,
+                totalBytes: totalBytesAll,
+                speedText: _formatSpeedText(sec > 0.05 ? bytesSentAll / sec : 0),
+                currentFileIndex: i + 1,
+                totalFiles: validFiles.length,
+              ));
+            }
+          }
+        } finally {
+          await raf.close();
+        }
+        final resp = await req.close();
+        await resp.drain<void>();
+        if (resp.statusCode != HttpStatus.ok) {
+          throw Exception('Upload failed for $name (HTTP ${resp.statusCode}).');
+        }
+        sentItems.add(VeloShareTransferItem(
+          id: 'radar_tx_${DateTime.now().millisecondsSinceEpoch}_$i',
+          title: name,
+          kind: 'file',
+          direction: 'sent',
+          sizeBytes: size,
+          filePath: f.path,
+          timestamp: DateTime.now(),
+        ));
+      }
+
+      final sec = sw.elapsedMilliseconds / 1000.0;
+      onProgress?.call(VeloShareProgress(
+        active: false,
+        label: 'Sent ${sentItems.length} file(s) to ${target.name}',
+        bytesTransferred: bytesSentAll,
+        totalBytes: totalBytesAll,
+        speedText: _formatSpeedText(sec > 0.05 ? bytesSentAll / sec : 0),
+        currentFileIndex: sentItems.length,
+        totalFiles: validFiles.length,
+      ));
+      return sentItems;
+    } finally {
+      client.close(force: true);
+    }
+  }
+
+  /// Sends clipboard text to a discovered Fast Wi-Fi Radar device after consent.
+  static Future<VeloShareTransferItem> sendClipboardOverWifi({
+    required RadarDevice target,
+    required String senderName,
+    required String pin,
+    required String text,
+  }) async {
+    if (target.ip == null || target.port == null) {
+      throw Exception('Target device IP address is unavailable.');
+    }
+    final clean = text.trim();
+    if (clean.isEmpty) throw Exception('Clipboard text is empty.');
+    final bytes = utf8.encode(clean);
+    if (bytes.length > _maxClipboardBytes) {
+      throw Exception('Clipboard text exceeds 256 KB limit.');
+    }
+
+    final client = HttpClient()..connectionTimeout = const Duration(seconds: 12);
+    try {
+      final offerUri = Uri.parse('http://${target.ip}:${target.port}/radar/offer');
+      final offerReq = await client.postUrl(offerUri);
+      offerReq.headers.contentType = ContentType.json;
+      offerReq.add(utf8.encode(jsonEncode({
+        'senderName': senderName,
+        'senderPlatform': currentPlatformTag,
+        'kind': 'clipboard',
+        'pin': pin,
+        'files': const [],
+        'clipboardPreview': clean.length > 100 ? '${clean.substring(0, 100)}...' : clean,
+      })));
+      final offerResp = await offerReq.close().timeout(const Duration(seconds: 65));
+      final offerBody = await utf8.decoder.bind(offerResp).join();
+      if (offerResp.statusCode == HttpStatus.forbidden) {
+        throw Exception('Clipboard transfer was declined by ${target.name}.');
+      }
+      if (offerResp.statusCode != HttpStatus.ok) {
+        throw Exception('Receiver rejected clipboard offer (HTTP ${offerResp.statusCode}).');
+      }
+      final offerJson = jsonDecode(offerBody) as Map<String, dynamic>;
+      final sessionId = offerJson['sessionId']?.toString() ?? '';
+      final sessionKey = offerJson['sessionKey']?.toString() ?? '';
+
+      final clipUri = Uri.parse('http://${target.ip}:${target.port}/radar/clipboard')
+          .replace(queryParameters: {'session': sessionId});
+      final req = await client.postUrl(clipUri);
+      req.headers
+        ..set('X-VeloRadar-Key', sessionKey)
+        ..set(HttpHeaders.contentTypeHeader, 'application/json');
+      req.add(utf8.encode(jsonEncode({'text': clean})));
+      final resp = await req.close();
+      await resp.drain<void>();
+      if (resp.statusCode != HttpStatus.ok) {
+        throw Exception('Clipboard delivery failed (HTTP ${resp.statusCode}).');
+      }
+      return VeloShareTransferItem(
+        id: 'radar_clip_tx_${DateTime.now().millisecondsSinceEpoch}',
+        title: clean.length > 60 ? '${clean.substring(0, 60)}...' : clean,
+        kind: 'clipboard',
+        direction: 'sent',
+        sizeBytes: bytes.length,
+        textContent: clean,
+        timestamp: DateTime.now(),
+      );
+    } finally {
+      client.close(force: true);
+    }
+  }
+
+  Future<void> dispose() async {
+    await stopVisibleReceiver();
+    await stopScanning();
+    await _devicesController.close();
+    await _progressController.close();
+  }
+}
+
+/// Platform-native Bluetooth RFCOMM bridge (`com.tharusha.mediadownloader/bt_share`)
+/// for offline Quick Radar transfers with ZERO Wi-Fi or Hotspot required.
+class BluetoothQuickShareChannel {
+  static const _channel = MethodChannel('com.tharusha.mediadownloader/bt_share');
+  static bool _handlerRegistered = false;
+
+  static Future<bool> Function(QuickRadarIncomingOffer offer)? _onIncomingOffer;
+  static void Function(VeloShareProgress progress)? _onProgress;
+  static Future<void> Function(VeloShareTransferItem item)? _onItemReceived;
+  static void Function(String error)? _onError;
+
+  static void attachCallbacks({
+    Future<bool> Function(QuickRadarIncomingOffer offer)? onIncomingOffer,
+    void Function(VeloShareProgress progress)? onProgress,
+    Future<void> Function(VeloShareTransferItem item)? onItemReceived,
+    void Function(String error)? onError,
+  }) {
+    _onIncomingOffer = onIncomingOffer;
+    _onProgress = onProgress;
+    _onItemReceived = onItemReceived;
+    _onError = onError;
+    if (_handlerRegistered) return;
+    _handlerRegistered = true;
+
+    _channel.setMethodCallHandler((call) async {
+      final args = call.arguments is Map ? Map<String, dynamic>.from(call.arguments as Map) : const <String, dynamic>{};
+      switch (call.method) {
+        case 'onBtIncomingRequest':
+          final requestId = args['requestId']?.toString() ?? '';
+          final filesList = (args['fileNames'] as List<dynamic>?)?.map((e) => e.toString()).toList() ?? const <String>[];
+          final offer = QuickRadarIncomingOffer(
+            requestId: requestId,
+            senderName: (args['senderName']?.toString() ?? 'Bluetooth Device').trim(),
+            senderPlatform: (args['senderPlatform']?.toString() ?? 'other').trim(),
+            transport: RadarTransport.bluetooth,
+            kind: (args['kind']?.toString() ?? 'files') == 'clipboard' ? 'clipboard' : 'files',
+            pin: (args['pin']?.toString() ?? '0000').trim(),
+            fileNames: filesList,
+            totalBytes: (args['totalBytes'] as num?)?.toInt() ?? 0,
+            clipboardPreview: args['clipboardPreview']?.toString(),
+          );
+          bool accepted = false;
+          if (_onIncomingOffer != null) {
+            try {
+              accepted = await _onIncomingOffer!(offer);
+            } catch (_) {
+              accepted = false;
+            }
+          }
+          try {
+            await _channel.invokeMethod<void>('respondIncoming', {
+              'requestId': requestId,
+              'accepted': accepted,
+            });
+          } catch (_) {}
+          return null;
+
+        case 'onBtProgress':
+          final bps = (args['bytesPerSecond'] as num?)?.toDouble() ?? 0;
+          _onProgress?.call(VeloShareProgress(
+            active: args['active'] == true,
+            label: args['label']?.toString() ?? 'Bluetooth transfer...',
+            bytesTransferred: (args['bytesTransferred'] as num?)?.toInt() ?? 0,
+            totalBytes: (args['totalBytes'] as num?)?.toInt() ?? 0,
+            speedText: QuickRadarLanService._formatSpeedText(bps),
+            currentFileIndex: (args['completedFiles'] as num?)?.toInt() ?? 0,
+            totalFiles: (args['totalFiles'] as num?)?.toInt() ?? 1,
+          ));
+          return null;
+
+        case 'onBtReceived':
+          final kind = args['kind']?.toString() ?? 'file';
+          if (kind == 'clipboard') {
+            final text = args['text']?.toString() ?? '';
+            if (text.isNotEmpty && _onItemReceived != null) {
+              await _onItemReceived!(VeloShareTransferItem(
+                id: 'bt_clip_${DateTime.now().millisecondsSinceEpoch}',
+                title: text.length > 60 ? '${text.substring(0, 60)}...' : text,
+                kind: 'clipboard',
+                direction: 'received',
+                sizeBytes: utf8.encode(text).length,
+                textContent: text,
+                timestamp: DateTime.now(),
+              ));
+            }
+          } else {
+            final fp = args['filePath']?.toString() ?? '';
+            final sz = (args['sizeBytes'] as num?)?.toInt() ?? 0;
+            if (fp.isNotEmpty && _onItemReceived != null) {
+              String? sha;
+              try {
+                sha = await Sha256Hasher.hashFileAsync(fp);
+              } catch (_) {}
+              await _onItemReceived!(VeloShareTransferItem(
+                id: 'bt_rx_${DateTime.now().millisecondsSinceEpoch}',
+                title: p.basename(fp),
+                kind: 'file',
+                direction: 'received',
+                sizeBytes: sz,
+                filePath: fp,
+                sha256: sha,
+                timestamp: DateTime.now(),
+              ));
+            }
+          }
+          return null;
+
+        case 'onBtError':
+          final msg = args['message']?.toString() ?? 'Bluetooth transfer error';
+          _onError?.call(msg);
+          return null;
+      }
+      return null;
+    });
+  }
+
+  static Future<({bool supported, bool enabled, String name})> getStatus() async {
+    try {
+      final res = await _channel.invokeMapMethod<String, dynamic>('getStatus');
+      return (
+        supported: res?['supported'] == true,
+        enabled: res?['enabled'] == true,
+        name: (res?['name']?.toString() ?? '').trim(),
+      );
+    } catch (_) {
+      return (supported: false, enabled: false, name: '');
+    }
+  }
+
+  static Future<List<RadarDevice>> scanBluetoothDevices() async {
+    try {
+      final list = await _channel.invokeListMethod<dynamic>('scanDevices');
+      if (list == null) return const [];
+      final now = DateTime.now();
+      return list.whereType<Map>().map((raw) {
+        final m = Map<String, dynamic>.from(raw);
+        final addr = (m['address']?.toString() ?? '').trim();
+        final name = (m['name']?.toString() ?? '').trim();
+        final plat = (m['platform']?.toString() ?? 'other').trim();
+        return RadarDevice(
+          id: 'bt_$addr',
+          name: name.isNotEmpty ? name : addr,
+          platform: plat,
+          transport: RadarTransport.bluetooth,
+          btAddress: addr,
+          btPaired: m['paired'] == true,
+          lastSeen: now,
+        );
+      }).where((d) => (d.btAddress ?? '').isNotEmpty).toList();
+    } on PlatformException catch (e) {
+      throw Exception('Bluetooth scan failed: ${e.message ?? e.code}');
+    } catch (e) {
+      throw Exception('Bluetooth scan unavailable: $e');
+    }
+  }
+
+  static Future<bool> startServer({required String outputDir, required String deviceName}) async {
+    try {
+      final res = await _channel.invokeMethod<bool>('startServer', {
+        'outputDir': outputDir,
+        'deviceName': deviceName,
+      });
+      return res == true;
+    } on PlatformException catch (e) {
+      throw Exception('Bluetooth server error: ${e.message ?? e.code}');
+    }
+  }
+
+  static Future<void> stopServer() async {
+    try {
+      await _channel.invokeMethod<void>('stopServer');
+    } catch (_) {}
+  }
+
+  static Future<List<VeloShareTransferItem>> sendFiles({
+    required RadarDevice target,
+    required String senderName,
+    required String pin,
+    required List<String> filePaths,
+  }) async {
+    if (target.btAddress == null || target.btAddress!.isEmpty) {
+      throw Exception('Invalid Bluetooth device address.');
+    }
+    try {
+      final res = await _channel.invokeMethod<bool>('sendFiles', {
+        'address': target.btAddress!,
+        'senderName': senderName,
+        'senderPlatform': QuickRadarLanService.currentPlatformTag,
+        'pin': pin,
+        'filePaths': filePaths,
+      });
+      if (res != true) {
+        throw Exception('Bluetooth file transfer did not complete.');
+      }
+      final items = <VeloShareTransferItem>[];
+      for (int i = 0; i < filePaths.length; i++) {
+        final f = File(filePaths[i]);
+        final sz = await f.exists() ? await f.length() : 0;
+        items.add(VeloShareTransferItem(
+          id: 'bt_tx_${DateTime.now().millisecondsSinceEpoch}_$i',
+          title: p.basename(filePaths[i]),
+          kind: 'file',
+          direction: 'sent',
+          sizeBytes: sz,
+          filePath: filePaths[i],
+          timestamp: DateTime.now(),
+        ));
+      }
+      return items;
+    } on PlatformException catch (e) {
+      throw Exception(e.message ?? e.code);
+    }
+  }
+
+  static Future<VeloShareTransferItem> sendClipboard({
+    required RadarDevice target,
+    required String senderName,
+    required String pin,
+    required String text,
+  }) async {
+    if (target.btAddress == null || target.btAddress!.isEmpty) {
+      throw Exception('Invalid Bluetooth device address.');
+    }
+    try {
+      final res = await _channel.invokeMethod<bool>('sendClipboard', {
+        'address': target.btAddress!,
+        'senderName': senderName,
+        'senderPlatform': QuickRadarLanService.currentPlatformTag,
+        'pin': pin,
+        'text': text,
+      });
+      if (res != true) {
+        throw Exception('Bluetooth clipboard transfer did not complete.');
+      }
+      return VeloShareTransferItem(
+        id: 'bt_clip_tx_${DateTime.now().millisecondsSinceEpoch}',
+        title: text.length > 60 ? '${text.substring(0, 60)}...' : text,
+        kind: 'clipboard',
+        direction: 'sent',
+        sizeBytes: utf8.encode(text).length,
+        textContent: text,
+        timestamp: DateTime.now(),
+      );
+    } on PlatformException catch (e) {
+      throw Exception(e.message ?? e.code);
+    }
+  }
+}
