@@ -67,6 +67,39 @@ class LanBeamServer {
     return bestIp;
   }
 
+  /// Parses `route print -4 0.0.0.0` output on Windows and returns the Gateway IPv4
+  /// of the lowest-metric default route (on Phone Hotspot, this IS the Phone's IP!).
+  static String? parseWindowsDefaultGatewayIp(String routeOutput) {
+    final regex = RegExp(
+      r'^\s*0\.0\.0\.0\s+0\.0\.0\.0\s+(\d+\.\d+\.\d+\.\d+)\s+(\d+\.\d+\.\d+\.\d+)\s+(\d+)',
+      multiLine: true,
+    );
+    String? bestGateway;
+    int bestMetric = 1 << 30;
+    for (final m in regex.allMatches(routeOutput)) {
+      final gw = m.group(1)!;
+      final metric = int.tryParse(m.group(3)!) ?? 99999;
+      if (gw.startsWith('127.') || gw.startsWith('169.254.') || gw == '0.0.0.0') continue;
+      if (metric < bestMetric) {
+        bestMetric = metric;
+        bestGateway = gw;
+      }
+    }
+    return bestGateway;
+  }
+
+  static Future<String?> detectWindowsDefaultGatewayIp() async {
+    if (!Platform.isWindows) return null;
+    try {
+      final res = await Process.run('route', ['print', '-4', '0.0.0.0'])
+          .timeout(const Duration(seconds: 3));
+      if (res.exitCode == 0) {
+        return parseWindowsDefaultGatewayIp(res.stdout.toString());
+      }
+    } catch (_) {}
+    return null;
+  }
+
   static Future<String?> detectWindowsDefaultRouteIp() async {
     if (!Platform.isWindows) return null;
     try {
@@ -189,7 +222,15 @@ class LanBeamServer {
           int score = 0;
           if (isDefault) score += 250;
           if (!isVirtual) score += 50;
-          if (name.contains('wi-fi') || name.contains('wifi') || name.contains('wlan')) score += 35;
+          if (name.contains('wi-fi') ||
+              name.contains('wifi') ||
+              name.contains('wlan') ||
+              name.contains('swlan') ||
+              name.contains('softap') ||
+              name == 'ap0' ||
+              name.startsWith('ap')) {
+            score += 35;
+          }
           if (name.contains('ethernet')) score += 15;
           if (ip.startsWith('192.168.')) {
             score += 20;

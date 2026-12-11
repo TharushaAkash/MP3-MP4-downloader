@@ -675,6 +675,19 @@ Network Destination        Netmask          Gateway       Interface  Metric
         lastSeen: DateTime.now(),
       );
 
+      final probed = await radar.probeDirectIp('127.0.0.1', port: port);
+      // Same localDeviceId returns null (ignores self); a second scanner instance discovers it via /radar/info
+      expect(probed, isNull);
+      final scanner = QuickRadarLanService(localDeviceId: 'vg_sender_phone');
+      try {
+        final discovered = await scanner.probeDirectIp('127.0.0.1', port: port);
+        expect(discovered, isNotNull);
+        expect(discovered!.deviceId, 'vg_receiver_pc');
+        expect(discovered.allowPairing, isTrue);
+      } finally {
+        await scanner.dispose();
+      }
+
       // 1. Unpaired sender MUST be rejected with 401
       await expectLater(
         () => QuickRadarLanService.sendClipboardOverWifi(

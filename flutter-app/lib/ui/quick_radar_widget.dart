@@ -1103,26 +1103,34 @@ Widget buildSenderPinWaitingDialog({
   );
 }
 
-/// Modal picker to discover & pair a new VeloGrab device (Fast Wi-Fi VeloGrab apps first,
-/// plus an optional Bluetooth-only pairing list so random BT accessories never clutter Radar).
+/// Modal picker to discover & pair a new VeloGrab device LIVE (updates in real time as
+/// nearby devices turn on Receive Mode; supports Fast Wi-Fi/Hotspot, direct IP lookup,
+/// and optional Bluetooth-only pairing so random BT accessories never clutter Radar).
 Future<RadarDevice?> showPairNewDeviceDialog(
   BuildContext context, {
-  required List<RadarDevice> nearbyUnpairedWifi,
+  required Stream<List<RadarDevice>> wifiDevicesStream,
+  required List<RadarDevice> initialWifiDevices,
+  required bool Function(String deviceId) isAlreadyPaired,
+  required Future<RadarDevice?> Function(String ip) probeDirectIp,
+  required VoidCallback onRescan,
   required Future<List<RadarDevice>> Function() loadBtCandidates,
 }) async {
   List<RadarDevice> btCandidates = const [];
   bool loadingBt = false;
   bool btLoaded = false;
   String? btErr;
+  bool probingIp = false;
+  String? ipErr;
+  final ipController = TextEditingController();
 
-  return showDialog<RadarDevice?>(
+  final chosen = await showDialog<RadarDevice?>(
     context: context,
     builder: (ctx) => StatefulBuilder(
       builder: (ctx, setState) => Dialog(
         backgroundColor: Colors.transparent,
         insetPadding: const EdgeInsets.symmetric(horizontal: 18, vertical: 24),
         child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 460, maxHeight: 620),
+          constraints: const BoxConstraints(maxWidth: 470, maxHeight: 650),
           child: GlassCard(
             padding: const EdgeInsets.all(20),
             radius: 24,
@@ -1144,7 +1152,7 @@ Future<RadarDevice?> showPairNewDeviceDialog(
                             style: TextStyle(fontSize: 16, fontWeight: FontWeight.w900),
                           ),
                           Text(
-                            'Open VeloGrab → Share → Receive → Quick Radar on the other device',
+                            'Keep VeloShare → Receive → Quick Radar ON on the other device',
                             style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondary),
                           ),
                         ],
@@ -1156,41 +1164,140 @@ Future<RadarDevice?> showPairNewDeviceDialog(
                     ),
                   ],
                 ),
-                const SizedBox(height: 14),
+                const SizedBox(height: 12),
                 Flexible(
                   child: SingleChildScrollView(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        const Text(
-                          'FAST WI-FI / HOTSPOT (VELOGRAB APPS NEARBY)',
-                          style: TextStyle(
-                            fontSize: 11,
-                            fontWeight: FontWeight.w800,
-                            letterSpacing: 0.7,
-                            color: AppTheme.emerald,
-                          ),
+                        Row(
+                          children: [
+                            const Expanded(
+                              child: Text(
+                                'FAST WI-FI / HOTSPOT (LIVE SCAN)',
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w800,
+                                  letterSpacing: 0.7,
+                                  color: AppTheme.emerald,
+                                ),
+                              ),
+                            ),
+                            TextButton.icon(
+                              onPressed: onRescan,
+                              icon: const Icon(Icons.refresh_rounded, size: 15),
+                              label: const Text('Rescan', style: TextStyle(fontSize: 12)),
+                            ),
+                          ],
                         ),
-                        const SizedBox(height: 8),
-                        if (nearbyUnpairedWifi.isEmpty)
-                          Container(
-                            width: double.infinity,
-                            padding: const EdgeInsets.all(13),
-                            decoration: BoxDecoration(
-                              color: const Color(0xFF060A16).withValues(alpha: 0.8),
-                              borderRadius: BorderRadius.circular(13),
-                              border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
+                        const SizedBox(height: 6),
+                        StreamBuilder<List<RadarDevice>>(
+                          stream: wifiDevicesStream,
+                          initialData: initialWifiDevices,
+                          builder: (ctx, snap) {
+                            final allWifi = snap.data ?? const <RadarDevice>[];
+                            final unpaired = allWifi
+                                .where((d) => d.allowPairing && !isAlreadyPaired(d.deviceId))
+                                .toList();
+                            if (unpaired.isEmpty) {
+                              return Container(
+                                width: double.infinity,
+                                padding: const EdgeInsets.all(13),
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFF060A16).withValues(alpha: 0.8),
+                                  borderRadius: BorderRadius.circular(13),
+                                  border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
+                                ),
+                                child: const Row(
+                                  children: [
+                                    SizedBox(
+                                      width: 16,
+                                      height: 16,
+                                      child: CircularProgressIndicator(strokeWidth: 2, color: AppTheme.emerald),
+                                    ),
+                                    SizedBox(width: 11),
+                                    Expanded(
+                                      child: Text(
+                                        'Scanning Wi-Fi / Hotspot live... Turn ON Quick Radar Receive on your other device and it will appear here automatically.',
+                                        style: TextStyle(fontSize: 12, color: AppTheme.textSecondary, height: 1.4),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              );
+                            }
+                            return Column(
+                              children: unpaired
+                                  .map((dev) => _pairCandidateTile(
+                                        dev: dev,
+                                        onTap: () => Navigator.of(ctx).pop(dev),
+                                      ))
+                                  .toList(),
+                            );
+                          },
+                        ),
+                        const SizedBox(height: 12),
+                        // Direct IP Fallback (works even on strict routers / hotspots!)
+                        Row(
+                          children: [
+                            Expanded(
+                              child: TextField(
+                                controller: ipController,
+                                keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                                style: const TextStyle(fontSize: 12.5, fontFamily: 'monospace'),
+                                decoration: InputDecoration(
+                                  isDense: true,
+                                  hintText: 'Or enter device IP (e.g. 10.211.178.68)',
+                                  errorText: ipErr,
+                                  filled: true,
+                                  fillColor: const Color(0xFF060A16).withValues(alpha: 0.9),
+                                  border: OutlineInputBorder(
+                                    borderRadius: BorderRadius.circular(12),
+                                    borderSide: BorderSide(color: Colors.white.withValues(alpha: 0.1)),
+                                  ),
+                                ),
+                                onChanged: (_) {
+                                  if (ipErr != null) setState(() => ipErr = null);
+                                },
+                              ),
                             ),
-                            child: const Text(
-                              'No new VeloGrab apps detected on Wi-Fi/Hotspot yet.\nMake sure Quick Radar Receive + Allow New Pairing are turned ON on the other device.',
-                              style: TextStyle(fontSize: 12, color: AppTheme.textSecondary, height: 1.4),
+                            const SizedBox(width: 8),
+                            FilledButton(
+                              style: FilledButton.styleFrom(
+                                backgroundColor: AppTheme.cyan,
+                                foregroundColor: Colors.black,
+                                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                              ),
+                              onPressed: probingIp
+                                  ? null
+                                  : () async {
+                                      final ip = ipController.text.trim();
+                                      if (ip.isEmpty) return;
+                                      setState(() {
+                                        probingIp = true;
+                                        ipErr = null;
+                                      });
+                                      final found = await probeDirectIp(ip);
+                                      if (!ctx.mounted) return;
+                                      if (found != null) {
+                                        Navigator.of(ctx).pop(found);
+                                      } else {
+                                        setState(() {
+                                          probingIp = false;
+                                          ipErr = 'No VeloGrab Receiver found at $ip (check Receive Mode is ON)';
+                                        });
+                                      }
+                                    },
+                              child: probingIp
+                                  ? const SizedBox(
+                                      width: 14,
+                                      height: 14,
+                                      child: CircularProgressIndicator(strokeWidth: 2, color: Colors.black),
+                                    )
+                                  : const Text('Find', style: TextStyle(fontWeight: FontWeight.w800)),
                             ),
-                          )
-                        else
-                          ...nearbyUnpairedWifi.map((dev) => _pairCandidateTile(
-                                dev: dev,
-                                onTap: () => Navigator.of(ctx).pop(dev),
-                              )),
+                          ],
+                        ),
                         const SizedBox(height: 16),
                         Row(
                           children: [
@@ -1248,7 +1355,7 @@ Future<RadarDevice?> showPairNewDeviceDialog(
                           Text(btErr!, style: const TextStyle(fontSize: 12, color: AppTheme.rose))
                         else if (!btLoaded)
                           const Text(
-                            'Only needed if your PC and phone cannot share Wi-Fi or Hotspot. Tap "Scan Bluetooth" to pick your paired phone/PC and run VeloGrab PIN pairing.',
+                            'Only needed if your PC and phone cannot share Wi-Fi or Hotspot. Pair your phone once in Windows/Android Bluetooth settings, then tap "Scan Bluetooth".',
                             style: TextStyle(fontSize: 12, color: AppTheme.textSecondary, height: 1.4),
                           )
                         else if (btCandidates.isEmpty)
@@ -1272,6 +1379,8 @@ Future<RadarDevice?> showPairNewDeviceDialog(
       ),
     ),
   );
+  ipController.dispose();
+  return chosen;
 }
 
 Widget _pairCandidateTile({

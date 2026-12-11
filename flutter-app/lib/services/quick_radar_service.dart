@@ -197,6 +197,8 @@ class QuickRadarLanService {
   bool _visibleReceiverActive = false;
   bool _allowNewPairing = true;
   bool _scanningActive = false;
+  bool _tcpSweepInProgress = false;
+  List<String> _knownPeerIps = const [];
   String _deviceName = _defaultDeviceName();
   String _outputDir = '';
   int _boundTcpPort = 0;
@@ -391,6 +393,10 @@ class QuickRadarLanService {
       '255.255.255.255': InternetAddress('255.255.255.255'),
     };
     try {
+      final gw = await LanBeamServer.detectWindowsDefaultGatewayIp();
+      if (gw != null && gw.isNotEmpty) {
+        targets[gw] = InternetAddress(gw);
+      }
       final candidates = await LanBeamServer.detectAllLocalLanIps();
       for (final c in candidates) {
         final parts = c.ip.split('.');
@@ -399,8 +405,180 @@ class QuickRadarLanService {
           targets[subnetBroadcast] = InternetAddress(subnetBroadcast);
         }
       }
+      for (final known in _knownPeerIps) {
+        final clean = known.trim();
+        if (clean.isNotEmpty && InternetAddress.tryParse(clean) != null) {
+          targets[clean] = InternetAddress(clean);
+        }
+      }
     } catch (_) {}
     return targets.values.toList(growable: false);
+  }
+
+  /// Collects priority LAN neighbor IPs (Default Gateway on Phone Hotspot, saved paired IPs,
+  /// and dynamic ARP neighbors on Windows/Linux) for instant unicast TCP/UDP discovery.
+  Future<Set<String>> _collectPriorityNeighborIps(Set<String> ownIps) async {
+    final ips = <String>{};
+    for (final k in _knownPeerIps) {
+      final clean = k.trim();
+      if (clean.isNotEmpty && !ownIps.contains(clean)) ips.add(clean);
+    }
+    try {
+      final gw = await LanBeamServer.detectWindowsDefaultGatewayIp();
+      if (gw != null && gw.isNotEmpty && !ownIps.contains(gw)) {
+        ips.add(gw);
+      }
+    } catch (_) {}
+
+    if (Platform.isWindows) {
+      try {
+        final res = await Process.run('arp', ['-a']).timeout(const Duration(seconds: 2));
+        if (res.exitCode == 0) {
+          final regex = RegExp(r'^\s*(\d+\.\d+\.\d+\.\d+)\s+[0-9a-f-]+\s+dynamic',
+              caseSensitive: false, multiLine: true);
+          for (final m in regex.allMatches(res.stdout.toString())) {
+            final ip = m.group(1)!;
+            if (!ip.startsWith('127.') &&
+                !ip.startsWith('169.254.') &&
+                !ip.startsWith('224.') &&
+                !ip.startsWith('239.') &&
+                !ip.endsWith('.255') &&
+                !ownIps.contains(ip)) {
+              ips.add(ip);
+            }
+          }
+        }
+      } catch (_) {}
+    } else if (Platform.isAndroid) {
+      try {
+        final f = File('/proc/net/arp');
+        if (await f.exists()) {
+          final lines = await f.readAsLines();
+          for (final line in lines.skip(1)) {
+            final parts = line.trim().split(RegExp(r'\s+'));
+            if (parts.isNotEmpty) {
+              final ip = parts.first;
+              if (InternetAddress.tryParse(ip) != null &&
+                  !ip.startsWith('127.') &&
+                  !ownIps.contains(ip)) {
+                ips.add(ip);
+              }
+            }
+          }
+        }
+      } catch (_) {}
+    }
+    return ips;
+  }
+
+  /// Directly queries a single IPv4 host on TCP port [port] (`/radar/info`) —
+  /// bypasses Android Hotspot & Router UDP broadcast isolation 100%!
+  Future<RadarDevice?> probeDirectIp(
+    String ip, {
+    int port = preferredTransferPort,
+    Duration connectTimeout = const Duration(milliseconds: 420),
+  }) async {
+    final cleanIp = ip.trim();
+    if (cleanIp.isEmpty || InternetAddress.tryParse(cleanIp) == null) return null;
+
+    // Fast TCP connect pre-check so closed hosts bail out immediately
+    Socket? probeSock;
+    try {
+      probeSock = await Socket.connect(cleanIp, port, timeout: connectTimeout);
+    } catch (_) {
+      return null;
+    } finally {
+      try {
+        probeSock?.destroy();
+      } catch (_) {}
+    }
+
+    final client = HttpClient()..connectionTimeout = const Duration(milliseconds: 900);
+    try {
+      final uri = Uri.parse('http://$cleanIp:$port/radar/info');
+      final req = await client.getUrl(uri).timeout(const Duration(milliseconds: 900));
+      final resp = await req.close().timeout(const Duration(milliseconds: 900));
+      if (resp.statusCode != HttpStatus.ok) {
+        await resp.drain<void>();
+        return null;
+      }
+      final body = await utf8.decoder.bind(resp).join();
+      final decoded = jsonDecode(body);
+      if (decoded is! Map<String, dynamic>) return null;
+      if (decoded['app'] != 'VeloGrabQuickRadar') return null;
+      final remoteId = (decoded['id']?.toString() ?? '').trim();
+      if (remoteId.isEmpty || remoteId == _localDeviceId) return null;
+      final remotePort = (decoded['port'] as num?)?.toInt() ?? port;
+      final name = (decoded['name']?.toString() ?? '').trim();
+      final plat = (decoded['platform']?.toString() ?? 'other').trim();
+      final allowPair = decoded['allowPairing'] != false;
+
+      final dev = RadarDevice(
+        id: 'wifi_$remoteId',
+        deviceId: remoteId,
+        name: name.isNotEmpty ? name : cleanIp,
+        platform: plat,
+        transport: RadarTransport.wifiFast,
+        ip: cleanIp,
+        port: remotePort,
+        allowPairing: allowPair,
+        lastSeen: DateTime.now(),
+      );
+      _discovered[dev.deviceId] = dev;
+      _emitDevices();
+      return dev;
+    } catch (_) {
+      return null;
+    } finally {
+      client.close(force: true);
+    }
+  }
+
+  /// Active TCP `/radar/info` sweep:
+  /// 1. Priority targets (paired `lastIp`, Phone Hotspot Default Gateway, ARP neighbors) in <50ms.
+  /// 2. Fast parallel `/24` subnet sweep on the active Wi-Fi/Hotspot subnet so Phone Hotspot
+  ///    always finds PC (and vice versa) even when Android drops all UDP broadcasts!
+  Future<void> _runActiveTcpDiscovery({bool includeFullSubnet = true}) async {
+    if (!_scanningActive || _tcpSweepInProgress) return;
+    _tcpSweepInProgress = true;
+    try {
+      final localCandidates = await LanBeamServer.detectAllLocalLanIps();
+      final ownIps = localCandidates.map((c) => c.ip).toSet();
+
+      // Phase 1: Instant probe of priority targets (Gateway + ARP + Paired lastIps)
+      final priority = await _collectPriorityNeighborIps(ownIps);
+      if (priority.isNotEmpty && _scanningActive) {
+        await Future.wait(
+          priority.map((ip) => probeDirectIp(ip, connectTimeout: const Duration(milliseconds: 550))),
+        );
+      }
+
+      if (!includeFullSubnet || !_scanningActive || localCandidates.isEmpty) return;
+
+      // Phase 2: Fast batched /24 sweep on primary active Wi-Fi / Hotspot interface
+      final primaryIp = localCandidates.first.ip;
+      final parts = primaryIp.split('.');
+      if (parts.length != 4) return;
+      final prefix = '${parts[0]}.${parts[1]}.${parts[2]}';
+      final subnetIps = <String>[];
+      for (int host = 1; host <= 254; host++) {
+        final ip = '$prefix.$host';
+        if (ownIps.contains(ip) || priority.contains(ip)) continue;
+        subnetIps.add(ip);
+      }
+
+      const batchSize = 36;
+      for (int i = 0; i < subnetIps.length && _scanningActive; i += batchSize) {
+        final end = min(i + batchSize, subnetIps.length);
+        final batch = subnetIps.sublist(i, end);
+        await Future.wait(
+          batch.map((ip) => probeDirectIp(ip, connectTimeout: const Duration(milliseconds: 280))),
+        );
+      }
+    } catch (_) {
+    } finally {
+      _tcpSweepInProgress = false;
+    }
   }
 
   void _sendBeaconTo(InternetAddress target, int port) {
@@ -529,19 +707,26 @@ class QuickRadarLanService {
     }
   }
 
-  Future<void> startScanning() async {
+  Future<void> startScanning({List<String> knownPeerIps = const []}) async {
+    _knownPeerIps = List<String>.from(knownPeerIps);
     _scanningActive = true;
     await _ensureUdpSocket();
     await _broadcastProbe();
+    unawaited(_runActiveTcpDiscovery(includeFullSubnet: true));
+
+    int tick = 0;
     _probeTimer?.cancel();
     _probeTimer = Timer.periodic(const Duration(seconds: 2), (_) {
+      tick++;
       unawaited(_broadcastProbe());
+      // Priority Gateway/ARP/Paired probe every 2s; full /24 subnet refresh every 6s
+      unawaited(_runActiveTcpDiscovery(includeFullSubnet: tick % 3 == 0));
     });
     _pruneTimer?.cancel();
-    _pruneTimer = Timer.periodic(const Duration(seconds: 3), (_) {
+    _pruneTimer = Timer.periodic(const Duration(seconds: 4), (_) {
       final now = DateTime.now();
       final before = _discovered.length;
-      _discovered.removeWhere((_, d) => now.difference(d.lastSeen).inSeconds > 7);
+      _discovered.removeWhere((_, d) => now.difference(d.lastSeen).inSeconds > 14);
       if (_discovered.length != before) _emitDevices();
     });
   }
@@ -571,6 +756,22 @@ class QuickRadarLanService {
     req.response.headers.set('Cache-Control', 'no-store');
     try {
       final path = req.uri.path;
+      if (req.method == 'GET' && path == '/radar/info') {
+        req.response
+          ..statusCode = HttpStatus.ok
+          ..headers.contentType = ContentType.json
+          ..write(jsonEncode({
+            'app': 'VeloGrabQuickRadar',
+            'v': 2,
+            'id': _localDeviceId,
+            'name': _deviceName,
+            'platform': currentPlatformTag,
+            'port': _boundTcpPort,
+            'allowPairing': _allowNewPairing,
+          }));
+        await req.response.close();
+        return;
+      }
       if (req.method == 'POST' && path == '/radar/pair/request') {
         await _handlePairRequest(req);
         return;

@@ -47,6 +47,7 @@ class _ShareViewState extends State<ShareView> {
   bool _radarWifiListening = false;
   bool _radarBtListening = false;
   bool _radarTogglingVisible = false;
+  String _radarLocalIp = '';
   bool _radarSending = false;
   String? _radarSendingDeviceId;
   bool _radarSendClipboardMode = false;
@@ -122,7 +123,15 @@ class _ShareViewState extends State<ShareView> {
     });
 
     _radarDevicesSub = _radarLan.devicesStream.listen((devs) {
-      if (mounted) setState(() => _wifiRadarDevices = devs);
+      if (!mounted) return;
+      setState(() => _wifiRadarDevices = devs);
+      // Persist latest IP for paired devices so future Radar discovery finds them in <10ms
+      for (final d in devs) {
+        final td = widget.controller.findTrustedRadarDevice(d.deviceId);
+        if (td != null && d.ip != null && d.ip!.isNotEmpty && td.lastIp != d.ip) {
+          unawaited(widget.controller.saveTrustedRadarDevice(td.copyWith(lastIp: d.ip)));
+        }
+      }
     });
     _radarProgressSub = _radarLan.progressStream.listen((prog) {
       if (mounted) setState(() => _clientProgress = prog.active ? prog : null);
@@ -214,7 +223,12 @@ class _ShareViewState extends State<ShareView> {
       _errorBanner = null;
     });
     try {
-      await _radarLan.startScanning();
+      final knownIps = widget.controller.trustedRadarDevices
+          .map((d) => d.lastIp)
+          .whereType<String>()
+          .where((s) => s.isNotEmpty)
+          .toList();
+      await _radarLan.startScanning(knownPeerIps: knownIps);
     } catch (_) {}
 
     final bt = await BluetoothQuickShareChannel.getStatus();
@@ -309,12 +323,14 @@ class _ShareViewState extends State<ShareView> {
     if (Platform.isWindows) {
       _firewallAllowed = await LanBeamServer.hasWindowsFirewallRule();
     }
+    final detectedIp = await LanBeamServer.detectLocalLanIp() ?? '';
 
     if (!mounted) return;
     setState(() {
       _radarWifiListening = wifiOk;
       _radarBtListening = btOk;
       _radarVisible = wifiOk || btOk;
+      _radarLocalIp = detectedIp;
       _radarTogglingVisible = false;
       if (!_radarVisible && lastErr != null) {
         _errorBanner = lastErr;
@@ -416,15 +432,19 @@ class _ShareViewState extends State<ShareView> {
   }
 
   Future<void> _openPairNewDeviceFlow() async {
-    if (!_radarScanning) {
-      await _startRadarScan();
-      await Future<void>.delayed(const Duration(milliseconds: 350));
-    }
+    await _startRadarScan();
     if (!mounted) return;
 
     final chosen = await showPairNewDeviceDialog(
       context,
-      nearbyUnpairedWifi: _nearbyUnpairedWifiDevices,
+      wifiDevicesStream: _radarLan.devicesStream,
+      initialWifiDevices: _wifiRadarDevices,
+      isAlreadyPaired: (id) => widget.controller.findTrustedRadarDevice(id) != null,
+      probeDirectIp: (ip) => _radarLan.probeDirectIp(
+        ip,
+        connectTimeout: const Duration(milliseconds: 1500),
+      ),
+      onRescan: () => unawaited(_startRadarScan()),
       loadBtCandidates: BluetoothQuickShareChannel.scanOsBluetoothCandidates,
     );
     if (chosen == null || !mounted) return;
@@ -2410,7 +2430,7 @@ class _ShareViewState extends State<ShareView> {
               _statusPill(
                 icon: Icons.bolt_rounded,
                 label: _radarWifiListening
-                    ? 'Fast Wi-Fi / Hotspot Radar: Active'
+                    ? 'Fast Wi-Fi / Hotspot: Active${_radarLocalIp.isNotEmpty ? ' ($_radarLocalIp)' : ''}'
                     : 'Fast Wi-Fi / Hotspot Radar: Standby',
                 color: _radarWifiListening ? AppTheme.emerald : AppTheme.textSecondary,
               ),
