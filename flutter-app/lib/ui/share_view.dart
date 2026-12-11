@@ -39,12 +39,11 @@ class _ShareViewState extends State<ShareView> {
   StreamSubscription<List<RadarDevice>>? _radarDevicesSub;
   StreamSubscription<VeloShareProgress>? _radarProgressSub;
   List<RadarDevice> _wifiRadarDevices = const [];
-  List<RadarDevice> _btRadarDevices = const [];
   bool _radarScanning = false;
-  bool _btScanning = false;
   bool _btSupported = false;
   bool _btEnabled = false;
   bool _radarVisible = false;
+  bool _radarAllowNewPairing = true;
   bool _radarWifiListening = false;
   bool _radarBtListening = false;
   bool _radarTogglingVisible = false;
@@ -97,6 +96,10 @@ class _ShareViewState extends State<ShareView> {
   }
 
   Future<void> _initQuickRadar() async {
+    if (widget.controller.localRadarDeviceId.isNotEmpty) {
+      _radarLan.setLocalDeviceId(widget.controller.localRadarDeviceId);
+    }
+
     String defaultName = Platform.isWindows ? 'Windows PC' : 'Android Phone';
     try {
       final host = Platform.localHostname.trim();
@@ -126,11 +129,16 @@ class _ShareViewState extends State<ShareView> {
     });
 
     BluetoothQuickShareChannel.attachCallbacks(
-      onIncomingOffer: _handleIncomingQuickOffer,
+      onIncomingOffer: _handleIncomingBtOfferOrPair,
       onProgress: (prog) {
         if (mounted) setState(() => _clientProgress = prog.active ? prog : null);
       },
       onItemReceived: (item) async {
+        // Ignore internal Bluetooth pairing handshake frames so user clipboard is untouched
+        if (item.kind == 'clipboard' &&
+            (item.textContent ?? '').startsWith('__VELOGRAB_PAIR_REQ__:')) {
+          return;
+        }
         await widget.controller.recordVeloShareItem(item);
       },
       onError: (msg) {
@@ -145,12 +153,43 @@ class _ShareViewState extends State<ShareView> {
     return Platform.isWindows ? 'Windows PC' : 'Android Device';
   }
 
-  List<RadarDevice> get _mergedRadarDevices {
-    final list = <RadarDevice>[
-      ..._wifiRadarDevices,
-      ..._btRadarDevices,
-    ];
-    return list;
+  /// Radar devices STRICTLY filtered to Paired / Trusted VeloGrab devices only:
+  /// 1. Paired devices currently open in Receive Mode on Fast Wi-Fi / Hotspot.
+  /// 2. Paired devices with a saved Bluetooth address (offline fallback when BT is ON & not already on Wi-Fi).
+  List<RadarDevice> get _pairedRadarDevices {
+    final c = widget.controller;
+    final onlineWifiById = <String, RadarDevice>{
+      for (final d in _wifiRadarDevices) d.deviceId: d,
+    };
+
+    final result = <RadarDevice>[];
+    for (final trusted in c.trustedRadarDevices) {
+      final online = onlineWifiById[trusted.deviceId];
+      if (online != null) {
+        result.add(online);
+      } else if (_btSupported && _btEnabled && (trusted.btAddress ?? '').isNotEmpty) {
+        result.add(RadarDevice(
+          id: 'bt_${trusted.deviceId}',
+          deviceId: trusted.deviceId,
+          name: trusted.name,
+          platform: trusted.platform,
+          transport: RadarTransport.bluetooth,
+          btAddress: trusted.btAddress,
+          btPaired: true,
+          lastSeen: DateTime.now(),
+        ));
+      }
+    }
+    return result;
+  }
+
+  /// Nearby VeloGrab apps broadcasting on Wi-Fi/Hotspot that are NOT paired yet
+  /// (shown ONLY inside the "Pair New Device" sheet, never cluttering the main Radar).
+  List<RadarDevice> get _nearbyUnpairedWifiDevices {
+    final c = widget.controller;
+    return _wifiRadarDevices
+        .where((d) => d.allowPairing && c.findTrustedRadarDevice(d.deviceId) == null)
+        .toList();
   }
 
   Future<void> _selectTransferMethod(_TransferMethod method) async {
@@ -166,7 +205,10 @@ class _ShareViewState extends State<ShareView> {
     }
   }
 
-  Future<void> _startRadarScan({bool includeBluetooth = true}) async {
+  Future<void> _startRadarScan() async {
+    if (widget.controller.localRadarDeviceId.isNotEmpty) {
+      _radarLan.setLocalDeviceId(widget.controller.localRadarDeviceId);
+    }
     setState(() {
       _radarScanning = true;
       _errorBanner = null;
@@ -175,8 +217,12 @@ class _ShareViewState extends State<ShareView> {
       await _radarLan.startScanning();
     } catch (_) {}
 
-    if (includeBluetooth) {
-      await _refreshBluetoothDevices(silentIfDisabled: true);
+    final bt = await BluetoothQuickShareChannel.getStatus();
+    if (mounted) {
+      setState(() {
+        _btSupported = bt.supported;
+        _btEnabled = bt.enabled;
+      });
     }
   }
 
@@ -187,49 +233,6 @@ class _ShareViewState extends State<ShareView> {
         _radarScanning = false;
         _wifiRadarDevices = const [];
       });
-    }
-  }
-
-  Future<void> _refreshBluetoothDevices({bool silentIfDisabled = false}) async {
-    setState(() => _btScanning = true);
-    try {
-      final st = await BluetoothQuickShareChannel.getStatus();
-      if (mounted) {
-        setState(() {
-          _btSupported = st.supported;
-          _btEnabled = st.enabled;
-        });
-      }
-      if (!st.supported || !st.enabled) {
-        if (mounted) {
-          setState(() {
-            _btScanning = false;
-            _btRadarDevices = const [];
-            if (!silentIfDisabled) {
-              _errorBanner = st.supported
-                  ? 'Bluetooth is turned off. Turn on Bluetooth to discover offline devices.'
-                  : 'Bluetooth adapter is not available on this device.';
-            }
-          });
-        }
-        return;
-      }
-      final devs = await BluetoothQuickShareChannel.scanBluetoothDevices();
-      if (mounted) {
-        setState(() {
-          _btRadarDevices = devs;
-          _btScanning = false;
-        });
-      }
-    } catch (e) {
-      if (mounted) {
-        setState(() {
-          _btScanning = false;
-          if (!silentIfDisabled) {
-            _errorBanner = e.toString().replaceFirst('Exception: ', '');
-          }
-        });
-      }
     }
   }
 
@@ -263,6 +266,10 @@ class _ShareViewState extends State<ShareView> {
       return;
     }
 
+    if (widget.controller.localRadarDeviceId.isNotEmpty) {
+      _radarLan.setLocalDeviceId(widget.controller.localRadarDeviceId);
+    }
+
     bool wifiOk = false;
     bool btOk = false;
     String? lastErr;
@@ -271,6 +278,10 @@ class _ShareViewState extends State<ShareView> {
       await _radarLan.startVisibleReceiver(
         outputDir: outDir,
         deviceName: _effectiveDeviceName,
+        allowNewPairing: _radarAllowNewPairing,
+        trustedLookup: widget.controller.findTrustedRadarDevice,
+        autoAcceptTrusted: () => widget.controller.radarAutoAcceptTrusted,
+        onPairRequest: _handleIncomingWifiPairRequest,
         onIncomingOffer: _handleIncomingQuickOffer,
         onItemReceived: (item) async {
           await widget.controller.recordVeloShareItem(item);
@@ -311,13 +322,195 @@ class _ShareViewState extends State<ShareView> {
     });
   }
 
+  Future<QuickRadarPairDecision> _handleIncomingWifiPairRequest(QuickRadarPairRequest req) async {
+    if (!mounted) {
+      return const QuickRadarPairDecision(accepted: false, reason: 'Receiver not ready');
+    }
+    final enteredPin = await showReceiverPinEntryDialog(
+      context,
+      requesterName: req.requesterName,
+      requesterPlatform: req.requesterPlatform,
+      transport: req.transport,
+      verifyPin: (typed) => QuickRadarLanService.verifyPairingPin(typed, req.nonce, req.pinHash),
+    );
+    if (enteredPin == null) {
+      return const QuickRadarPairDecision(accepted: false, reason: 'Pairing declined or incorrect PIN');
+    }
+
+    final secret = QuickRadarLanService.generateSharedSecret();
+    final paired = TrustedRadarDevice(
+      deviceId: req.requesterId,
+      name: req.requesterName,
+      platform: req.requesterPlatform,
+      sharedSecret: secret,
+      btAddress: req.requesterBtAddress,
+      pairedAt: DateTime.now(),
+    );
+    await widget.controller.saveTrustedRadarDevice(paired);
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          behavior: SnackBarBehavior.floating,
+          content: Text('Paired with ${req.requesterName} ✓'),
+        ),
+      );
+    }
+    return QuickRadarPairDecision(
+      accepted: true,
+      pairedDevice: paired,
+      sharedSecret: secret,
+    );
+  }
+
+  Future<bool> _handleIncomingBtOfferOrPair(QuickRadarIncomingOffer offer) async {
+    if (!mounted) return false;
+    // Detect VeloGrab Bluetooth PIN Pairing handshake (`pin: "PAIR:<hashPrefix16>:<nonce16>"`)
+    if (offer.pin.startsWith('PAIR:')) {
+      if (!_radarAllowNewPairing) return false;
+      final parts = offer.pin.split(':');
+      if (parts.length < 3) return false;
+      final expectedPrefix = parts[1];
+      final nonce = parts[2];
+      final entered = await showReceiverPinEntryDialog(
+        context,
+        requesterName: offer.senderName,
+        requesterPlatform: offer.senderPlatform,
+        transport: RadarTransport.bluetooth,
+        verifyPin: (typed) => QuickRadarLanService.hashPairingPin(typed, nonce).startsWith(expectedPrefix),
+      );
+      if (entered == null) return false;
+
+      final preview = offer.clipboardPreview ?? '';
+      final remoteId = preview.startsWith('__VELOGRAB_PAIR_REQ__:')
+          ? preview.substring('__VELOGRAB_PAIR_REQ__:'.length).trim()
+          : 'bt_${offer.senderName}';
+      await widget.controller.saveTrustedRadarDevice(
+        TrustedRadarDevice(
+          deviceId: remoteId.isNotEmpty ? remoteId : 'bt_${DateTime.now().millisecondsSinceEpoch}',
+          name: offer.senderName,
+          platform: offer.senderPlatform,
+          sharedSecret: QuickRadarLanService.generateSharedSecret(),
+          pairedAt: DateTime.now(),
+        ),
+      );
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            behavior: SnackBarBehavior.floating,
+            content: Text('Paired with ${offer.senderName} over Bluetooth ✓'),
+          ),
+        );
+      }
+      return true;
+    }
+
+    if (widget.controller.radarAutoAcceptTrusted && widget.controller.trustedRadarDevices.isNotEmpty) {
+      return true;
+    }
+    return showIncomingQuickOfferDialog(context, offer: offer);
+  }
+
   Future<bool> _handleIncomingQuickOffer(QuickRadarIncomingOffer offer) async {
     if (!mounted) return false;
     return showIncomingQuickOfferDialog(context, offer: offer);
   }
 
+  Future<void> _openPairNewDeviceFlow() async {
+    if (!_radarScanning) {
+      await _startRadarScan();
+      await Future<void>.delayed(const Duration(milliseconds: 350));
+    }
+    if (!mounted) return;
+
+    final chosen = await showPairNewDeviceDialog(
+      context,
+      nearbyUnpairedWifi: _nearbyUnpairedWifiDevices,
+      loadBtCandidates: BluetoothQuickShareChannel.scanOsBluetoothCandidates,
+    );
+    if (chosen == null || !mounted) return;
+
+    final pin = QuickRadarLanService.generatePairingPin();
+    bool cancelled = false;
+    BuildContext? dialogCtx;
+
+    unawaited(showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) {
+        dialogCtx = ctx;
+        return buildSenderPinWaitingDialog(
+          context: ctx,
+          targetName: chosen.name,
+          pin: pin,
+          transport: chosen.transport,
+          onCancel: () {
+            cancelled = true;
+            Navigator.of(ctx).pop();
+          },
+        );
+      },
+    ));
+
+    try {
+      TrustedRadarDevice paired;
+      if (chosen.isFastWifi) {
+        paired = await QuickRadarLanService.requestPairingOverWifi(
+          target: chosen,
+          localDeviceId: _radarLan.localDeviceId,
+          localDeviceName: _effectiveDeviceName,
+          pin: pin,
+        );
+      } else {
+        final nonce = QuickRadarLanService.generateDeviceId().substring(3, 19);
+        final hashPrefix = QuickRadarLanService.hashPairingPin(pin, nonce).substring(0, 16);
+        await BluetoothQuickShareChannel.sendClipboard(
+          target: chosen,
+          senderName: _effectiveDeviceName,
+          pin: 'PAIR:$hashPrefix:$nonce',
+          text: '__VELOGRAB_PAIR_REQ__:${_radarLan.localDeviceId}',
+        );
+        paired = TrustedRadarDevice(
+          deviceId: chosen.deviceId,
+          name: chosen.name,
+          platform: chosen.platform,
+          sharedSecret: QuickRadarLanService.generateSharedSecret(),
+          btAddress: chosen.btAddress,
+          pairedAt: DateTime.now(),
+        );
+      }
+
+      if (dialogCtx != null && dialogCtx!.mounted) {
+        Navigator.of(dialogCtx!).pop();
+      }
+      if (cancelled || !mounted) return;
+
+      await widget.controller.saveTrustedRadarDevice(paired);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          behavior: SnackBarBehavior.floating,
+          content: Text('Paired with ${paired.name}! It will now appear on your Quick Radar ✓'),
+        ),
+      );
+    } catch (e) {
+      if (dialogCtx != null && dialogCtx!.mounted) {
+        Navigator.of(dialogCtx!).pop();
+      }
+      if (!cancelled && mounted) {
+        setState(() => _errorBanner = e.toString());
+        unawaited(showDualErrorDialog(context, e, contextHint: 'Device Pairing'));
+      }
+    }
+  }
+
   Future<void> _sendToRadarDevice(RadarDevice device) async {
     if (_radarSending) return;
+    final trusted = widget.controller.findTrustedRadarDevice(device.deviceId);
+    if (trusted == null) {
+      setState(() => _errorBanner = 'Device is not paired — tap "Pair New Device" first.');
+      return;
+    }
+
     final hasClip = _clipboardController.text.trim().isNotEmpty;
     final files = List<String>.from(widget.controller.stagedShareFiles);
 
@@ -340,7 +533,9 @@ class _ShareViewState extends State<ShareView> {
         final item = device.isFastWifi
             ? await QuickRadarLanService.sendClipboardOverWifi(
                 target: device,
+                localDeviceId: _radarLan.localDeviceId,
                 senderName: _effectiveDeviceName,
+                sharedSecret: trusted.sharedSecret,
                 pin: pin,
                 text: text,
               )
@@ -362,7 +557,9 @@ class _ShareViewState extends State<ShareView> {
         final items = device.isFastWifi
             ? await QuickRadarLanService.sendFilesOverWifi(
                 target: device,
+                localDeviceId: _radarLan.localDeviceId,
                 senderName: _effectiveDeviceName,
+                sharedSecret: trusted.sharedSecret,
                 pin: pin,
                 filePaths: files,
                 onProgress: (prog) {
@@ -1669,7 +1866,9 @@ class _ShareViewState extends State<ShareView> {
     bool isDesktop,
     List<String> staged,
   ) {
-    final devices = _mergedRadarDevices;
+    final devices = _pairedRadarDevices;
+    final unpairedNearby = _nearbyUnpairedWifiDevices;
+    final trustedList = c.trustedRadarDevices;
     int totalBytes = 0;
     for (final fp in staged) {
       try {
@@ -1827,19 +2026,18 @@ class _ShareViewState extends State<ShareView> {
                   Wrap(
                     spacing: 8,
                     children: [
-                      OutlinedButton.icon(
-                        onPressed: _btScanning ? null : () => _refreshBluetoothDevices(silentIfDisabled: false),
-                        icon: _btScanning
-                            ? const SizedBox(
-                                width: 13,
-                                height: 13,
-                                child: CircularProgressIndicator(strokeWidth: 2),
-                              )
-                            : const Icon(Icons.bluetooth_searching_rounded, size: 16),
-                        label: const Text('Refresh Bluetooth', style: TextStyle(fontSize: 12)),
+                      FilledButton.icon(
+                        style: FilledButton.styleFrom(
+                          backgroundColor: AppTheme.cyan,
+                          foregroundColor: Colors.black,
+                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                        ),
+                        onPressed: _openPairNewDeviceFlow,
+                        icon: const Icon(Icons.add_link_rounded, size: 16),
+                        label: const Text('Pair New Device', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800)),
                       ),
                       OutlinedButton.icon(
-                        onPressed: () => _startRadarScan(includeBluetooth: true),
+                        onPressed: _startRadarScan,
                         icon: const Icon(Icons.refresh_rounded, size: 16),
                         label: const Text('Rescan', style: TextStyle(fontSize: 12)),
                       ),
@@ -1849,9 +2047,37 @@ class _ShareViewState extends State<ShareView> {
               ),
               const SizedBox(height: 6),
               const Text(
-                'Turn ON "Quick Radar Receive" on the other device. Fast Wi-Fi / Hotspot devices transfer at full speed; paired Bluetooth devices work offline with zero Wi-Fi.',
+                'Radar shows ONLY your PIN-paired VeloGrab devices when they are open in Receive Mode — zero random Bluetooth clutter. Fast Wi-Fi / Hotspot transfers at full speed.',
                 style: TextStyle(fontSize: 12, color: AppTheme.textSecondary, height: 1.4),
               ),
+              if (unpairedNearby.isNotEmpty) ...[
+                const SizedBox(height: 10),
+                InkWell(
+                  onTap: _openPairNewDeviceFlow,
+                  borderRadius: BorderRadius.circular(12),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+                    decoration: BoxDecoration(
+                      color: AppTheme.cyan.withValues(alpha: 0.14),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: AppTheme.cyan.withValues(alpha: 0.45)),
+                    ),
+                    child: Row(
+                      children: [
+                        const Icon(Icons.devices_other_rounded, size: 18, color: AppTheme.cyan),
+                        const SizedBox(width: 9),
+                        Expanded(
+                          child: Text(
+                            '${unpairedNearby.length} new VeloGrab device${unpairedNearby.length == 1 ? '' : 's'} nearby (${unpairedNearby.map((d) => d.name).take(2).join(', ')}) — Tap to pair with PIN',
+                            style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: AppTheme.cyan),
+                          ),
+                        ),
+                        const Icon(Icons.arrow_forward_ios_rounded, size: 13, color: AppTheme.cyan),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
               if (Platform.isWindows && !_firewallAllowed) ...[
                 const SizedBox(height: 10),
                 Container(
@@ -1909,14 +2135,17 @@ class _ShareViewState extends State<ShareView> {
                   ),
                   child: Column(
                     children: [
-                      const Text(
-                        'Scanning for nearby devices...',
-                        style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w800),
-                      ),
-                      const SizedBox(height: 4),
                       Text(
-                        'On the receiving phone/PC, open VeloShare → Receive → Quick Radar and turn ON visibility.\n'
-                        'Bluetooth status: ${_btSupported ? (_btEnabled ? "Ready (pair devices in OS Bluetooth settings for offline transfer)" : "Turned Off") : "Not available"}',
+                        trustedList.isEmpty
+                            ? 'No paired VeloGrab devices yet'
+                            : 'Waiting for paired device to open Receive Mode...',
+                        style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w800),
+                      ),
+                      const SizedBox(height: 5),
+                      Text(
+                        trustedList.isEmpty
+                            ? 'Tap "Pair New Device" above and enter the 6-digit PIN on your other phone/PC once. After pairing, it will automatically appear here whenever Receive Mode is ON.'
+                            : 'Open VeloGrab → Share → Receive → Quick Radar on your paired device to see it appear on the radar.',
                         textAlign: TextAlign.center,
                         style: const TextStyle(fontSize: 11.8, color: AppTheme.textSecondary, height: 1.4),
                       ),
@@ -2004,6 +2233,51 @@ class _ShareViewState extends State<ShareView> {
                     );
                   }).toList(),
                 ),
+              if (trustedList.isNotEmpty) ...[
+                const SizedBox(height: 14),
+                const Divider(height: 1),
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    const Icon(Icons.verified_user_rounded, size: 15, color: AppTheme.emerald),
+                    const SizedBox(width: 6),
+                    Text(
+                      'Paired VeloGrab Devices (${trustedList.length})',
+                      style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: AppTheme.textSecondary),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: trustedList.map((td) {
+                    final isOnline = _wifiRadarDevices.any((w) => w.deviceId == td.deviceId);
+                    return Chip(
+                      backgroundColor: const Color(0xFF070D1D),
+                      side: BorderSide(
+                        color: isOnline
+                            ? AppTheme.emerald.withValues(alpha: 0.5)
+                            : Colors.white.withValues(alpha: 0.12),
+                      ),
+                      avatar: Icon(
+                        td.platform == 'windows'
+                            ? Icons.laptop_windows_rounded
+                            : Icons.phone_android_rounded,
+                        size: 16,
+                        color: isOnline ? AppTheme.emerald : AppTheme.textSecondary,
+                      ),
+                      label: Text(
+                        '${td.name}${isOnline ? ' • Online' : ''}',
+                        style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700),
+                      ),
+                      deleteIcon: const Icon(Icons.link_off_rounded, size: 15),
+                      deleteButtonTooltipMessage: 'Unpair device',
+                      onDeleted: () => c.removeTrustedRadarDevice(td.deviceId),
+                    );
+                  }).toList(),
+                ),
+              ],
             ],
           ),
         ),
@@ -2091,7 +2365,42 @@ class _ShareViewState extends State<ShareView> {
             ),
           ),
 
-          const SizedBox(height: 14),
+          const SizedBox(height: 12),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            dense: true,
+            title: const Text(
+              'Allow New Device Pairing (PIN Mode)',
+              style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
+            ),
+            subtitle: const Text(
+              'Lets a new VeloGrab device request a 6-digit PIN pairing connection',
+              style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondary),
+            ),
+            value: _radarAllowNewPairing,
+            activeThumbColor: AppTheme.cyan,
+            onChanged: (val) {
+              setState(() => _radarAllowNewPairing = val);
+              _radarLan.setAllowNewPairing(val);
+            },
+          ),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            dense: true,
+            title: const Text(
+              'Auto-Accept from Paired Devices',
+              style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
+            ),
+            subtitle: const Text(
+              'Skip Accept popup for files sent from your cryptographically paired PC/Phone',
+              style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondary),
+            ),
+            value: widget.controller.radarAutoAcceptTrusted,
+            activeThumbColor: AppTheme.emerald,
+            onChanged: (val) => widget.controller.setRadarAutoAcceptTrusted(val),
+          ),
+
+          const SizedBox(height: 10),
 
           // Channel Status Pills
           Wrap(

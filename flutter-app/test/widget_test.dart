@@ -627,26 +627,46 @@ Network Destination        Netmask          Gateway       Interface  Metric
     expect(isPreviewableTextPath('C:/Downloads/VeloShare/notes.md'), isTrue);
   });
 
-  test('QuickRadarLanService enforces Accept/Decline consent and verifies SHA-256 on received files', () async {
+  test('QuickRadarLanService enforces 6-digit PIN pairing, blocks unpaired senders, and verifies SHA-256', () async {
     final tmpDir = await Directory.systemTemp.createTemp('velograb_radar_test_');
     final srcDir = Directory('${tmpDir.path}${Platform.pathSeparator}src')..createSync();
     final dstDir = Directory('${tmpDir.path}${Platform.pathSeparator}dst')..createSync();
     final srcFile = File('${srcDir.path}${Platform.pathSeparator}preview.png')
       ..writeAsBytesSync(List<int>.generate(2048, (i) => i % 251));
 
-    final radar = QuickRadarLanService();
+    final radar = QuickRadarLanService(localDeviceId: 'vg_receiver_pc');
+    final trustedStore = <String, TrustedRadarDevice>{};
     final received = <VeloShareTransferItem>[];
+    String simulatedTypedPin = '';
     bool allowNextOffer = false;
 
     try {
       final port = await radar.startVisibleReceiver(
         outputDir: dstDir.path,
         deviceName: 'Test-PC',
+        allowNewPairing: true,
+        trustedLookup: (id) => trustedStore[id],
+        onPairRequest: (req) async {
+          if (!QuickRadarLanService.verifyPairingPin(simulatedTypedPin, req.nonce, req.pinHash)) {
+            return const QuickRadarPairDecision(accepted: false, reason: 'Incorrect PIN');
+          }
+          final secret = QuickRadarLanService.generateSharedSecret();
+          final dev = TrustedRadarDevice(
+            deviceId: req.requesterId,
+            name: req.requesterName,
+            platform: req.requesterPlatform,
+            sharedSecret: secret,
+            pairedAt: DateTime.now(),
+          );
+          trustedStore[dev.deviceId] = dev;
+          return QuickRadarPairDecision(accepted: true, pairedDevice: dev, sharedSecret: secret);
+        },
         onIncomingOffer: (offer) async => allowNextOffer,
         onItemReceived: (item) async => received.add(item),
       );
       final target = RadarDevice(
-        id: 'wifi_test',
+        id: 'wifi_vg_receiver_pc',
+        deviceId: 'vg_receiver_pc',
         name: 'Test-PC',
         platform: 'windows',
         transport: RadarTransport.wifiFast,
@@ -655,29 +675,73 @@ Network Destination        Netmask          Gateway       Interface  Metric
         lastSeen: DateTime.now(),
       );
 
-      // 1. Declined offer must be rejected
+      // 1. Unpaired sender MUST be rejected with 401
+      await expectLater(
+        () => QuickRadarLanService.sendClipboardOverWifi(
+          target: target,
+          localDeviceId: 'vg_sender_phone',
+          senderName: 'Test-Phone',
+          sharedSecret: 'fake_secret',
+          pin: '1234',
+          text: 'Unpaired attempt',
+        ),
+        throwsException,
+      );
+
+      // 2. Wrong 6-digit PIN MUST fail pairing
+      simulatedTypedPin = '000000';
+      await expectLater(
+        () => QuickRadarLanService.requestPairingOverWifi(
+          target: target,
+          localDeviceId: 'vg_sender_phone',
+          localDeviceName: 'Test-Phone',
+          pin: '482917',
+        ),
+        throwsException,
+      );
+      expect(trustedStore.isEmpty, isTrue);
+
+      // 3. Matching 6-digit PIN pairs both devices cleanly
+      simulatedTypedPin = '482917';
+      final pairedPc = await QuickRadarLanService.requestPairingOverWifi(
+        target: target,
+        localDeviceId: 'vg_sender_phone',
+        localDeviceName: 'Test-Phone',
+        pin: '482917',
+      );
+      expect(pairedPc.deviceId, 'vg_receiver_pc');
+      expect(pairedPc.sharedSecret.length, 64);
+      expect(trustedStore.containsKey('vg_sender_phone'), isTrue);
+
+      // 4. Declined offer from paired device must be rejected
       allowNextOffer = false;
       await expectLater(
         () => QuickRadarLanService.sendClipboardOverWifi(
           target: target,
+          localDeviceId: 'vg_sender_phone',
           senderName: 'Test-Phone',
+          sharedSecret: pairedPc.sharedSecret,
           pin: '1234',
           text: 'Blocked text',
         ),
         throwsException,
       );
 
-      // 2. Accepted file + clipboard transfer must succeed and produce SHA-256 verified file
+      // 5. Accepted file + clipboard transfer from paired device succeeds & computes SHA-256
       allowNextOffer = true;
       await QuickRadarLanService.sendFilesOverWifi(
         target: target,
+        localDeviceId: 'vg_sender_phone',
         senderName: 'Test-Phone',
+        sharedSecret: pairedPc.sharedSecret,
         pin: '4321',
         filePaths: [srcFile.path],
       );
       await QuickRadarLanService.sendClipboardOverWifi(
         target: target,
+        localDeviceId: 'vg_sender_phone',
         senderName: 'Test-Phone',
+        sharedSecret: pairedPc.sharedSecret,
         pin: '4321',
         text: 'Radar hello!',
       );

@@ -12,6 +12,7 @@ import '../services/desktop_bridge.dart';
 import '../services/format_parser.dart';
 import '../services/lan_beam_server.dart';
 import '../services/media_engine.dart';
+import '../services/quick_radar_service.dart';
 import '../services/sha256_hasher.dart';
 import '../services/update_checker.dart';
 import '../services/velo_share_server.dart';
@@ -36,6 +37,9 @@ class AppController extends ChangeNotifier {
   static const _wifiBeamBytesKey = 'stats_wifi_beam_bytes_v1';
   static const _totalFilesCountKey = 'stats_total_files_v1';
   static const _watchlistKey = 'watchlist_items_v1';
+  static const _radarDeviceIdKey = 'velograb_radar_device_id_v1';
+  static const _trustedRadarDevicesKey = 'trusted_radar_devices_v1';
+  static const _radarAutoAcceptKey = 'radar_auto_accept_trusted_v1';
 
   final MediaEngine _engine = createMediaEngine();
   final _completedController = StreamController<DownloadTask>.broadcast();
@@ -102,6 +106,9 @@ class AppController extends ChangeNotifier {
   final List<String> stagedShareFiles = [];
   final List<VeloShareTransferItem> shareHistory = [];
   final List<VeloShareTransferItem> recentReceivedFiles = [];
+  final List<TrustedRadarDevice> trustedRadarDevices = [];
+  String localRadarDeviceId = '';
+  bool radarAutoAcceptTrusted = false;
   String? pendingVeloShareQrUrl;
   String? latestReceivedClipboard;
 
@@ -233,6 +240,61 @@ class AppController extends ChangeNotifier {
     if (recentReceivedFiles.isEmpty) return;
     recentReceivedFiles.clear();
     notifyListeners();
+  }
+
+  TrustedRadarDevice? findTrustedRadarDevice(String deviceId) {
+    for (final d in trustedRadarDevices) {
+      if (d.deviceId == deviceId) return d;
+    }
+    return null;
+  }
+
+  TrustedRadarDevice? findTrustedRadarDeviceByBt(String btAddress) {
+    final target = btAddress.trim().toUpperCase();
+    for (final d in trustedRadarDevices) {
+      if ((d.btAddress ?? '').trim().toUpperCase() == target && target.isNotEmpty) {
+        return d;
+      }
+    }
+    return null;
+  }
+
+  Future<void> saveTrustedRadarDevice(TrustedRadarDevice device) async {
+    final idx = trustedRadarDevices.indexWhere((d) => d.deviceId == device.deviceId);
+    if (idx != -1) {
+      trustedRadarDevices[idx] = device;
+    } else {
+      trustedRadarDevices.insert(0, device);
+    }
+    notifyListeners();
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(
+        _trustedRadarDevicesKey,
+        jsonEncode(trustedRadarDevices.map((d) => d.toJson()).toList()),
+      );
+    } catch (_) {}
+  }
+
+  Future<void> removeTrustedRadarDevice(String deviceId) async {
+    trustedRadarDevices.removeWhere((d) => d.deviceId == deviceId);
+    notifyListeners();
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(
+        _trustedRadarDevicesKey,
+        jsonEncode(trustedRadarDevices.map((d) => d.toJson()).toList()),
+      );
+    } catch (_) {}
+  }
+
+  Future<void> setRadarAutoAcceptTrusted(bool value) async {
+    radarAutoAcceptTrusted = value;
+    notifyListeners();
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool(_radarAutoAcceptKey, value);
+    } catch (_) {}
   }
 
   Future<void> recordVeloShareItem(VeloShareTransferItem item) async {
@@ -426,6 +488,25 @@ class AppController extends ChangeNotifier {
       autoVaultAdultSites = prefs.getBool(_autoVaultAdultKey) ?? false;
       biometricVaultEnabled = prefs.getBool(_biometricVaultKey) ?? true;
       vaultAutoLockMode = prefs.getString(_vaultAutoLockKey) ?? 'leave';
+      radarAutoAcceptTrusted = prefs.getBool(_radarAutoAcceptKey) ?? false;
+      localRadarDeviceId = prefs.getString(_radarDeviceIdKey) ?? '';
+      if (localRadarDeviceId.isEmpty) {
+        localRadarDeviceId = QuickRadarLanService.generateDeviceId();
+        await prefs.setString(_radarDeviceIdKey, localRadarDeviceId);
+      }
+      final trustedRaw = prefs.getString(_trustedRadarDevicesKey);
+      if (trustedRaw != null && trustedRaw.isNotEmpty) {
+        try {
+          final list = (jsonDecode(trustedRaw) as List<dynamic>)
+              .whereType<Map<String, dynamic>>()
+              .map(TrustedRadarDevice.fromJson)
+              .where((d) => d.deviceId.isNotEmpty && d.sharedSecret.isNotEmpty)
+              .toList();
+          trustedRadarDevices
+            ..clear()
+            ..addAll(list);
+        } catch (_) {}
+      }
       _engine.configureDesktopCookies(
         browser: desktopBrowserCookies,
         cookiesFilePath: customCookiesFile,

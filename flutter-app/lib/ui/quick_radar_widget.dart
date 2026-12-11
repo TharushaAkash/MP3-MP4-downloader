@@ -592,7 +592,20 @@ class _AnimatedQuickRadarState extends State<AnimatedQuickRadar>
     _anim = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 3200),
-    )..repeat();
+    );
+    if (widget.scanning) {
+      _anim.repeat();
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant AnimatedQuickRadar oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.scanning && !_anim.isAnimating) {
+      _anim.repeat();
+    } else if (!widget.scanning && _anim.isAnimating) {
+      _anim.stop();
+    }
   }
 
   @override
@@ -603,32 +616,35 @@ class _AnimatedQuickRadarState extends State<AnimatedQuickRadar>
 
   @override
   Widget build(BuildContext context) {
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final size = math.min(constraints.maxWidth, 310.0);
-        final center = size / 2;
-        final devices = widget.devices;
+    return RepaintBoundary(
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final size = math.min(constraints.maxWidth, 300.0);
+          final center = size / 2;
+          final devices = widget.devices;
 
-        return Center(
-          child: SizedBox(
-            width: size,
-            height: size,
-            child: Stack(
-              clipBehavior: Clip.none,
-              children: [
-                // Animated Radar Rings & Rotating Sweep Beam
-                Positioned.fill(
-                  child: AnimatedBuilder(
-                    animation: _anim,
-                    builder: (_, _) => CustomPaint(
-                      painter: _RadarSweepPainter(
-                        progress: _anim.value,
-                        active: widget.scanning,
-                        accent: AppTheme.cyan,
+          return Center(
+            child: SizedBox(
+              width: size,
+              height: size,
+              child: Stack(
+                clipBehavior: Clip.none,
+                children: [
+                  // Animated Radar Rings & Rotating Sweep Beam (isolated in RepaintBoundary for 120 FPS UI)
+                  Positioned.fill(
+                    child: RepaintBoundary(
+                      child: AnimatedBuilder(
+                        animation: _anim,
+                        builder: (_, _) => CustomPaint(
+                          painter: _RadarSweepPainter(
+                            progress: _anim.value,
+                            active: widget.scanning,
+                            accent: AppTheme.cyan,
+                          ),
+                        ),
                       ),
                     ),
                   ),
-                ),
 
                 // Center Self Node
                 Positioned(
@@ -670,6 +686,7 @@ class _AnimatedQuickRadarState extends State<AnimatedQuickRadar>
           ),
         );
       },
+    ),
     );
   }
 
@@ -855,4 +872,456 @@ class _RadarSweepPainter extends CustomPainter {
   @override
   bool shouldRepaint(covariant _RadarSweepPainter oldDelegate) =>
       oldDelegate.progress != progress || oldDelegate.active != active;
+}
+
+/// Receiver-side 6-digit PIN Entry Dialog for establishing a permanent Trusted Pairing.
+/// Returns the verified entered PIN string, or null if cancelled/declined.
+Future<String?> showReceiverPinEntryDialog(
+  BuildContext context, {
+  required String requesterName,
+  required String requesterPlatform,
+  required RadarTransport transport,
+  required bool Function(String enteredPin) verifyPin,
+}) async {
+  final pinController = TextEditingController();
+  String? errorText;
+  final isFast = transport == RadarTransport.wifiFast;
+  final accent = isFast ? AppTheme.emerald : AppTheme.primary;
+
+  final result = await showDialog<String?>(
+    context: context,
+    barrierDismissible: false,
+    builder: (ctx) => StatefulBuilder(
+      builder: (ctx, setState) => Dialog(
+        backgroundColor: Colors.transparent,
+        insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 400),
+          child: GlassCard(
+            padding: const EdgeInsets.all(20),
+            radius: 24,
+            borderColor: accent.withValues(alpha: 0.55),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Container(
+                      width: 44,
+                      height: 44,
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(colors: [accent, AppTheme.cyan]),
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                      child: Icon(
+                        requesterPlatform == 'windows'
+                            ? Icons.laptop_windows_rounded
+                            : Icons.phone_android_rounded,
+                        color: Colors.white,
+                        size: 22,
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Text(
+                            'New Device Pairing Request',
+                            style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w900),
+                          ),
+                          Text(
+                            '$requesterName wants to pair with VeloGrab',
+                            style: const TextStyle(fontSize: 12, color: AppTheme.textSecondary),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 14),
+                Text(
+                  'Enter the 6-digit PIN shown on $requesterName to establish a trusted Quick Radar connection:',
+                  style: const TextStyle(fontSize: 12.5, height: 1.4, color: AppTheme.textPrimary),
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: pinController,
+                  autofocus: true,
+                  keyboardType: TextInputType.number,
+                  maxLength: 6,
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(
+                    fontSize: 24,
+                    fontWeight: FontWeight.w900,
+                    letterSpacing: 8,
+                    fontFamily: 'monospace',
+                  ),
+                  inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                  decoration: InputDecoration(
+                    counterText: '',
+                    hintText: '000000',
+                    errorText: errorText,
+                    filled: true,
+                    fillColor: const Color(0xFF060A16).withValues(alpha: 0.92),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(14),
+                      borderSide: BorderSide(color: accent.withValues(alpha: 0.4)),
+                    ),
+                  ),
+                  onChanged: (_) {
+                    if (errorText != null) setState(() => errorText = null);
+                  },
+                ),
+                const SizedBox(height: 16),
+                Row(
+                  children: [
+                    Expanded(
+                      child: OutlinedButton(
+                        onPressed: () => Navigator.of(ctx).pop(null),
+                        child: const Text('Decline'),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: FilledButton.icon(
+                        style: FilledButton.styleFrom(
+                          backgroundColor: AppTheme.emerald,
+                          foregroundColor: Colors.black,
+                        ),
+                        onPressed: () {
+                          final entered = pinController.text.trim();
+                          if (entered.length != 6) {
+                            setState(() => errorText = 'Enter all 6 digits');
+                            return;
+                          }
+                          if (!verifyPin(entered)) {
+                            setState(() => errorText = 'Incorrect PIN — check the other device');
+                            return;
+                          }
+                          Navigator.of(ctx).pop(entered);
+                        },
+                        icon: const Icon(Icons.link_rounded, size: 18),
+                        label: const Text('Verify & Pair', style: TextStyle(fontWeight: FontWeight.w900)),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+  pinController.dispose();
+  return result;
+}
+
+/// Sender-side PIN display dialog shown while the target device enters the 6-digit PIN.
+Widget buildSenderPinWaitingDialog({
+  required BuildContext context,
+  required String targetName,
+  required String pin,
+  required RadarTransport transport,
+  required VoidCallback onCancel,
+}) {
+  final formattedPin = pin.length == 6 ? '${pin.substring(0, 3)} ${pin.substring(3)}' : pin;
+  final isFast = transport == RadarTransport.wifiFast;
+  return Dialog(
+    backgroundColor: Colors.transparent,
+    insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
+    child: ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 390),
+      child: GlassCard(
+        padding: const EdgeInsets.all(22),
+        radius: 24,
+        borderColor: AppTheme.cyan.withValues(alpha: 0.5),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Icon(Icons.phonelink_lock_rounded, size: 36, color: AppTheme.cyan),
+            const SizedBox(height: 10),
+            Text(
+              'Pairing with $targetName',
+              textAlign: TextAlign.center,
+              style: const TextStyle(fontSize: 16.5, fontWeight: FontWeight.w900),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              'Enter this 6-digit PIN on $targetName (${isFast ? "Fast Wi-Fi" : "Bluetooth"}) to connect:',
+              textAlign: TextAlign.center,
+              style: const TextStyle(fontSize: 12.5, color: AppTheme.textSecondary, height: 1.4),
+            ),
+            const SizedBox(height: 16),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(vertical: 16),
+              decoration: BoxDecoration(
+                color: const Color(0xFF060A16).withValues(alpha: 0.94),
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(color: AppTheme.emerald.withValues(alpha: 0.45)),
+              ),
+              child: Text(
+                formattedPin,
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                  fontSize: 32,
+                  fontWeight: FontWeight.w900,
+                  letterSpacing: 6,
+                  fontFamily: 'monospace',
+                  color: AppTheme.emerald,
+                ),
+              ),
+            ),
+            const SizedBox(height: 14),
+            const Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                SizedBox(
+                  width: 15,
+                  height: 15,
+                  child: CircularProgressIndicator(strokeWidth: 2, color: AppTheme.cyan),
+                ),
+                SizedBox(width: 9),
+                Text(
+                  'Waiting for PIN verification...',
+                  style: TextStyle(fontSize: 12, color: AppTheme.textSecondary),
+                ),
+              ],
+            ),
+            const SizedBox(height: 14),
+            OutlinedButton(
+              onPressed: onCancel,
+              child: const Text('Cancel'),
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
+}
+
+/// Modal picker to discover & pair a new VeloGrab device (Fast Wi-Fi VeloGrab apps first,
+/// plus an optional Bluetooth-only pairing list so random BT accessories never clutter Radar).
+Future<RadarDevice?> showPairNewDeviceDialog(
+  BuildContext context, {
+  required List<RadarDevice> nearbyUnpairedWifi,
+  required Future<List<RadarDevice>> Function() loadBtCandidates,
+}) async {
+  List<RadarDevice> btCandidates = const [];
+  bool loadingBt = false;
+  bool btLoaded = false;
+  String? btErr;
+
+  return showDialog<RadarDevice?>(
+    context: context,
+    builder: (ctx) => StatefulBuilder(
+      builder: (ctx, setState) => Dialog(
+        backgroundColor: Colors.transparent,
+        insetPadding: const EdgeInsets.symmetric(horizontal: 18, vertical: 24),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 460, maxHeight: 620),
+          child: GlassCard(
+            padding: const EdgeInsets.all(20),
+            radius: 24,
+            borderColor: AppTheme.cyan.withValues(alpha: 0.45),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    const Icon(Icons.add_link_rounded, size: 22, color: AppTheme.cyan),
+                    const SizedBox(width: 9),
+                    const Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Pair New VeloGrab Device',
+                            style: TextStyle(fontSize: 16, fontWeight: FontWeight.w900),
+                          ),
+                          Text(
+                            'Open VeloGrab → Share → Receive → Quick Radar on the other device',
+                            style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondary),
+                          ),
+                        ],
+                      ),
+                    ),
+                    IconButton(
+                      onPressed: () => Navigator.of(ctx).pop(null),
+                      icon: const Icon(Icons.close_rounded, color: AppTheme.textSecondary),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 14),
+                Flexible(
+                  child: SingleChildScrollView(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text(
+                          'FAST WI-FI / HOTSPOT (VELOGRAB APPS NEARBY)',
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: 0.7,
+                            color: AppTheme.emerald,
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        if (nearbyUnpairedWifi.isEmpty)
+                          Container(
+                            width: double.infinity,
+                            padding: const EdgeInsets.all(13),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFF060A16).withValues(alpha: 0.8),
+                              borderRadius: BorderRadius.circular(13),
+                              border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
+                            ),
+                            child: const Text(
+                              'No new VeloGrab apps detected on Wi-Fi/Hotspot yet.\nMake sure Quick Radar Receive + Allow New Pairing are turned ON on the other device.',
+                              style: TextStyle(fontSize: 12, color: AppTheme.textSecondary, height: 1.4),
+                            ),
+                          )
+                        else
+                          ...nearbyUnpairedWifi.map((dev) => _pairCandidateTile(
+                                dev: dev,
+                                onTap: () => Navigator.of(ctx).pop(dev),
+                              )),
+                        const SizedBox(height: 16),
+                        Row(
+                          children: [
+                            const Expanded(
+                              child: Text(
+                                'OFFLINE BLUETOOTH PAIRING (NO WI-FI)',
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w800,
+                                  letterSpacing: 0.7,
+                                  color: AppTheme.primary,
+                                ),
+                              ),
+                            ),
+                            TextButton.icon(
+                              onPressed: loadingBt
+                                  ? null
+                                  : () async {
+                                      setState(() {
+                                        loadingBt = true;
+                                        btErr = null;
+                                      });
+                                      try {
+                                        final list = await loadBtCandidates();
+                                        if (ctx.mounted) {
+                                          setState(() {
+                                            btCandidates = list;
+                                            btLoaded = true;
+                                            loadingBt = false;
+                                          });
+                                        }
+                                      } catch (e) {
+                                        if (ctx.mounted) {
+                                          setState(() {
+                                            btErr = e.toString().replaceFirst('Exception: ', '');
+                                            btLoaded = true;
+                                            loadingBt = false;
+                                          });
+                                        }
+                                      }
+                                    },
+                              icon: loadingBt
+                                  ? const SizedBox(
+                                      width: 13,
+                                      height: 13,
+                                      child: CircularProgressIndicator(strokeWidth: 2),
+                                    )
+                                  : const Icon(Icons.bluetooth_searching_rounded, size: 16),
+                              label: Text(btLoaded ? 'Refresh' : 'Scan Bluetooth'),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 6),
+                        if (btErr != null)
+                          Text(btErr!, style: const TextStyle(fontSize: 12, color: AppTheme.rose))
+                        else if (!btLoaded)
+                          const Text(
+                            'Only needed if your PC and phone cannot share Wi-Fi or Hotspot. Tap "Scan Bluetooth" to pick your paired phone/PC and run VeloGrab PIN pairing.',
+                            style: TextStyle(fontSize: 12, color: AppTheme.textSecondary, height: 1.4),
+                          )
+                        else if (btCandidates.isEmpty)
+                          const Text(
+                            'No OS-paired phones/PCs found in Bluetooth settings.',
+                            style: TextStyle(fontSize: 12, color: AppTheme.textSecondary),
+                          )
+                        else
+                          ...btCandidates.map((dev) => _pairCandidateTile(
+                                dev: dev,
+                                onTap: () => Navigator.of(ctx).pop(dev),
+                              )),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
+Widget _pairCandidateTile({
+  required RadarDevice dev,
+  required VoidCallback onTap,
+}) {
+  final accent = dev.isFastWifi ? AppTheme.emerald : AppTheme.primary;
+  return Container(
+    margin: const EdgeInsets.only(bottom: 8),
+    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+    decoration: BoxDecoration(
+      color: const Color(0xFF060B18).withValues(alpha: 0.9),
+      borderRadius: BorderRadius.circular(14),
+      border: Border.all(color: accent.withValues(alpha: 0.38)),
+    ),
+    child: Row(
+      children: [
+        Icon(
+          dev.platform == 'windows' ? Icons.laptop_windows_rounded : Icons.phone_android_rounded,
+          color: accent,
+          size: 22,
+        ),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                dev.name,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w800),
+              ),
+              Text(
+                dev.isFastWifi ? 'Fast Wi-Fi • ${dev.ip}' : 'Bluetooth • ${dev.btAddress}',
+                style: TextStyle(fontSize: 11.2, color: accent),
+              ),
+            ],
+          ),
+        ),
+        FilledButton(
+          style: FilledButton.styleFrom(
+            backgroundColor: accent,
+            foregroundColor: dev.isFastWifi ? Colors.black : Colors.white,
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+          ),
+          onPressed: onTap,
+          child: const Text('Pair PIN', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 12)),
+        ),
+      ],
+    ),
+  );
 }

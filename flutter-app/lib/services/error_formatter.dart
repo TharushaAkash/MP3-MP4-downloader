@@ -27,7 +27,33 @@ class AppErrorFormatter {
     final cleaned = raw.replaceFirst(RegExp(r'^(Exception|StateError|FormatException):\s*'), '').trim();
     final lower = cleaned.toLowerCase();
 
-    // 1. Transfer explicitly declined / rejected by user
+    // 1. Pairing PIN / Unpaired device errors
+    if (lower.contains('incorrect pin') || lower.contains('wrong pin')) {
+      return FriendlyError(
+        title: 'Incorrect Pairing PIN',
+        userMessage: 'The 6-digit PIN entered on the other device did not match. Please try pairing again and enter the exact PIN shown.',
+        technicalMessage: raw,
+        hint: 'Make sure both devices have VeloGrab open during pairing.',
+      );
+    }
+    if (lower.contains('not paired') || lower.contains('re-pair')) {
+      return FriendlyError(
+        title: 'Device Not Paired Yet',
+        userMessage: 'You need to establish a one-time PIN pairing connection with this device before transferring files.',
+        technicalMessage: raw,
+        hint: 'Tap "Pair New Device" in Quick Radar and enter the 6-digit PIN on the receiving device.',
+      );
+    }
+    if (lower.contains('pairing mode is disabled')) {
+      return FriendlyError(
+        title: 'Pairing Mode Is Off',
+        userMessage: 'The receiving device is not currently accepting new pairing requests.',
+        technicalMessage: raw,
+        hint: 'Turn ON "Allow New Pairing" inside Quick Radar Receive on the other device.',
+      );
+    }
+
+    // 2. Transfer explicitly declined / rejected by user
     if (lower.contains('declined') || lower.contains('rejected by')) {
       return FriendlyError(
         title: 'Transfer Declined',

@@ -10,8 +10,68 @@ import 'velo_share_server.dart';
 
 enum RadarTransport { wifiFast, bluetooth }
 
+/// Persisted trusted VeloGrab device that has completed one-time PIN pairing.
+class TrustedRadarDevice {
+  final String deviceId;
+  final String name;
+  final String platform; // 'windows' | 'android' | 'other'
+  final String sharedSecret;
+  final String? btAddress;
+  final String? lastIp;
+  final DateTime pairedAt;
+
+  const TrustedRadarDevice({
+    required this.deviceId,
+    required this.name,
+    required this.platform,
+    required this.sharedSecret,
+    this.btAddress,
+    this.lastIp,
+    required this.pairedAt,
+  });
+
+  TrustedRadarDevice copyWith({
+    String? name,
+    String? platform,
+    String? sharedSecret,
+    String? btAddress,
+    String? lastIp,
+    DateTime? pairedAt,
+  }) =>
+      TrustedRadarDevice(
+        deviceId: deviceId,
+        name: name ?? this.name,
+        platform: platform ?? this.platform,
+        sharedSecret: sharedSecret ?? this.sharedSecret,
+        btAddress: btAddress ?? this.btAddress,
+        lastIp: lastIp ?? this.lastIp,
+        pairedAt: pairedAt ?? this.pairedAt,
+      );
+
+  Map<String, dynamic> toJson() => {
+        'deviceId': deviceId,
+        'name': name,
+        'platform': platform,
+        'sharedSecret': sharedSecret,
+        'btAddress': btAddress,
+        'lastIp': lastIp,
+        'pairedAt': pairedAt.toIso8601String(),
+      };
+
+  factory TrustedRadarDevice.fromJson(Map<String, dynamic> json) => TrustedRadarDevice(
+        deviceId: json['deviceId']?.toString() ?? '',
+        name: json['name']?.toString() ?? 'VeloGrab Device',
+        platform: json['platform']?.toString() ?? 'other',
+        sharedSecret: json['sharedSecret']?.toString() ?? '',
+        btAddress: json['btAddress']?.toString(),
+        lastIp: json['lastIp']?.toString(),
+        pairedAt: DateTime.tryParse(json['pairedAt']?.toString() ?? '') ?? DateTime.now(),
+      );
+}
+
 class RadarDevice {
   final String id;
+  final String deviceId;
   final String name;
   final String platform; // 'windows' | 'android' | 'other'
   final RadarTransport transport;
@@ -19,10 +79,12 @@ class RadarDevice {
   final int? port;
   final String? btAddress;
   final bool btPaired;
+  final bool allowPairing;
   final DateTime lastSeen;
 
   const RadarDevice({
     required this.id,
+    required this.deviceId,
     required this.name,
     required this.platform,
     required this.transport,
@@ -30,6 +92,7 @@ class RadarDevice {
     this.port,
     this.btAddress,
     this.btPaired = false,
+    this.allowPairing = true,
     required this.lastSeen,
   });
 
@@ -39,8 +102,45 @@ class RadarDevice {
   String get speedBadge => isFastWifi ? 'Fast Wi-Fi' : 'Bluetooth Offline';
 }
 
+class QuickRadarPairRequest {
+  final String requestId;
+  final String requesterId;
+  final String requesterName;
+  final String requesterPlatform;
+  final RadarTransport transport;
+  final String nonce;
+  final String pinHash;
+  final String? requesterBtAddress;
+
+  const QuickRadarPairRequest({
+    required this.requestId,
+    required this.requesterId,
+    required this.requesterName,
+    required this.requesterPlatform,
+    required this.transport,
+    required this.nonce,
+    required this.pinHash,
+    this.requesterBtAddress,
+  });
+}
+
+class QuickRadarPairDecision {
+  final bool accepted;
+  final String? reason;
+  final TrustedRadarDevice? pairedDevice;
+  final String? sharedSecret;
+
+  const QuickRadarPairDecision({
+    required this.accepted,
+    this.reason,
+    this.pairedDevice,
+    this.sharedSecret,
+  });
+}
+
 class QuickRadarIncomingOffer {
   final String requestId;
+  final String senderId;
   final String senderName;
   final String senderPlatform;
   final RadarTransport transport;
@@ -49,9 +149,11 @@ class QuickRadarIncomingOffer {
   final List<String> fileNames;
   final int totalBytes;
   final String? clipboardPreview;
+  final bool isTrusted;
 
   const QuickRadarIncomingOffer({
     required this.requestId,
+    this.senderId = '',
     required this.senderName,
     required this.senderPlatform,
     required this.transport,
@@ -60,6 +162,7 @@ class QuickRadarIncomingOffer {
     required this.fileNames,
     required this.totalBytes,
     this.clipboardPreview,
+    this.isTrusted = false,
   });
 }
 
@@ -75,8 +178,8 @@ class _ApprovedRadarSession {
   });
 }
 
-/// High-speed LAN / Hotspot Quick Radar Discovery (UDP 47396) + Consent-Gated
-/// 512 KB Zero-Buffer Direct Transfer Server/Client (TCP 47397).
+/// High-speed LAN / Hotspot Quick Radar Discovery (UDP 47396) + Trusted PIN Pairing +
+/// Consent-Gated 512 KB Zero-Buffer Direct Transfer Server/Client (TCP 47397).
 class QuickRadarLanService {
   static const int discoveryPort = 47396;
   static const int preferredTransferPort = 47397;
@@ -84,7 +187,7 @@ class QuickRadarLanService {
   static const int _maxOfferBytes = 32 * 1024;
   static const int _maxClipboardBytes = 256 * 1024;
 
-  final String instanceId = _randomHex(8);
+  String _localDeviceId;
   RawDatagramSocket? _udpSocket;
   HttpServer? _tcpServer;
   Timer? _beaconTimer;
@@ -92,6 +195,7 @@ class QuickRadarLanService {
   Timer? _pruneTimer;
 
   bool _visibleReceiverActive = false;
+  bool _allowNewPairing = true;
   bool _scanningActive = false;
   String _deviceName = _defaultDeviceName();
   String _outputDir = '';
@@ -104,14 +208,28 @@ class QuickRadarLanService {
   final _devicesController = StreamController<List<RadarDevice>>.broadcast();
   final _progressController = StreamController<VeloShareProgress>.broadcast();
 
+  QuickRadarLanService({String? localDeviceId})
+      : _localDeviceId = (localDeviceId != null && localDeviceId.trim().isNotEmpty)
+            ? localDeviceId.trim()
+            : 'vg_${_randomHex(12)}';
+
+  String get localDeviceId => _localDeviceId;
+  void setLocalDeviceId(String id) {
+    if (id.trim().isNotEmpty) _localDeviceId = id.trim();
+  }
+
   Stream<List<RadarDevice>> get devicesStream => _devicesController.stream;
   Stream<VeloShareProgress> get progressStream => _progressController.stream;
   List<RadarDevice> get currentDevices => _discovered.values.toList(growable: false);
   bool get isVisibleReceiverActive => _visibleReceiverActive;
+  bool get allowNewPairing => _allowNewPairing;
   bool get isScanning => _scanningActive;
   int get boundTcpPort => _boundTcpPort;
 
   Future<bool> Function(QuickRadarIncomingOffer offer)? _onIncomingOffer;
+  Future<QuickRadarPairDecision> Function(QuickRadarPairRequest req)? _onPairRequest;
+  TrustedRadarDevice? Function(String deviceId)? _trustedLookup;
+  bool Function()? _autoAcceptTrustedProvider;
   Future<void> Function(VeloShareTransferItem item)? _onItemReceived;
 
   static String _defaultDeviceName() {
@@ -124,13 +242,37 @@ class QuickRadarLanService {
     return Platform.isWindows ? 'Windows PC' : 'Android Device';
   }
 
-  static String get currentPlatformTag => Platform.isWindows
-      ? 'windows'
-      : (Platform.isAndroid ? 'android' : 'other');
+  static String get currentPlatformTag =>
+      Platform.isWindows ? 'windows' : (Platform.isAndroid ? 'android' : 'other');
 
+  static String generateDeviceId() => 'vg_${_randomHex(12)}';
+
+  static String generateSharedSecret() => _randomHex(32);
+
+  /// Generates a 6-digit numeric Pairing PIN (100000..999999).
+  static String generatePairingPin() {
+    final rng = Random.secure();
+    return (100000 + rng.nextInt(900000)).toString();
+  }
+
+  /// Generates a 4-digit transfer verification PIN (1000..9999).
   static String generatePin() {
     final rng = Random.secure();
     return (1000 + rng.nextInt(9000)).toString();
+  }
+
+  static String hashPairingPin(String pin, String nonce) {
+    final cleanPin = pin.replaceAll(RegExp(r'\s+'), '');
+    return Sha256Hasher.hashBytes(utf8.encode('velograb_pair_v1:$cleanPin:$nonce'));
+  }
+
+  static bool verifyPairingPin(String enteredPin, String nonce, String expectedHash) {
+    final actual = hashPairingPin(enteredPin, nonce);
+    return _constantTimeEquals(actual, expectedHash.trim().toLowerCase());
+  }
+
+  static String computeAuthProof(String sharedSecret, String pin) {
+    return Sha256Hasher.hashBytes(utf8.encode('velograb_auth_v1:$sharedSecret:$pin'));
   }
 
   static String _randomHex(int bytes) {
@@ -214,11 +356,10 @@ class QuickRadarLanService {
         if (decoded is! Map<String, dynamic>) continue;
         if (decoded['app'] != 'VeloGrabQuickRadar') continue;
         final senderId = decoded['id']?.toString() ?? '';
-        if (senderId.isEmpty || senderId == instanceId) continue;
+        if (senderId.isEmpty || senderId == _localDeviceId) continue;
 
         final type = decoded['type']?.toString() ?? '';
         if (type == 'probe' && _visibleReceiverActive && _boundTcpPort > 0) {
-          // Immediately reply unicast to probing sender for instant (<300ms) discovery
           _sendBeaconTo(dg.address, dg.port);
         } else if (type == 'beacon' && _scanningActive) {
           final tcpPort = (decoded['port'] as num?)?.toInt() ?? 0;
@@ -226,16 +367,19 @@ class QuickRadarLanService {
           final ip = dg.address.address;
           final name = (decoded['name']?.toString() ?? '').trim();
           final plat = (decoded['platform']?.toString() ?? 'other').trim();
+          final allowPair = decoded['allowPairing'] != false;
           final dev = RadarDevice(
             id: 'wifi_$senderId',
+            deviceId: senderId,
             name: name.isNotEmpty ? name : ip,
             platform: plat,
             transport: RadarTransport.wifiFast,
             ip: ip,
             port: tcpPort,
+            allowPairing: allowPair,
             lastSeen: DateTime.now(),
           );
-          _discovered[dev.id] = dev;
+          _discovered[dev.deviceId] = dev;
           _emitDevices();
         }
       } catch (_) {}
@@ -265,11 +409,12 @@ class QuickRadarLanService {
     final payload = utf8.encode(jsonEncode({
       'app': 'VeloGrabQuickRadar',
       'type': 'beacon',
-      'v': 1,
-      'id': instanceId,
+      'v': 2,
+      'id': _localDeviceId,
       'name': _deviceName,
       'platform': currentPlatformTag,
       'port': _boundTcpPort,
+      'allowPairing': _allowNewPairing,
     }));
     try {
       sock.send(payload, target, port);
@@ -290,8 +435,8 @@ class QuickRadarLanService {
     final payload = utf8.encode(jsonEncode({
       'app': 'VeloGrabQuickRadar',
       'type': 'probe',
-      'v': 1,
-      'id': instanceId,
+      'v': 2,
+      'id': _localDeviceId,
     }));
     final targets = await _broadcastTargets();
     for (final t in targets) {
@@ -308,11 +453,22 @@ class QuickRadarLanService {
     _devicesController.add(list);
   }
 
+  void setAllowNewPairing(bool allow) {
+    _allowNewPairing = allow;
+    if (_visibleReceiverActive) {
+      unawaited(_broadcastBeacon());
+    }
+  }
+
   /// Starts advertising this device on the local Wi-Fi / Hotspot Radar and
-  /// listening for consent-gated incoming transfers.
+  /// listening for PIN pairing & authenticated incoming transfers from paired devices.
   Future<int> startVisibleReceiver({
     required String outputDir,
     required String deviceName,
+    bool allowNewPairing = true,
+    TrustedRadarDevice? Function(String deviceId)? trustedLookup,
+    bool Function()? autoAcceptTrusted,
+    Future<QuickRadarPairDecision> Function(QuickRadarPairRequest req)? onPairRequest,
     required Future<bool> Function(QuickRadarIncomingOffer offer) onIncomingOffer,
     required Future<void> Function(VeloShareTransferItem item) onItemReceived,
   }) async {
@@ -323,6 +479,10 @@ class QuickRadarLanService {
     }
     _outputDir = outputDir;
     _deviceName = deviceName.trim().isNotEmpty ? deviceName.trim() : _defaultDeviceName();
+    _allowNewPairing = allowNewPairing;
+    _trustedLookup = trustedLookup;
+    _autoAcceptTrustedProvider = autoAcceptTrusted;
+    _onPairRequest = onPairRequest;
     _onIncomingOffer = onIncomingOffer;
     _onItemReceived = onItemReceived;
 
@@ -369,7 +529,6 @@ class QuickRadarLanService {
     }
   }
 
-  /// Starts scanning the local Wi-Fi / Hotspot network for visible VeloGrab devices.
   Future<void> startScanning() async {
     _scanningActive = true;
     await _ensureUdpSocket();
@@ -382,7 +541,7 @@ class QuickRadarLanService {
     _pruneTimer = Timer.periodic(const Duration(seconds: 3), (_) {
       final now = DateTime.now();
       final before = _discovered.length;
-      _discovered.removeWhere((_, d) => now.difference(d.lastSeen).inSeconds > 8);
+      _discovered.removeWhere((_, d) => now.difference(d.lastSeen).inSeconds > 7);
       if (_discovered.length != before) _emitDevices();
     });
   }
@@ -408,17 +567,14 @@ class QuickRadarLanService {
     } catch (_) {}
   }
 
-  void respondToOffer(String requestId, bool accepted) {
-    final completer = _pendingOffers.remove(requestId);
-    if (completer != null && !completer.isCompleted) {
-      completer.complete(accepted);
-    }
-  }
-
   Future<void> _handleTcpRequest(HttpRequest req) async {
     req.response.headers.set('Cache-Control', 'no-store');
     try {
       final path = req.uri.path;
+      if (req.method == 'POST' && path == '/radar/pair/request') {
+        await _handlePairRequest(req);
+        return;
+      }
       if (req.method == 'POST' && path == '/radar/offer') {
         await _handleOfferRequest(req);
         return;
@@ -435,7 +591,7 @@ class QuickRadarLanService {
         ..statusCode = HttpStatus.notFound
         ..write('Not found');
       await req.response.close();
-    } catch (e) {
+    } catch (_) {
       try {
         req.response
           ..statusCode = HttpStatus.internalServerError
@@ -443,6 +599,105 @@ class QuickRadarLanService {
         await req.response.close();
       } catch (_) {}
     }
+  }
+
+  Future<void> _handlePairRequest(HttpRequest req) async {
+    if (!_allowNewPairing) {
+      req.response
+        ..statusCode = HttpStatus.forbidden
+        ..headers.contentType = ContentType.json
+        ..write(jsonEncode({'paired': false, 'reason': 'Pairing mode is disabled on receiver'}));
+      await req.response.close();
+      return;
+    }
+
+    final chunks = <int>[];
+    int total = 0;
+    await for (final c in req) {
+      total += c.length;
+      if (total > _maxOfferBytes) {
+        req.response
+          ..statusCode = HttpStatus.requestEntityTooLarge
+          ..write('Pairing request too large');
+        await req.response.close();
+        return;
+      }
+      chunks.addAll(c);
+    }
+
+    final decoded = jsonDecode(utf8.decode(chunks));
+    if (decoded is! Map<String, dynamic>) {
+      req.response
+        ..statusCode = HttpStatus.badRequest
+        ..write('Invalid pairing request');
+      await req.response.close();
+      return;
+    }
+
+    final requesterId = (decoded['requesterId']?.toString() ?? '').trim();
+    final requesterName = (decoded['requesterName']?.toString() ?? 'VeloGrab Device').trim();
+    final requesterPlatform = (decoded['requesterPlatform']?.toString() ?? 'other').trim();
+    final nonce = (decoded['nonce']?.toString() ?? '').trim();
+    final pinHash = (decoded['pinHash']?.toString() ?? '').trim();
+    final reqBt = decoded['requesterBtAddress']?.toString();
+
+    if (requesterId.isEmpty || nonce.isEmpty || pinHash.isEmpty) {
+      req.response
+        ..statusCode = HttpStatus.badRequest
+        ..write('Missing pairing fields');
+      await req.response.close();
+      return;
+    }
+
+    final pairReq = QuickRadarPairRequest(
+      requestId: 'pair_${DateTime.now().millisecondsSinceEpoch}_${_randomHex(4)}',
+      requesterId: requesterId,
+      requesterName: requesterName,
+      requesterPlatform: requesterPlatform,
+      transport: RadarTransport.wifiFast,
+      nonce: nonce,
+      pinHash: pinHash,
+      requesterBtAddress: reqBt,
+    );
+
+    final handler = _onPairRequest;
+    if (handler == null) {
+      req.response
+        ..statusCode = HttpStatus.forbidden
+        ..headers.contentType = ContentType.json
+        ..write(jsonEncode({'paired': false, 'reason': 'Receiver cannot pair right now'}));
+      await req.response.close();
+      return;
+    }
+
+    final decision = await handler(pairReq).timeout(
+      const Duration(seconds: 75),
+      onTimeout: () => const QuickRadarPairDecision(accepted: false, reason: 'Pairing timed out'),
+    );
+
+    if (!decision.accepted || decision.sharedSecret == null || decision.sharedSecret!.isEmpty) {
+      req.response
+        ..statusCode = HttpStatus.forbidden
+        ..headers.contentType = ContentType.json
+        ..write(jsonEncode({
+          'paired': false,
+          'reason': decision.reason ?? 'Incorrect PIN or declined',
+        }));
+      await req.response.close();
+      return;
+    }
+
+    req.response
+      ..statusCode = HttpStatus.ok
+      ..headers.contentType = ContentType.json
+      ..write(jsonEncode({
+        'paired': true,
+        'deviceId': _localDeviceId,
+        'deviceName': _deviceName,
+        'platform': currentPlatformTag,
+        'sharedSecret': decision.sharedSecret,
+      }));
+    await req.response.close();
   }
 
   Future<void> _handleOfferRequest(HttpRequest req) async {
@@ -469,6 +724,40 @@ class QuickRadarLanService {
       return;
     }
 
+    final senderId = (decoded['senderId']?.toString() ?? '').trim();
+    final pin = (decoded['pin']?.toString() ?? '0000').trim();
+    final authProof = (decoded['authProof']?.toString() ?? '').trim();
+
+    bool isTrusted = false;
+    final lookup = _trustedLookup;
+    if (lookup != null) {
+      final trusted = senderId.isNotEmpty ? lookup(senderId) : null;
+      if (trusted == null) {
+        req.response
+          ..statusCode = HttpStatus.unauthorized
+          ..headers.contentType = ContentType.json
+          ..write(jsonEncode({
+            'accepted': false,
+            'reason': 'Device is not paired — pair with a PIN first.',
+          }));
+        await req.response.close();
+        return;
+      }
+      final expectedProof = computeAuthProof(trusted.sharedSecret, pin);
+      if (!_constantTimeEquals(authProof, expectedProof)) {
+        req.response
+          ..statusCode = HttpStatus.unauthorized
+          ..headers.contentType = ContentType.json
+          ..write(jsonEncode({
+            'accepted': false,
+            'reason': 'Pairing authentication failed. Please re-pair devices.',
+          }));
+        await req.response.close();
+        return;
+      }
+      isTrusted = true;
+    }
+
     final reqId = 'radar_${DateTime.now().millisecondsSinceEpoch}_${_randomHex(4)}';
     final filesRaw = (decoded['files'] as List<dynamic>?) ?? const [];
     final fileNames = filesRaw
@@ -482,22 +771,26 @@ class QuickRadarLanService {
 
     final offer = QuickRadarIncomingOffer(
       requestId: reqId,
-      senderName: (decoded['senderName']?.toString() ?? 'Nearby Device').trim(),
+      senderId: senderId,
+      senderName: (decoded['senderName']?.toString() ?? 'Paired Device').trim(),
       senderPlatform: (decoded['senderPlatform']?.toString() ?? 'other').trim(),
       transport: RadarTransport.wifiFast,
       kind: (decoded['kind']?.toString() ?? 'files') == 'clipboard' ? 'clipboard' : 'files',
-      pin: (decoded['pin']?.toString() ?? '0000').trim(),
+      pin: pin,
       fileNames: fileNames,
       totalBytes: totalBytes,
       clipboardPreview: decoded['clipboardPreview']?.toString(),
+      isTrusted: isTrusted,
     );
 
     bool accepted = false;
-    final handler = _onIncomingOffer;
-    if (handler != null) {
+    final autoAccept = isTrusted && (_autoAcceptTrustedProvider?.call() == true);
+    if (autoAccept) {
+      accepted = true;
+    } else if (_onIncomingOffer != null) {
       final completer = Completer<bool>();
       _pendingOffers[reqId] = completer;
-      unawaited(handler(offer).then((ok) {
+      unawaited(_onIncomingOffer!(offer).then((ok) {
         if (!completer.isCompleted) completer.complete(ok);
       }).catchError((_) {
         if (!completer.isCompleted) completer.complete(false);
@@ -698,10 +991,69 @@ class QuickRadarLanService {
     if (!_progressController.isClosed) _progressController.add(p);
   }
 
-  /// Sends staged files to a discovered Fast Wi-Fi Radar device after receiver consent.
+  /// Sends a PIN-verified pairing request to an unpaired nearby VeloGrab device over Wi-Fi/Hotspot.
+  static Future<TrustedRadarDevice> requestPairingOverWifi({
+    required RadarDevice target,
+    required String localDeviceId,
+    required String localDeviceName,
+    required String pin,
+    String? localBtAddress,
+  }) async {
+    if (target.ip == null || target.port == null) {
+      throw Exception('Target device IP address is unavailable.');
+    }
+    final nonce = _randomHex(16);
+    final pinHash = hashPairingPin(pin, nonce);
+
+    final client = HttpClient()..connectionTimeout = const Duration(seconds: 12);
+    try {
+      final uri = Uri.parse('http://${target.ip}:${target.port}/radar/pair/request');
+      final req = await client.postUrl(uri);
+      req.headers.contentType = ContentType.json;
+      req.add(utf8.encode(jsonEncode({
+        'requesterId': localDeviceId,
+        'requesterName': localDeviceName,
+        'requesterPlatform': currentPlatformTag,
+        'requesterBtAddress': localBtAddress,
+        'nonce': nonce,
+        'pinHash': pinHash,
+      })));
+      final resp = await req.close().timeout(const Duration(seconds: 80));
+      final body = await utf8.decoder.bind(resp).join();
+      final json = body.trim().isNotEmpty ? jsonDecode(body) as Map<String, dynamic> : const <String, dynamic>{};
+
+      if (resp.statusCode != HttpStatus.ok || json['paired'] != true) {
+        final reason = json['reason']?.toString() ?? 'Pairing failed (HTTP ${resp.statusCode})';
+        throw Exception(reason);
+      }
+
+      final remoteId = (json['deviceId']?.toString() ?? target.deviceId).trim();
+      final remoteName = (json['deviceName']?.toString() ?? target.name).trim();
+      final remotePlat = (json['platform']?.toString() ?? target.platform).trim();
+      final secret = (json['sharedSecret']?.toString() ?? '').trim();
+      if (remoteId.isEmpty || secret.isEmpty) {
+        throw Exception('Invalid pairing response from device.');
+      }
+
+      return TrustedRadarDevice(
+        deviceId: remoteId,
+        name: remoteName,
+        platform: remotePlat,
+        sharedSecret: secret,
+        lastIp: target.ip,
+        pairedAt: DateTime.now(),
+      );
+    } finally {
+      client.close(force: true);
+    }
+  }
+
+  /// Sends staged files to a paired Fast Wi-Fi Radar device with cryptographic auth proof.
   static Future<List<VeloShareTransferItem>> sendFilesOverWifi({
     required RadarDevice target,
+    required String localDeviceId,
     required String senderName,
+    required String sharedSecret,
     required String pin,
     required List<String> filePaths,
     void Function(VeloShareProgress progress)? onProgress,
@@ -731,7 +1083,7 @@ class QuickRadarLanService {
     try {
       onProgress?.call(VeloShareProgress(
         active: true,
-        label: 'Waiting for ${target.name} to accept (PIN $pin)...',
+        label: 'Connecting to paired device ${target.name}...',
         bytesTransferred: 0,
         totalBytes: totalBytesAll,
         currentFileIndex: 0,
@@ -742,21 +1094,28 @@ class QuickRadarLanService {
       final offerReq = await client.postUrl(offerUri);
       offerReq.headers.contentType = ContentType.json;
       offerReq.add(utf8.encode(jsonEncode({
+        'senderId': localDeviceId,
         'senderName': senderName,
         'senderPlatform': currentPlatformTag,
+        'authProof': computeAuthProof(sharedSecret, pin),
         'kind': 'files',
         'pin': pin,
         'files': meta,
       })));
       final offerResp = await offerReq.close().timeout(const Duration(seconds: 65));
       final offerBody = await utf8.decoder.bind(offerResp).join();
+      final offerJson = offerBody.trim().isNotEmpty
+          ? (jsonDecode(offerBody) as Map<String, dynamic>)
+          : const <String, dynamic>{};
+      if (offerResp.statusCode == HttpStatus.unauthorized) {
+        throw Exception(offerJson['reason']?.toString() ?? 'Device is not paired — pair with a PIN first.');
+      }
       if (offerResp.statusCode == HttpStatus.forbidden) {
         throw Exception('Transfer was declined by ${target.name}.');
       }
       if (offerResp.statusCode != HttpStatus.ok) {
         throw Exception('Receiver rejected offer (HTTP ${offerResp.statusCode}).');
       }
-      final offerJson = jsonDecode(offerBody) as Map<String, dynamic>;
       final sessionId = offerJson['sessionId']?.toString() ?? '';
       final sessionKey = offerJson['sessionKey']?.toString() ?? '';
       if (sessionId.isEmpty || sessionKey.isEmpty) {
@@ -842,10 +1201,12 @@ class QuickRadarLanService {
     }
   }
 
-  /// Sends clipboard text to a discovered Fast Wi-Fi Radar device after consent.
+  /// Sends clipboard text to a paired Fast Wi-Fi Radar device with cryptographic auth proof.
   static Future<VeloShareTransferItem> sendClipboardOverWifi({
     required RadarDevice target,
+    required String localDeviceId,
     required String senderName,
+    required String sharedSecret,
     required String pin,
     required String text,
   }) async {
@@ -865,8 +1226,10 @@ class QuickRadarLanService {
       final offerReq = await client.postUrl(offerUri);
       offerReq.headers.contentType = ContentType.json;
       offerReq.add(utf8.encode(jsonEncode({
+        'senderId': localDeviceId,
         'senderName': senderName,
         'senderPlatform': currentPlatformTag,
+        'authProof': computeAuthProof(sharedSecret, pin),
         'kind': 'clipboard',
         'pin': pin,
         'files': const [],
@@ -874,13 +1237,18 @@ class QuickRadarLanService {
       })));
       final offerResp = await offerReq.close().timeout(const Duration(seconds: 65));
       final offerBody = await utf8.decoder.bind(offerResp).join();
+      final offerJson = offerBody.trim().isNotEmpty
+          ? (jsonDecode(offerBody) as Map<String, dynamic>)
+          : const <String, dynamic>{};
+      if (offerResp.statusCode == HttpStatus.unauthorized) {
+        throw Exception(offerJson['reason']?.toString() ?? 'Device is not paired — pair with a PIN first.');
+      }
       if (offerResp.statusCode == HttpStatus.forbidden) {
         throw Exception('Clipboard transfer was declined by ${target.name}.');
       }
       if (offerResp.statusCode != HttpStatus.ok) {
         throw Exception('Receiver rejected clipboard offer (HTTP ${offerResp.statusCode}).');
       }
-      final offerJson = jsonDecode(offerBody) as Map<String, dynamic>;
       final sessionId = offerJson['sessionId']?.toString() ?? '';
       final sessionKey = offerJson['sessionKey']?.toString() ?? '';
 
@@ -919,7 +1287,7 @@ class QuickRadarLanService {
 }
 
 /// Platform-native Bluetooth RFCOMM bridge (`com.tharusha.mediadownloader/bt_share`)
-/// for offline Quick Radar transfers with ZERO Wi-Fi or Hotspot required.
+/// for offline Quick Radar transfers ONLY between explicitly paired VeloGrab devices.
 class BluetoothQuickShareChannel {
   static const _channel = MethodChannel('com.tharusha.mediadownloader/bt_share');
   static bool _handlerRegistered = false;
@@ -943,11 +1311,16 @@ class BluetoothQuickShareChannel {
     _handlerRegistered = true;
 
     _channel.setMethodCallHandler((call) async {
-      final args = call.arguments is Map ? Map<String, dynamic>.from(call.arguments as Map) : const <String, dynamic>{};
+      final args = call.arguments is Map
+          ? Map<String, dynamic>.from(call.arguments as Map)
+          : const <String, dynamic>{};
       switch (call.method) {
         case 'onBtIncomingRequest':
           final requestId = args['requestId']?.toString() ?? '';
-          final filesList = (args['fileNames'] as List<dynamic>?)?.map((e) => e.toString()).toList() ?? const <String>[];
+          final filesList = (args['fileNames'] as List<dynamic>?)
+                  ?.map((e) => e.toString())
+                  .toList() ??
+              const <String>[];
           final offer = QuickRadarIncomingOffer(
             requestId: requestId,
             senderName: (args['senderName']?.toString() ?? 'Bluetooth Device').trim(),
@@ -1047,7 +1420,9 @@ class BluetoothQuickShareChannel {
     }
   }
 
-  static Future<List<RadarDevice>> scanBluetoothDevices() async {
+  /// Lists OS-bonded Bluetooth phones/computers ONLY inside the "Pair New Device"
+  /// picker — never dumped onto the main Quick Radar!
+  static Future<List<RadarDevice>> scanOsBluetoothCandidates() async {
     try {
       final list = await _channel.invokeListMethod<dynamic>('scanDevices');
       if (list == null) return const [];
@@ -1059,6 +1434,7 @@ class BluetoothQuickShareChannel {
         final plat = (m['platform']?.toString() ?? 'other').trim();
         return RadarDevice(
           id: 'bt_$addr',
+          deviceId: 'bt_$addr',
           name: name.isNotEmpty ? name : addr,
           platform: plat,
           transport: RadarTransport.bluetooth,
@@ -1066,7 +1442,11 @@ class BluetoothQuickShareChannel {
           btPaired: m['paired'] == true,
           lastSeen: now,
         );
-      }).where((d) => (d.btAddress ?? '').isNotEmpty).toList();
+      }).where((d) {
+        if ((d.btAddress ?? '').isEmpty) return false;
+        // Filter out non-phone/computer accessories (audio headsets, watches, etc.) when class is known
+        return d.platform == 'windows' || d.platform == 'android' || d.btPaired;
+      }).toList();
     } on PlatformException catch (e) {
       throw Exception('Bluetooth scan failed: ${e.message ?? e.code}');
     } catch (e) {
@@ -1074,6 +1454,9 @@ class BluetoothQuickShareChannel {
     }
   }
 
+  /// Performs a Bluetooth RFCOMM PIN Pairing handshake using our existing
+  /// consent channel: sender sends a clipboard-style `__VELOGRAB_PAIR__` probe
+  /// or transfers directly once the receiver verifies the 6-digit PIN!
   static Future<bool> startServer({required String outputDir, required String deviceName}) async {
     try {
       final res = await _channel.invokeMethod<bool>('startServer', {
