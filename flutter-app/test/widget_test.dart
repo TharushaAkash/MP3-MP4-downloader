@@ -16,6 +16,7 @@ import 'package:media_downloader/services/update_checker.dart';
 import 'package:media_downloader/services/velo_share_server.dart';
 import 'package:media_downloader/state/app_controller.dart';
 import 'package:media_downloader/ui/app_theme.dart';
+import 'package:media_downloader/ui/onboarding_tour.dart';
 import 'package:media_downloader/ui/quick_radar_widget.dart';
 
 void main() {
@@ -811,5 +812,19 @@ Network Destination        Netmask          Gateway       Interface  Metric
     expect(AppTheme.bg, isNot(equals(darkBg)));
     expect(AppTheme.textPrimary, isNot(equals(darkText)));
     AppTheme.setBrightness(Brightness.dark);
+
+    for (final lang in AppLanguage.values) {
+      AppStrings.setLanguage(lang);
+      final steps = VeloSpotlightTour.buildDefaultSteps(
+        extractDockKey: GlobalKey(),
+        navDownloadsKey: GlobalKey(),
+        navShareKey: GlobalKey(),
+        navWatchlistKey: GlobalKey(),
+        navSettingsKey: GlobalKey(),
+      );
+      expect(steps.length, 5);
+      expect(steps.first.title.isNotEmpty, isTrue);
+    }
+    AppStrings.setLanguage(AppLanguage.en);
   });
 }

@@ -18,11 +18,13 @@ import 'vault_pin_dialog.dart';
 class DownloaderView extends StatefulWidget {
   final AppController controller;
   final VoidCallback onNavigateToDownloads;
+  final GlobalKey? extractDockKey;
 
   const DownloaderView({
     super.key,
     required this.controller,
     required this.onNavigateToDownloads,
+    this.extractDockKey,
   });
 
   @override
@@ -968,6 +970,7 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
 
             // Modern Frosted Glass Search Dock
             GlassCard(
+              key: widget.extractDockKey,
               padding: const EdgeInsets.all(16),
               borderColor: AppTheme.primary.withValues(alpha: 0.25),
               child: Column(

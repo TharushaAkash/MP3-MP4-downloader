@@ -3,6 +3,7 @@ import 'dart:ui';
 import 'package:flutter/material.dart';
 import '../l10n/app_strings.dart';
 import '../models/media_info.dart';
+import '../services/desktop_tray.dart';
 import '../services/format_parser.dart';
 import '../services/quick_radar_service.dart';
 import '../state/app_controller.dart';
@@ -10,6 +11,7 @@ import 'about_view.dart';
 import 'app_theme.dart';
 import 'downloader_view.dart';
 import 'downloads_view.dart';
+import 'onboarding_tour.dart';
 import 'quick_radar_widget.dart';
 import 'settings_view.dart';
 import 'share_view.dart';
@@ -30,7 +32,17 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   int _lastSeenSharedVersion = 0;
   int _lastSeenDownloadsNavVersion = 0;
   int _lastSeenShareNavVersion = 0;
+  int _lastTrayActiveCount = -1;
+  bool _showOnboardingTour = false;
+  bool _onboardingAutoChecked = false;
   StreamSubscription<DownloadTask>? _completedSub;
+
+  // Spotlight Tour target anchors (shared cleanly across Desktop & Mobile layouts)
+  final GlobalKey _tourExtractKey = GlobalKey();
+  final GlobalKey _tourNavDownloadsKey = GlobalKey();
+  final GlobalKey _tourNavShareKey = GlobalKey();
+  final GlobalKey _tourNavWatchlistKey = GlobalKey();
+  final GlobalKey _tourNavSettingsKey = GlobalKey();
 
   @override
   void initState() {
@@ -42,6 +54,35 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
     widget.controller.addListener(_onControllerChanged);
     _completedSub = widget.controller.completedStream.listen(_onDownloadCompleted);
     _attachGlobalRadarHandlers();
+    DesktopTrayService.init(onNavigate: (tab) {
+      if (mounted) _selectTab(tab);
+    });
+    _maybeLaunchFirstTimeGuide();
+  }
+
+  void _maybeLaunchFirstTimeGuide() {
+    if (_onboardingAutoChecked) return;
+    if (!widget.controller.prefsLoaded) return;
+    _onboardingAutoChecked = true;
+    if (!widget.controller.onboardingCompleted) {
+      Future<void>.delayed(const Duration(milliseconds: 550), () {
+        if (mounted && !widget.controller.onboardingCompleted) {
+          setState(() => _showOnboardingTour = true);
+        }
+      });
+    }
+  }
+
+  void _replayGuide() {
+    setState(() {
+      _selectedIndex = 0;
+      _showOnboardingTour = true;
+    });
+  }
+
+  void _finishGuide() {
+    setState(() => _showOnboardingTour = false);
+    unawaited(widget.controller.markOnboardingCompleted());
   }
 
   void _attachGlobalRadarHandlers() {
@@ -152,6 +193,16 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
         _selectTab(2);
       }
     }
+    _maybeLaunchFirstTimeGuide();
+    final activeNow = widget.controller.activeDownloads.length;
+    if (activeNow != _lastTrayActiveCount) {
+      _lastTrayActiveCount = activeNow;
+      unawaited(DesktopTrayService.updateTooltip(
+        activeNow > 0
+            ? 'VeloGrab — $activeNow active download${activeNow == 1 ? '' : 's'}'
+            : 'VeloGrab — Running in Background',
+      ));
+    }
   }
 
   @override
@@ -178,6 +229,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
           DownloaderView(
             controller: widget.controller,
             onNavigateToDownloads: () => _selectTab(1),
+            extractDockKey: _tourExtractKey,
           ),
           DownloadsView(controller: widget.controller),
           ShareView(controller: widget.controller),
@@ -194,8 +246,29 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
           children: pages,
         );
 
+        Widget wrapWithTour(Widget scaffold) {
+          if (!_showOnboardingTour) return scaffold;
+          return Stack(
+            fit: StackFit.expand,
+            children: [
+              scaffold,
+              VeloSpotlightTour(
+                steps: VeloSpotlightTour.buildDefaultSteps(
+                  extractDockKey: _tourExtractKey,
+                  navDownloadsKey: _tourNavDownloadsKey,
+                  navShareKey: _tourNavShareKey,
+                  navWatchlistKey: _tourNavWatchlistKey,
+                  navSettingsKey: _tourNavSettingsKey,
+                ),
+                onSwitchTab: _selectTab,
+                onFinish: _finishGuide,
+              ),
+            ],
+          );
+        }
+
         if (isWide) {
-          return Scaffold(
+          return wrapWithTour(Scaffold(
             body: AmbientBackdrop(
               child: Row(
                 children: [
@@ -269,6 +342,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                             ),
                             const SizedBox(height: 6),
                             _SidebarNavItem(
+                              key: _tourNavDownloadsKey,
                               icon: Icons.download_rounded,
                               label: AppStrings.t('nav_downloads'),
                               badgeCount: activeCount,
@@ -277,6 +351,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                             ),
                             const SizedBox(height: 6),
                             _SidebarNavItem(
+                              key: _tourNavShareKey,
                               icon: Icons.swap_horiz_rounded,
                               label: AppStrings.t('nav_share'),
                               badgeCount: shareBadgeCount,
@@ -285,6 +360,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                             ),
                             const SizedBox(height: 6),
                             _SidebarNavItem(
+                              key: _tourNavWatchlistKey,
                               icon: Icons.subscriptions_rounded,
                               label: AppStrings.t('nav_watchlist'),
                               badgeCount: watchlistNewCount,
@@ -293,6 +369,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                             ),
                             const SizedBox(height: 6),
                             _SidebarNavItem(
+                              key: _tourNavSettingsKey,
                               icon: Icons.tune_rounded,
                               label: AppStrings.t('nav_settings'),
                               selected: _selectedIndex == 4,
@@ -343,6 +420,27 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                                 ),
                                 const SizedBox(width: 6),
                                 Tooltip(
+                                  message: 'Interactive App Guide',
+                                  child: InkWell(
+                                    onTap: _replayGuide,
+                                    borderRadius: BorderRadius.circular(14),
+                                    child: Container(
+                                      padding: const EdgeInsets.all(10),
+                                      decoration: BoxDecoration(
+                                        color: AppTheme.surfaceLight.withValues(alpha: 0.7),
+                                        borderRadius: BorderRadius.circular(14),
+                                        border: Border.all(color: AppTheme.subtleBorder),
+                                      ),
+                                      child: Icon(
+                                        Icons.help_outline_rounded,
+                                        size: 17,
+                                        color: AppTheme.cyan,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 6),
+                                Tooltip(
                                   message: AppTheme.isDark ? 'Switch to Light Mode' : 'Switch to Dark Mode',
                                   child: InkWell(
                                     onTap: () => widget.controller.setThemeMode(
@@ -375,11 +473,11 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                 ],
               ),
             ),
-          );
+          ));
         }
 
         // Modern floating frosted glass pill bottom bar for Mobile
-        return Scaffold(
+        return wrapWithTour(Scaffold(
           extendBody: true,
           body: AmbientBackdrop(
             child: SafeArea(
@@ -424,6 +522,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                         ),
                         Expanded(
                           child: _FloatingNavPill(
+                            key: _tourNavDownloadsKey,
                             icon: Icons.download_rounded,
                             label: AppStrings.t('nav_downloads'),
                             badgeCount: activeCount,
@@ -433,6 +532,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                         ),
                         Expanded(
                           child: _FloatingNavPill(
+                            key: _tourNavShareKey,
                             icon: Icons.swap_horiz_rounded,
                             label: AppStrings.t('nav_share_short'),
                             badgeCount: shareBadgeCount,
@@ -442,6 +542,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                         ),
                         Expanded(
                           child: _FloatingNavPill(
+                            key: _tourNavWatchlistKey,
                             icon: Icons.subscriptions_rounded,
                             label: AppStrings.t('nav_watchlist'),
                             badgeCount: watchlistNewCount,
@@ -451,6 +552,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                         ),
                         Expanded(
                           child: _FloatingNavPill(
+                            key: _tourNavSettingsKey,
                             icon: Icons.tune_rounded,
                             label: AppStrings.t('nav_settings'),
                             selected: _selectedIndex == 4,
@@ -473,7 +575,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
               ),
             ),
           ),
-        );
+        ));
       },
     );
   }
@@ -487,6 +589,7 @@ class _SidebarNavItem extends StatelessWidget {
   final VoidCallback onTap;
 
   const _SidebarNavItem({
+    super.key,
     required this.icon,
     required this.label,
     this.badgeCount = 0,
@@ -551,6 +654,7 @@ class _FloatingNavPill extends StatelessWidget {
   final VoidCallback onTap;
 
   const _FloatingNavPill({
+    super.key,
     required this.icon,
     required this.label,
     this.badgeCount = 0,

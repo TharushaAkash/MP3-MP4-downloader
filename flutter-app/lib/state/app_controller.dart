@@ -10,6 +10,7 @@ import '../l10n/app_strings.dart';
 import '../models/media_info.dart';
 import '../models/watchlist_item.dart';
 import '../services/desktop_bridge.dart';
+import '../services/desktop_tray.dart';
 import '../services/format_parser.dart';
 import '../services/lan_beam_server.dart';
 import '../services/media_engine.dart';
@@ -48,6 +49,7 @@ class AppController extends ChangeNotifier {
   static const _themeModeKey = 'app_theme_mode_v1';
   static const _languageKey = 'app_language_v1';
   static const _radarDeviceNameKey = 'radar_device_name_v1';
+  static const _onboardingCompletedKey = 'onboarding_tour_completed_v1';
   static const _embedMp3MetadataKey = 'embed_mp3_metadata_v1';
   static const _desktopBrowserCookiesKey = 'desktop_browser_cookies_v1';
   static const _customCookiesFileKey = 'custom_cookies_file_v1';
@@ -100,6 +102,8 @@ class AppController extends ChangeNotifier {
   AccentPreset accentPreset = AccentPreset.indigo;
   ThemeMode themeMode = ThemeMode.dark;
   AppLanguage appLanguage = AppLanguage.en;
+  bool prefsLoaded = false;
+  bool onboardingCompleted = true;
   bool embedMp3Metadata = true;
   String desktopBrowserCookies = '';
   String customCookiesFile = '';
@@ -242,6 +246,7 @@ class AppController extends ChangeNotifier {
     }
     if (navigateToTab) {
       navigateToShareVersion++;
+      unawaited(DesktopTrayService.showWindow());
     }
     if (added || navigateToTab) {
       notifyListeners();
@@ -365,6 +370,16 @@ class AppController extends ChangeNotifier {
     try {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setString(_languageKey, lang.code);
+    } catch (_) {}
+  }
+
+  Future<void> markOnboardingCompleted() async {
+    if (onboardingCompleted) return;
+    onboardingCompleted = true;
+    notifyListeners();
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool(_onboardingCompletedKey, true);
     } catch (_) {}
   }
 
@@ -651,6 +666,7 @@ class AppController extends ChangeNotifier {
 
     currentInputUrl = payload.url;
     sharedUrlVersion++;
+    unawaited(DesktopTrayService.showWindow());
     notifyListeners();
     unawaited(extract(
       payload.url,
@@ -792,6 +808,8 @@ class AppController extends ChangeNotifier {
       appLanguage = AppLanguage.fromCode(prefs.getString(_languageKey));
       AppStrings.setLanguage(appLanguage);
       radarDeviceName = prefs.getString(_radarDeviceNameKey) ?? '';
+      onboardingCompleted = prefs.getBool(_onboardingCompletedKey) ?? false;
+      prefsLoaded = true;
       embedMp3Metadata = prefs.getBool(_embedMp3MetadataKey) ?? true;
       desktopBrowserCookies = prefs.getString(_desktopBrowserCookiesKey) ?? '';
       customCookiesFile = prefs.getString(_customCookiesFileKey) ?? '';
