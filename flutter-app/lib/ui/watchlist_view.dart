@@ -1,5 +1,6 @@
-import 'package:flutter/material.dart';
+﻿import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import '../l10n/app_strings.dart';
 import '../models/media_info.dart';
 import '../models/watchlist_item.dart';
 import '../state/app_controller.dart';
@@ -222,9 +223,9 @@ class _WatchlistViewState extends State<WatchlistView> {
                       children: [
                         ShaderMask(
                           shaderCallback: (bounds) => AppTheme.brandTextGradient.createShader(bounds),
-                          child: const Text(
-                            'Creator Watchlist',
-                            style: TextStyle(
+                          child: Text(
+                            AppStrings.t('watchlist_title'),
+                            style: const TextStyle(
                               fontSize: 26,
                               fontWeight: FontWeight.w900,
                               letterSpacing: -0.6,
@@ -243,7 +244,7 @@ class _WatchlistViewState extends State<WatchlistView> {
                             ),
                             child: Text(
                               '$totalNew NEW',
-                              style: const TextStyle(
+                              style: TextStyle(
                                 fontSize: 11,
                                 fontWeight: FontWeight.w900,
                                 color: AppTheme.emerald,
@@ -254,8 +255,8 @@ class _WatchlistViewState extends State<WatchlistView> {
                       ],
                     ),
                     const SizedBox(height: 3),
-                    const Text(
-                      'Follow YouTube channels & playlists — auto-detects new uploads',
+                    Text(
+                      'Follow YouTube channels & playlists â€” auto-detects new uploads',
                       style: TextStyle(fontSize: 13, color: AppTheme.textSecondary),
                     ),
                   ],
@@ -354,7 +355,7 @@ class _WatchlistViewState extends State<WatchlistView> {
                     runSpacing: 7,
                     crossAxisAlignment: WrapCrossAlignment.center,
                     children: [
-                      const Text(
+                      Text(
                         'Quick Grab Quality:',
                         style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: AppTheme.textSecondary),
                       ),
@@ -392,7 +393,7 @@ class _WatchlistViewState extends State<WatchlistView> {
                     const SizedBox(height: 10),
                     Text(
                       c.watchlistError!,
-                      style: const TextStyle(fontSize: 12, color: AppTheme.rose),
+                      style: TextStyle(fontSize: 12, color: AppTheme.rose),
                     ),
                   ],
                 ],
@@ -420,7 +421,7 @@ class _WatchlistViewState extends State<WatchlistView> {
                         ),
                         border: Border.all(color: AppTheme.accentPrimary.withValues(alpha: 0.35)),
                       ),
-                      child: const Icon(Icons.subscriptions_rounded, size: 28, color: AppTheme.cyan),
+                      child: Icon(Icons.subscriptions_rounded, size: 28, color: AppTheme.cyan),
                     ),
                     const SizedBox(height: 14),
                     const Text(
@@ -428,8 +429,8 @@ class _WatchlistViewState extends State<WatchlistView> {
                       style: TextStyle(fontSize: 16.5, fontWeight: FontWeight.w800),
                     ),
                     const SizedBox(height: 6),
-                    const Text(
-                      'Paste any YouTube @channel or playlist link above — or tap "Follow" after extracting any YouTube video/playlist on Home.',
+                    Text(
+                      'Paste any YouTube @channel or playlist link above â€” or tap "Follow" after extracting any YouTube video/playlist on Home.',
                       textAlign: TextAlign.center,
                       style: TextStyle(fontSize: 13, color: AppTheme.textSecondary, height: 1.45),
                     ),
@@ -478,12 +479,12 @@ class _WatchlistViewState extends State<WatchlistView> {
                                           fit: BoxFit.cover,
                                           errorBuilder: (_, _, _) => Container(
                                             color: AppTheme.surfaceLight,
-                                            child: const Icon(Icons.subscriptions_rounded, color: AppTheme.cyan),
+                                            child: Icon(Icons.subscriptions_rounded, color: AppTheme.cyan),
                                           ),
                                         )
                                       : Container(
                                           color: AppTheme.surfaceLight,
-                                          child: const Icon(Icons.subscriptions_rounded, color: AppTheme.cyan),
+                                          child: Icon(Icons.subscriptions_rounded, color: AppTheme.cyan),
                                         ),
                                 ),
                               ),
@@ -511,7 +512,7 @@ class _WatchlistViewState extends State<WatchlistView> {
                                           ),
                                           child: Text(
                                             item.kind,
-                                            style: const TextStyle(
+                                            style: TextStyle(
                                               fontSize: 10,
                                               fontWeight: FontWeight.w800,
                                               color: AppTheme.cyan,
@@ -529,7 +530,7 @@ class _WatchlistViewState extends State<WatchlistView> {
                                             ),
                                             child: Text(
                                               '${newVideos.length} NEW',
-                                              style: const TextStyle(
+                                              style: TextStyle(
                                                 fontSize: 10,
                                                 fontWeight: FontWeight.w900,
                                                 color: AppTheme.emerald,
@@ -541,8 +542,8 @@ class _WatchlistViewState extends State<WatchlistView> {
                                     ),
                                     const SizedBox(height: 3),
                                     Text(
-                                      '${item.latestVideos.length} recent videos  •  Checked ${_formatAgo(item.lastCheckedAt)}',
-                                      style: const TextStyle(fontSize: 11.5, color: AppTheme.textSecondary),
+                                      '${item.latestVideos.length} recent videos  â€¢  Checked ${_formatAgo(item.lastCheckedAt)}',
+                                      style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondary),
                                     ),
                                   ],
                                 ),
@@ -717,7 +718,7 @@ class _WatchlistViewState extends State<WatchlistView> {
                                                 color: AppTheme.emerald.withValues(alpha: 0.22),
                                                 borderRadius: BorderRadius.circular(5),
                                               ),
-                                              child: const Text(
+                                              child: Text(
                                                 'NEW',
                                                 style: TextStyle(
                                                   fontSize: 9,

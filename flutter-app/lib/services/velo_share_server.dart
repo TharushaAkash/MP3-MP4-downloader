@@ -249,27 +249,54 @@ class VeloShareSenderServer {
         try {
           final safeAscii = target.name.replaceAll(RegExp(r'[^a-zA-Z0-9._ -]'), '_');
           final encodedName = Uri.encodeComponent(target.name);
+          final fileSha = await Sha256Hasher.hashFileAsync(target.path) ?? '';
+
+          int startOffset = 0;
+          final rangeHeader = req.headers.value(HttpHeaders.rangeHeader);
+          if (rangeHeader != null) {
+            final m = RegExp(r'^bytes=(\d+)-').firstMatch(rangeHeader.trim());
+            if (m != null) {
+              final parsed = int.tryParse(m.group(1)!) ?? 0;
+              if (parsed > 0 && parsed < target.size) {
+                startOffset = parsed;
+              }
+            }
+          }
+
+          final remaining = target.size - startOffset;
           req.response.bufferOutput = false;
+          if (startOffset > 0) {
+            req.response.statusCode = HttpStatus.partialContent;
+            req.response.headers.set(
+              HttpHeaders.contentRangeHeader,
+              'bytes $startOffset-${target.size - 1}/${target.size}',
+            );
+          }
           req.response.headers
+            ..set(HttpHeaders.acceptRangesHeader, 'bytes')
             ..set(HttpHeaders.contentTypeHeader, 'application/octet-stream')
-            ..set(HttpHeaders.contentLengthHeader, target.size.toString())
+            ..set(HttpHeaders.contentLengthHeader, remaining.toString())
+            ..set('X-VeloShare-Sha256', fileSha)
             ..set(
               'Content-Disposition',
               'attachment; filename="$safeAscii"; filename*=UTF-8\'\'$encodedName',
             );
 
           raf = await File(target.path).open(mode: FileMode.read);
+          if (startOffset > 0) {
+            await raf.setPosition(startOffset);
+          }
           final chunkBuf = Uint8List(streamChunkSize);
-          int sent = 0;
+          int sent = startOffset;
           int lastEmitMs = 0;
           final startedAt = DateTime.now();
 
           _emit(VeloShareProgress(
             active: true,
-            label: target.name,
+            label: startOffset > 0 ? 'Resuming ${target.name}...' : target.name,
             currentFileIndex: idx + 1,
             totalFiles: staged.length,
-            bytesTransferred: 0,
+            bytesTransferred: startOffset,
             totalBytes: target.size,
             completedSessions: _completedCount,
           ));
@@ -543,10 +570,26 @@ class VeloShareReceiverServer {
         return;
       }
 
-      // 3. Receive Binary File Upload (high-speed streaming + SHA-256)
+      // 2b. Resume offset lookup for interrupted transfers
+      if (req.uri.path == '$route/resume' && req.method == 'GET') {
+        final tid = (req.uri.queryParameters['tid'] ?? '').replaceAll(RegExp(r'[^a-fA-F0-9]'), '');
+        int offset = 0;
+        if (tid.isNotEmpty) {
+          final partFile = File(p.join(outputDir, '.veloshare_$tid.part'));
+          if (await partFile.exists()) {
+            offset = await partFile.length();
+          }
+        }
+        req.response.headers.contentType = ContentType.json;
+        req.response.write(jsonEncode({'ok': true, 'offset': offset}));
+        await req.response.close();
+        return;
+      }
+
+      // 3. Receive Binary File Upload (high-speed resumable streaming + SHA-256 verification)
       if (req.uri.path == '$route/upload' && req.method == 'POST') {
         IOSink? sink;
-        File? outFile;
+        File? partFile;
         try {
           String rawName = req.uri.queryParameters['name'] ?? '';
           if (rawName.trim().isEmpty) {
@@ -562,17 +605,25 @@ class VeloShareReceiverServer {
           final safeName = _safeShareFileName(rawName);
           final expectedSize = int.tryParse(req.uri.queryParameters['size'] ?? '') ??
               (req.contentLength > 0 ? req.contentLength : 0);
+          final rawTid = (req.uri.queryParameters['tid'] ?? '').replaceAll(RegExp(r'[^a-fA-F0-9]'), '');
+          final tid = rawTid.isNotEmpty
+              ? rawTid
+              : Sha256Hasher.hashBytes(utf8.encode('$safeName:$expectedSize')).substring(0, 16);
+          final reqOffset = int.tryParse(req.headers.value('x-veloshare-offset') ?? '0') ?? 0;
+          final expectedSha = (req.headers.value('x-veloshare-sha256') ?? '').trim().toLowerCase();
 
-          outFile = _uniqueShareOutputFile(outputDir, safeName);
-          sink = outFile.openWrite();
+          partFile = File(p.join(outputDir, '.veloshare_$tid.part'));
+          final existingLen = await partFile.exists() ? await partFile.length() : 0;
+          final canAppend = reqOffset > 0 && existingLen == reqOffset;
+          sink = partFile.openWrite(mode: canAppend ? FileMode.append : FileMode.write);
 
-          int received = 0;
+          int received = canAppend ? reqOffset : 0;
           int lastEmitMs = 0;
           final startedAt = DateTime.now();
           _emit(VeloShareProgress(
             active: true,
-            label: safeName,
-            bytesTransferred: 0,
+            label: canAppend ? 'Resuming $safeName...' : safeName,
+            bytesTransferred: received,
             totalBytes: expectedSize,
             completedSessions: _completedCount,
           ));
@@ -584,12 +635,13 @@ class VeloShareReceiverServer {
             if (nowMs - lastEmitMs >= 150) {
               lastEmitMs = nowMs;
               final sec = DateTime.now().difference(startedAt).inMilliseconds / 1000.0;
-              final bps = sec > 0.05 ? received / sec : 0.0;
+              final legBytes = received - (canAppend ? reqOffset : 0);
+              final bps = sec > 0.05 ? legBytes / sec : 0.0;
               final etaSec =
                   bps > 0 && expectedSize > received ? ((expectedSize - received) / bps).round() : 0;
               _emit(VeloShareProgress(
                 active: true,
-                label: safeName,
+                label: canAppend ? 'Resuming $safeName...' : safeName,
                 bytesTransferred: received,
                 totalBytes: expectedSize > 0 ? expectedSize : received,
                 speedText: _formatSpeed(bps),
@@ -603,7 +655,40 @@ class VeloShareReceiverServer {
           await sink.close();
           sink = null;
 
-          final savedSize = await outFile.length();
+          final savedSize = await partFile.length();
+          if (expectedSize > 0 && savedSize < expectedSize) {
+            _emit(VeloShareProgress(active: false, completedSessions: _completedCount));
+            req.response.statusCode = HttpStatus.conflict;
+            req.response.headers.contentType = ContentType.json;
+            req.response.write(jsonEncode({
+              'ok': false,
+              'resumable': true,
+              'offset': savedSize,
+              'error': 'Transfer incomplete — tap Resume to continue',
+            }));
+            await req.response.close();
+            return;
+          }
+
+          final sha = await Sha256Hasher.hashFileAsync(partFile.path);
+          if (expectedSha.isNotEmpty && (sha == null || !DesktopBridge.constantTimeEquals(sha, expectedSha))) {
+            try {
+              if (await partFile.exists()) await partFile.delete();
+            } catch (_) {}
+            _emit(VeloShareProgress(active: false, completedSessions: _completedCount));
+            req.response.statusCode = HttpStatus.conflict;
+            req.response.headers.contentType = ContentType.json;
+            req.response.write(jsonEncode({
+              'ok': false,
+              'corrupted': true,
+              'error': 'SHA-256 integrity mismatch — corrupted during transfer',
+            }));
+            await req.response.close();
+            return;
+          }
+
+          final outFile = _uniqueShareOutputFile(outputDir, safeName);
+          await partFile.rename(outFile.path);
           final finalName = p.basename(outFile.path);
           _completedCount++;
           _emit(VeloShareProgress(
@@ -615,10 +700,9 @@ class VeloShareReceiverServer {
           ));
 
           req.response.headers.contentType = ContentType.json;
-          req.response.write(jsonEncode({'ok': true, 'fileName': finalName, 'size': savedSize}));
+          req.response.write(jsonEncode({'ok': true, 'fileName': finalName, 'size': savedSize, 'sha256': sha}));
           await req.response.close();
 
-          final sha = await Sha256Hasher.hashFileAsync(outFile.path);
           final item = VeloShareTransferItem(
             id: 'vs_rx_${DateTime.now().millisecondsSinceEpoch}',
             direction: 'received',
@@ -636,15 +720,16 @@ class VeloShareReceiverServer {
           }
         } catch (_) {
           try {
+            await sink?.flush();
             await sink?.close();
           } catch (_) {}
-          try {
-            if (outFile != null && await outFile.exists()) await outFile.delete();
-          } catch (_) {}
+          // Preserve .part file on abrupt disconnect so Resume continues from saved offset
           _emit(VeloShareProgress(active: false, completedSessions: _completedCount));
-          req.response.statusCode = HttpStatus.internalServerError;
-          req.response.write(jsonEncode({'ok': false, 'error': 'Receive failed'}));
-          await req.response.close();
+          try {
+            req.response.statusCode = HttpStatus.internalServerError;
+            req.response.write(jsonEncode({'ok': false, 'error': 'Receive failed'}));
+            await req.response.close();
+          } catch (_) {}
         }
         return;
       }
@@ -788,71 +873,104 @@ class VeloShareClient {
           final name = _safeShareFileName(meta['name']?.toString() ?? 'file_$idx');
           final expectedSize = (meta['size'] as num?)?.toInt() ?? 0;
 
-          final fileUri = baseUri.replace(
-            path: '${baseUri.path}/file/$idx',
-            queryParameters: {'k': key},
-          );
-          final fReq = await client.getUrl(fileUri);
-          fReq.headers.set('X-VeloShare-Key', key);
-          final fResp = await fReq.close().timeout(const Duration(seconds: 15));
-          if (fResp.statusCode != HttpStatus.ok) {
-            throw Exception('Failed to pull $name (HTTP ${fResp.statusCode}).');
-          }
+          final tid = Sha256Hasher.hashBytes(utf8.encode('$name:$expectedSize')).substring(0, 16);
+          final partFile = File(p.join(outputDir, '.veloshare_pull_$tid.part'));
+          File? finalizedFile;
+          String? verifiedSha;
 
-          final outFile = _uniqueShareOutputFile(outputDir, name);
-          final sink = outFile.openWrite();
-          int received = 0;
-          int lastEmitMs = 0;
-          final startedAt = DateTime.now();
+          for (int attempt = 0; attempt < 2 && finalizedFile == null; attempt++) {
+            final existingLen = await partFile.exists() ? await partFile.length() : 0;
+            final resumeFrom = (existingLen > 0 && expectedSize > 0 && existingLen < expectedSize)
+                ? existingLen
+                : 0;
 
-          onProgress?.call(VeloShareProgress(
-            active: true,
-            label: name,
-            currentFileIndex: i + 1,
-            totalFiles: filesList.length,
-            bytesTransferred: 0,
-            totalBytes: expectedSize,
-          ));
-
-          try {
-            await for (final chunk in fResp) {
-              sink.add(chunk);
-              received += chunk.length;
-              final nowMs = DateTime.now().millisecondsSinceEpoch;
-              if (nowMs - lastEmitMs >= 150) {
-                lastEmitMs = nowMs;
-                final sec = DateTime.now().difference(startedAt).inMilliseconds / 1000.0;
-                final bps = sec > 0.05 ? received / sec : 0.0;
-                final etaSec = bps > 0 && expectedSize > received
-                    ? ((expectedSize - received) / bps).round()
-                    : 0;
-                onProgress?.call(VeloShareProgress(
-                  active: true,
-                  label: name,
-                  currentFileIndex: i + 1,
-                  totalFiles: filesList.length,
-                  bytesTransferred: received,
-                  totalBytes: expectedSize > 0 ? expectedSize : received,
-                  speedText: _formatSpeed(bps),
-                  etaText: etaSec > 0 ? formatDuration(etaSec) : '',
-                ));
-              }
+            final fileUri = baseUri.replace(
+              path: '${baseUri.path}/file/$idx',
+              queryParameters: {'k': key},
+            );
+            final fReq = await client.getUrl(fileUri);
+            fReq.headers.set('X-VeloShare-Key', key);
+            if (resumeFrom > 0) {
+              fReq.headers.set(HttpHeaders.rangeHeader, 'bytes=$resumeFrom-');
             }
-            await sink.flush();
-          } finally {
-            await sink.close();
+            final fResp = await fReq.close().timeout(const Duration(seconds: 15));
+            if (fResp.statusCode != HttpStatus.ok && fResp.statusCode != HttpStatus.partialContent) {
+              throw Exception('Failed to pull $name (HTTP ${fResp.statusCode}).');
+            }
+            final expectedSha = (fResp.headers.value('x-veloshare-sha256') ?? '').trim().toLowerCase();
+            final isResumed = fResp.statusCode == HttpStatus.partialContent && resumeFrom > 0;
+            final sink = partFile.openWrite(mode: isResumed ? FileMode.append : FileMode.write);
+            int received = isResumed ? resumeFrom : 0;
+            int lastEmitMs = 0;
+            final startedAt = DateTime.now();
+
+            onProgress?.call(VeloShareProgress(
+              active: true,
+              label: isResumed ? 'Resuming $name...' : name,
+              currentFileIndex: i + 1,
+              totalFiles: filesList.length,
+              bytesTransferred: received,
+              totalBytes: expectedSize,
+            ));
+
+            try {
+              await for (final chunk in fResp) {
+                sink.add(chunk);
+                received += chunk.length;
+                final nowMs = DateTime.now().millisecondsSinceEpoch;
+                if (nowMs - lastEmitMs >= 150) {
+                  lastEmitMs = nowMs;
+                  final sec = DateTime.now().difference(startedAt).inMilliseconds / 1000.0;
+                  final legBytes = received - (isResumed ? resumeFrom : 0);
+                  final bps = sec > 0.05 ? legBytes / sec : 0.0;
+                  final etaSec = bps > 0 && expectedSize > received
+                      ? ((expectedSize - received) / bps).round()
+                      : 0;
+                  onProgress?.call(VeloShareProgress(
+                    active: true,
+                    label: isResumed ? 'Resuming $name...' : name,
+                    currentFileIndex: i + 1,
+                    totalFiles: filesList.length,
+                    bytesTransferred: received,
+                    totalBytes: expectedSize > 0 ? expectedSize : received,
+                    speedText: _formatSpeed(bps),
+                    etaText: etaSec > 0 ? formatDuration(etaSec) : '',
+                  ));
+                }
+              }
+              await sink.flush();
+            } finally {
+              await sink.close();
+            }
+
+            final savedSize = await partFile.length();
+            if (expectedSize > 0 && savedSize < expectedSize) {
+              throw Exception('Transfer interrupted at $savedSize/$expectedSize bytes — tap Resume to continue.');
+            }
+            final actualSha = await Sha256Hasher.hashFileAsync(partFile.path);
+            if (expectedSha.isNotEmpty &&
+                (actualSha == null || !DesktopBridge.constantTimeEquals(actualSha, expectedSha))) {
+              try {
+                if (await partFile.exists()) await partFile.delete();
+              } catch (_) {}
+              if (attempt == 0) continue; // Auto-recover once cleanly!
+              throw Exception('SHA-256 verification failed for $name — corrupted in transit. Tap Resume to retry.');
+            }
+            final outFile = _uniqueShareOutputFile(outputDir, name);
+            await partFile.rename(outFile.path);
+            finalizedFile = outFile;
+            verifiedSha = actualSha;
           }
 
-          final savedSize = await outFile.length();
-          final sha = await Sha256Hasher.hashFileAsync(outFile.path);
+          final savedSize = await finalizedFile!.length();
           results.add(VeloShareTransferItem(
             id: 'vs_rx_${DateTime.now().millisecondsSinceEpoch}_$i',
             direction: 'received',
             kind: 'file',
-            title: p.basename(outFile.path),
-            filePath: outFile.path,
+            title: p.basename(finalizedFile.path),
+            filePath: finalizedFile.path,
             sizeBytes: savedSize,
-            sha256: sha,
+            sha256: verifiedSha,
             timestamp: DateTime.now(),
           ));
         }
@@ -889,68 +1007,104 @@ class VeloShareClient {
         if (!await file.exists()) continue;
         final name = p.basename(file.path);
         final size = await file.length();
+        final tid = Sha256Hasher.hashBytes(utf8.encode('${_safeShareFileName(name)}:$size')).substring(0, 16);
+        final expectedSha = await Sha256Hasher.hashFileAsync(file.path) ?? '';
 
-        final uploadUri = baseUri.replace(
-          path: '${baseUri.path}/upload',
-          queryParameters: {'k': key, 'name': name, 'size': '$size'},
-        );
-        final req = await client.postUrl(uploadUri);
-        req.bufferOutput = false;
-        req.headers
-          ..set(HttpHeaders.contentTypeHeader, 'application/octet-stream')
-          ..set('X-VeloShare-Key', key)
-          ..set('X-File-Name', Uri.encodeComponent(name));
-        req.contentLength = size;
-
-        final raf = await file.open(mode: FileMode.read);
-        final buf = Uint8List(pushChunkSize);
-        int sent = 0;
-        int lastEmitMs = 0;
-        final startedAt = DateTime.now();
-
-        onProgress?.call(VeloShareProgress(
-          active: true,
-          label: name,
-          currentFileIndex: i + 1,
-          totalFiles: filePaths.length,
-          bytesTransferred: 0,
-          totalBytes: size,
-        ));
-
-        try {
-          while (true) {
-            final read = await raf.readInto(buf);
-            if (read <= 0) break;
-            req.add(read == buf.length
-                ? Uint8List.fromList(buf)
-                : Uint8List.fromList(buf.sublist(0, read)));
-            sent += read;
-            final nowMs = DateTime.now().millisecondsSinceEpoch;
-            if (nowMs - lastEmitMs >= 150) {
-              lastEmitMs = nowMs;
-              final sec = DateTime.now().difference(startedAt).inMilliseconds / 1000.0;
-              final bps = sec > 0.05 ? sent / sec : 0.0;
-              final etaSec = bps > 0 && size > sent ? ((size - sent) / bps).round() : 0;
-              onProgress?.call(VeloShareProgress(
-                active: true,
-                label: name,
-                currentFileIndex: i + 1,
-                totalFiles: filePaths.length,
-                bytesTransferred: sent,
-                totalBytes: size,
-                speedText: _formatSpeed(bps),
-                etaText: etaSec > 0 ? formatDuration(etaSec) : '',
-              ));
+        bool pushed = false;
+        for (int attempt = 0; attempt < 2 && !pushed; attempt++) {
+          int resumeOffset = 0;
+          try {
+            final resumeUri = baseUri.replace(
+              path: '${baseUri.path}/resume',
+              queryParameters: {'k': key, 'tid': tid},
+            );
+            final rReq = await client.getUrl(resumeUri);
+            rReq.headers.set('X-VeloShare-Key', key);
+            final rResp = await rReq.close().timeout(const Duration(seconds: 6));
+            final rBody = await utf8.decoder.bind(rResp).join();
+            if (rResp.statusCode == HttpStatus.ok) {
+              final rJson = jsonDecode(rBody) as Map<String, dynamic>;
+              final off = (rJson['offset'] as num?)?.toInt() ?? 0;
+              if (off > 0 && off < size) resumeOffset = off;
             }
-          }
-        } finally {
-          await raf.close();
-        }
+          } catch (_) {}
 
-        final resp = await req.close().timeout(const Duration(seconds: 30));
-        await resp.drain<void>();
-        if (resp.statusCode < 200 || resp.statusCode >= 300) {
-          throw Exception('Receiver rejected $name (HTTP ${resp.statusCode}).');
+          final remaining = size - resumeOffset;
+          final uploadUri = baseUri.replace(
+            path: '${baseUri.path}/upload',
+            queryParameters: {'k': key, 'name': name, 'size': '$size', 'tid': tid},
+          );
+          final req = await client.postUrl(uploadUri);
+          req.bufferOutput = false;
+          req.headers
+            ..set(HttpHeaders.contentTypeHeader, 'application/octet-stream')
+            ..set('X-VeloShare-Key', key)
+            ..set('X-VeloShare-Offset', '$resumeOffset')
+            ..set('X-VeloShare-Sha256', expectedSha)
+            ..set('X-File-Name', Uri.encodeComponent(name));
+          req.contentLength = remaining;
+
+          final raf = await file.open(mode: FileMode.read);
+          final buf = Uint8List(pushChunkSize);
+          int sent = resumeOffset;
+          int lastEmitMs = 0;
+          final startedAt = DateTime.now();
+
+          onProgress?.call(VeloShareProgress(
+            active: true,
+            label: resumeOffset > 0 ? 'Resuming $name...' : name,
+            currentFileIndex: i + 1,
+            totalFiles: filePaths.length,
+            bytesTransferred: resumeOffset,
+            totalBytes: size,
+          ));
+
+          try {
+            if (resumeOffset > 0) await raf.setPosition(resumeOffset);
+            while (true) {
+              final read = await raf.readInto(buf);
+              if (read <= 0) break;
+              req.add(read == buf.length
+                  ? Uint8List.fromList(buf)
+                  : Uint8List.fromList(buf.sublist(0, read)));
+              sent += read;
+              final nowMs = DateTime.now().millisecondsSinceEpoch;
+              if (nowMs - lastEmitMs >= 150) {
+                lastEmitMs = nowMs;
+                final sec = DateTime.now().difference(startedAt).inMilliseconds / 1000.0;
+                final legBytes = sent - resumeOffset;
+                final bps = sec > 0.05 ? legBytes / sec : 0.0;
+                final etaSec = bps > 0 && size > sent ? ((size - sent) / bps).round() : 0;
+                onProgress?.call(VeloShareProgress(
+                  active: true,
+                  label: resumeOffset > 0 ? 'Resuming $name...' : name,
+                  currentFileIndex: i + 1,
+                  totalFiles: filePaths.length,
+                  bytesTransferred: sent,
+                  totalBytes: size,
+                  speedText: _formatSpeed(bps),
+                  etaText: etaSec > 0 ? formatDuration(etaSec) : '',
+                ));
+              }
+            }
+          } finally {
+            await raf.close();
+          }
+
+          final resp = await req.close().timeout(const Duration(seconds: 30));
+          final respBody = await utf8.decoder.bind(resp).join();
+          if (resp.statusCode >= 200 && resp.statusCode < 300) {
+            pushed = true;
+          } else if (resp.statusCode == HttpStatus.conflict && attempt == 0) {
+            continue; // Corrupted/incomplete — auto-retry cleanly once!
+          } else {
+            String err = 'Receiver rejected $name (HTTP ${resp.statusCode}).';
+            try {
+              final j = jsonDecode(respBody);
+              if (j is Map && j['error'] != null) err = j['error'].toString();
+            } catch (_) {}
+            throw Exception(err);
+          }
         }
 
         results.add(VeloShareTransferItem(
@@ -960,6 +1114,7 @@ class VeloShareClient {
           title: name,
           filePath: file.path,
           sizeBytes: size,
+          sha256: expectedSha.isNotEmpty ? expectedSha : null,
           timestamp: DateTime.now(),
         ));
       }

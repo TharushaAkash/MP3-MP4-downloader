@@ -294,6 +294,16 @@ class DesktopBridge {
         if (!trimmed.startsWith('--') && !trimmed.toLowerCase().startsWith('velograb://')) {
           files.add(trimmed);
         }
+      } else if (!trimmed.startsWith('--') &&
+          !trimmed.toLowerCase().startsWith('http://') &&
+          !trimmed.toLowerCase().startsWith('https://') &&
+          !trimmed.toLowerCase().startsWith('velograb://')) {
+        // Also supports Windows "Send to" or dragging files onto the VeloGrab shortcut
+        try {
+          if (File(trimmed).existsSync()) {
+            files.add(trimmed);
+          }
+        } catch (_) {}
       }
     }
     return files;
@@ -389,33 +399,50 @@ class DesktopBridge {
         '"$exe" "%1"',
         '/f',
       ]);
-      // Also register Windows Explorer right-click context menu: "Send with VeloGrab Share"
-      await Process.run('reg', [
-        'add',
-        r'HKCU\Software\Classes\*\shell\VeloGrabShare',
-        '/ve',
-        '/d',
-        'Send with VeloGrab Share',
-        '/f',
-      ]);
-      await Process.run('reg', [
-        'add',
-        r'HKCU\Software\Classes\*\shell\VeloGrabShare',
-        '/v',
-        'Icon',
-        '/d',
-        '"$exe",0',
-        '/f',
-      ]);
-      await Process.run('reg', [
-        'add',
-        r'HKCU\Software\Classes\*\shell\VeloGrabShare\command',
-        '/ve',
-        '/d',
-        '"$exe" --share "%1"',
-        '/f',
-      ]);
+      await registerWindowsContextMenu();
     } catch (_) {}
+  }
+
+  /// Registers Windows Explorer right-click menu ("Send with VeloGrab Share") AND
+  /// Windows "Send to -> VeloGrab Share" shortcut (supports multi-file selection on Win 10/11).
+  static Future<bool> registerWindowsContextMenu() async {
+    if (!Platform.isWindows) return false;
+    try {
+      final exe = Platform.resolvedExecutable;
+      if (!exe.toLowerCase().endsWith('.exe')) return false;
+      for (final baseKey in [
+        r'HKCU\Software\Classes\*\shell\VeloGrabShare',
+        r'HKCU\Software\Classes\SystemFileAssociations\*\shell\VeloGrabShare',
+      ]) {
+        await Process.run('reg', ['add', baseKey, '/ve', '/d', 'Send with VeloGrab Share', '/f']);
+        await Process.run('reg', ['add', baseKey, '/v', 'Icon', '/d', '"$exe",0', '/f']);
+        await Process.run('reg', ['add', baseKey, '/v', 'MultiSelectModel', '/d', 'Player', '/f']);
+        await Process.run('reg', ['add', '$baseKey\\command', '/ve', '/d', '"$exe" --share "%1"', '/f']);
+      }
+
+      // Create %APPDATA%\Microsoft\Windows\SendTo\VeloGrab Share.lnk for multi-file Send To menu
+      final appData = Platform.environment['APPDATA'] ?? '';
+      if (appData.isNotEmpty) {
+        final lnkPath = '$appData\\Microsoft\\Windows\\SendTo\\VeloGrab Share.lnk';
+        final safeExe = exe.replaceAll("'", "''");
+        final safeLnk = lnkPath.replaceAll("'", "''");
+        await Process.run('powershell', [
+          '-NoProfile',
+          '-NonInteractive',
+          '-Command',
+          "\$ws = New-Object -ComObject WScript.Shell; "
+              "\$s = \$ws.CreateShortcut('$safeLnk'); "
+              "\$s.TargetPath = '$safeExe'; "
+              "\$s.Arguments = '--share'; "
+              "\$s.IconLocation = '$safeExe,0'; "
+              "\$s.Description = 'Send files with VeloGrab Share'; "
+              "\$s.Save()",
+        ]).timeout(const Duration(seconds: 6));
+      }
+      return true;
+    } catch (_) {
+      return false;
+    }
   }
 
   /// Brings the running VeloGrab Windows window to the front when a link arrives from Chrome.

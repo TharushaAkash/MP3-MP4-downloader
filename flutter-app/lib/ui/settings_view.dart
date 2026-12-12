@@ -1,12 +1,14 @@
-import 'dart:io';
+﻿import 'dart:io';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import '../l10n/app_strings.dart';
 import '../services/desktop_bridge.dart';
 import '../services/format_parser.dart';
 import '../state/app_controller.dart';
 import 'app_theme.dart';
 import 'vault_pin_dialog.dart';
+import 'velo_toast.dart';
 
 class SettingsView extends StatelessWidget {
   final AppController controller;
@@ -64,9 +66,9 @@ class SettingsView extends StatelessWidget {
           children: [
             ShaderMask(
               shaderCallback: (bounds) => AppTheme.brandTextGradient.createShader(bounds),
-              child: const Text(
-                'Engine & Settings',
-                style: TextStyle(
+              child: Text(
+                AppStrings.t('settings_title'),
+                style: const TextStyle(
                   fontSize: 26,
                   fontWeight: FontWeight.w900,
                   letterSpacing: -0.6,
@@ -75,11 +77,167 @@ class SettingsView extends StatelessWidget {
               ),
             ),
             const SizedBox(height: 4),
-            const Text(
-              'Customize accent theme, speed limits, download folder & local yt-dlp engine',
+            Text(
+              AppStrings.t('settings_subtitle'),
               style: TextStyle(fontSize: 13, color: AppTheme.textSecondary),
             ),
             const SizedBox(height: 18),
+
+            // Appearance (Dark / Light / System) + Language (EN / SI / TA) Card
+            GlassCard(
+              padding: const EdgeInsets.all(18),
+              radius: 22,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Icon(
+                        AppTheme.isDark ? Icons.dark_mode_rounded : Icons.light_mode_rounded,
+                        size: 19,
+                        color: AppTheme.amber,
+                      ),
+                      const SizedBox(width: 9),
+                      Text(
+                        AppStrings.t('appearance_title'),
+                        style: const TextStyle(fontSize: 15.5, fontWeight: FontWeight.w800),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  SegmentedButton<ThemeMode>(
+                    segments: [
+                      ButtonSegment(
+                        value: ThemeMode.dark,
+                        icon: const Icon(Icons.dark_mode_rounded, size: 16),
+                        label: Text(AppStrings.t('theme_dark')),
+                      ),
+                      ButtonSegment(
+                        value: ThemeMode.light,
+                        icon: const Icon(Icons.light_mode_rounded, size: 16),
+                        label: Text(AppStrings.t('theme_light')),
+                      ),
+                      ButtonSegment(
+                        value: ThemeMode.system,
+                        icon: const Icon(Icons.brightness_auto_rounded, size: 16),
+                        label: Text(AppStrings.t('theme_system')),
+                      ),
+                    ],
+                    selected: {controller.themeMode},
+                    onSelectionChanged: (sel) => controller.setThemeMode(sel.first),
+                  ),
+                  const SizedBox(height: 18),
+                  Row(
+                    children: [
+                      Icon(Icons.translate_rounded, size: 19, color: AppTheme.cyan),
+                      const SizedBox(width: 9),
+                      Text(
+                        AppStrings.t('language_title'),
+                        style: const TextStyle(fontSize: 15.5, fontWeight: FontWeight.w800),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    AppStrings.t('language_subtitle'),
+                    style: TextStyle(fontSize: 12, color: AppTheme.textSecondary),
+                  ),
+                  const SizedBox(height: 11),
+                  Wrap(
+                    spacing: 10,
+                    runSpacing: 8,
+                    children: AppLanguage.values.map((lang) {
+                      final selected = controller.appLanguage == lang;
+                      return ChoiceChip(
+                        avatar: CircleAvatar(
+                          backgroundColor: selected
+                              ? Colors.black.withValues(alpha: 0.18)
+                              : AppTheme.accentPrimary.withValues(alpha: 0.16),
+                          child: Text(
+                            lang.shortLabel,
+                            style: TextStyle(
+                              fontSize: 10,
+                              fontWeight: FontWeight.w900,
+                              color: selected ? Colors.white : AppTheme.accentHighlight,
+                            ),
+                          ),
+                        ),
+                        label: Text(
+                          lang.displayName,
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: selected ? FontWeight.w800 : FontWeight.w600,
+                            color: selected ? Colors.white : AppTheme.textPrimary,
+                          ),
+                        ),
+                        selected: selected,
+                        selectedColor: AppTheme.accentPrimary,
+                        onSelected: (_) {
+                          controller.setLanguage(lang);
+                          VeloToast.success(
+                            context,
+                            lang.displayName,
+                            subtitle: AppStrings.t('language_title'),
+                          );
+                        },
+                      );
+                    }).toList(),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 14),
+
+            // Windows Explorer Right-Click File Share Menu Card (Desktop Windows Only)
+            if (Platform.isWindows) ...[
+              GlassCard(
+                padding: const EdgeInsets.all(18),
+                radius: 22,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Icon(Icons.mouse_rounded, size: 19, color: AppTheme.emerald),
+                        const SizedBox(width: 9),
+                        Text(
+                          AppStrings.t('windows_context_menu'),
+                          style: const TextStyle(fontSize: 15.5, fontWeight: FontWeight.w800),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      AppStrings.t('windows_context_desc'),
+                      style: TextStyle(fontSize: 12, color: AppTheme.textSecondary, height: 1.4),
+                    ),
+                    const SizedBox(height: 12),
+                    FilledButton.icon(
+                      onPressed: () async {
+                        final ok = await DesktopBridge.registerWindowsContextMenu();
+                        if (!context.mounted) return;
+                        if (ok) {
+                          VeloToast.success(
+                            context,
+                            'Windows Right-Click Share Menu Added',
+                            subtitle: 'Right-click any file â†’ "Send with VeloGrab Share" or "Send to â†’ VeloGrab Share"',
+                          );
+                        } else {
+                          VeloToast.error(
+                            context,
+                            'Could not update Windows Right-Click menu',
+                            subtitle: 'Run the installed VeloGrab desktop app to register Explorer actions.',
+                          );
+                        }
+                      },
+                      icon: const Icon(Icons.add_task_rounded, size: 17),
+                      label: Text(AppStrings.t('repair_context_menu')),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 14),
+            ],
 
             // Custom Glass Accent Theme Card
             GlassCard(
@@ -92,14 +250,14 @@ class SettingsView extends StatelessWidget {
                     children: [
                       Icon(Icons.palette_outlined, size: 19, color: AppTheme.accentHighlight),
                       const SizedBox(width: 9),
-                      const Text(
-                        'Glass Accent Theme',
-                        style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w800),
+                      Text(
+                        AppStrings.t('accent_theme'),
+                        style: const TextStyle(fontSize: 15.5, fontWeight: FontWeight.w800),
                       ),
                     ],
                   ),
                   const SizedBox(height: 6),
-                  const Text(
+                  Text(
                     'Personalize VeloGrab ambient glow, buttons & navigation highlights',
                     style: TextStyle(fontSize: 12, color: AppTheme.textSecondary),
                   ),
@@ -118,12 +276,10 @@ class SettingsView extends StatelessWidget {
                           decoration: BoxDecoration(
                             color: selected
                                 ? preset.primary.withValues(alpha: 0.20)
-                                : Colors.white.withValues(alpha: 0.04),
+                                : AppTheme.surfaceLight.withValues(alpha: 0.65),
                             borderRadius: BorderRadius.circular(14),
                             border: Border.all(
-                              color: selected
-                                  ? preset.primary
-                                  : Colors.white.withValues(alpha: 0.10),
+                              color: selected ? preset.primary : AppTheme.subtleBorder,
                               width: selected ? 1.5 : 1,
                             ),
                             boxShadow: selected
@@ -157,7 +313,7 @@ class SettingsView extends StatelessWidget {
                                 style: TextStyle(
                                   fontSize: 12.5,
                                   fontWeight: selected ? FontWeight.w800 : FontWeight.w600,
-                                  color: selected ? Colors.white : AppTheme.textSecondary,
+                                  color: selected ? AppTheme.textPrimary : AppTheme.textSecondary,
                                 ),
                               ),
                             ],
@@ -189,7 +345,7 @@ class SettingsView extends StatelessWidget {
                     ],
                   ),
                   const SizedBox(height: 14),
-                  const Text(
+                  Text(
                     'Simultaneous Downloads',
                     style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: AppTheme.textSecondary),
                   ),
@@ -228,7 +384,7 @@ class SettingsView extends StatelessWidget {
                     }).toList(),
                   ),
                   const SizedBox(height: 16),
-                  const Text(
+                  Text(
                     'Download Speed Limit (per active download)',
                     style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: AppTheme.textSecondary),
                   ),
@@ -271,7 +427,7 @@ class SettingsView extends StatelessWidget {
                     children: [
                       Icon(Icons.album_rounded, size: 20, color: AppTheme.accentHighlight),
                       const SizedBox(width: 11),
-                      const Expanded(
+                      Expanded(
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
@@ -309,7 +465,7 @@ class SettingsView extends StatelessWidget {
                 children: [
                   Row(
                     children: [
-                      const Icon(Icons.data_usage_rounded, size: 19, color: AppTheme.cyan),
+                      Icon(Icons.data_usage_rounded, size: 19, color: AppTheme.cyan),
                       const SizedBox(width: 9),
                       const Expanded(
                         child: Text(
@@ -357,7 +513,7 @@ class SettingsView extends StatelessWidget {
                     ],
                   ),
                   const SizedBox(height: 6),
-                  const Text(
+                  Text(
                     'Tracks how much internet data (MB / GB) VeloGrab has downloaded on this device. Persists even if you clear download history.',
                     style: TextStyle(fontSize: 12, color: AppTheme.textSecondary, height: 1.4),
                   ),
@@ -444,8 +600,8 @@ class SettingsView extends StatelessWidget {
                     ],
                   ),
                   const SizedBox(height: 6),
-                  const Text(
-                    'Hide private downloads from the normal Download Center behind a 4–6 digit PIN with discreet completion notifications. Files still save normally to your chosen folder.',
+                  Text(
+                    'Hide private downloads from the normal Download Center behind a 4â€“6 digit PIN with discreet completion notifications. Files still save normally to your chosen folder.',
                     style: TextStyle(fontSize: 12, color: AppTheme.textSecondary, height: 1.4),
                   ),
                   const SizedBox(height: 14),
@@ -496,7 +652,7 @@ class SettingsView extends StatelessWidget {
                     ],
                   ),
                   Divider(height: 26, color: Colors.white.withValues(alpha: 0.08)),
-                  const Text(
+                  Text(
                     'Auto-Lock Vault (plus Manual Lock anytime)',
                     style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: AppTheme.textSecondary),
                   ),
@@ -546,7 +702,7 @@ class SettingsView extends StatelessWidget {
                       children: [
                         const Icon(Icons.fingerprint_rounded, size: 21, color: Color(0xFFD8B4FE)),
                         const SizedBox(width: 11),
-                        const Expanded(
+                        Expanded(
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
@@ -575,7 +731,7 @@ class SettingsView extends StatelessWidget {
                     children: [
                       const Icon(Icons.auto_awesome_rounded, size: 19, color: Color(0xFFD8B4FE)),
                       const SizedBox(width: 11),
-                      const Expanded(
+                      Expanded(
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
@@ -658,7 +814,7 @@ class SettingsView extends StatelessWidget {
                     ],
                   ),
                   const SizedBox(height: 6),
-                  const Text(
+                  Text(
                     'Unlocks Instagram Reels, Posts & login-walled social videos. Cookies stay 100% locally on your device.',
                     style: TextStyle(fontSize: 12, color: AppTheme.textSecondary, height: 1.4),
                   ),
@@ -728,13 +884,13 @@ class SettingsView extends StatelessWidget {
                                 );
                               }
                             },
-                            icon: const Icon(Icons.logout_rounded, size: 17, color: AppTheme.rose),
+                            icon: Icon(Icons.logout_rounded, size: 17, color: AppTheme.rose),
                             label: const Text('Clear Cookies'),
                           ),
                       ],
                     )
                   else ...[
-                    const Text(
+                    Text(
                       'Read Cookies From Installed Browser',
                       style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: AppTheme.textSecondary),
                     ),
@@ -788,7 +944,7 @@ class SettingsView extends StatelessWidget {
                         if (controller.customCookiesFile.isNotEmpty)
                           OutlinedButton.icon(
                             onPressed: () => controller.setCustomCookiesFile(''),
-                            icon: const Icon(Icons.close_rounded, size: 16, color: AppTheme.rose),
+                            icon: Icon(Icons.close_rounded, size: 16, color: AppTheme.rose),
                             label: const Text('Remove File'),
                           ),
                       ],
@@ -799,7 +955,7 @@ class SettingsView extends StatelessWidget {
                         'Active file: ${controller.customCookiesFile}',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(fontSize: 11.5, fontFamily: 'monospace', color: AppTheme.emerald),
+                        style: TextStyle(fontSize: 11.5, fontFamily: 'monospace', color: AppTheme.emerald),
                       ),
                     ],
                   ],
@@ -815,7 +971,7 @@ class SettingsView extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Row(
+                  Row(
                     children: [
                       Icon(Icons.folder_special_rounded, size: 19, color: AppTheme.cyan),
                       SizedBox(width: 9),
@@ -830,7 +986,7 @@ class SettingsView extends StatelessWidget {
                     width: double.infinity,
                     padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 12),
                     decoration: BoxDecoration(
-                      color: const Color(0xFF060A16).withValues(alpha: 0.9),
+                      color: AppTheme.inputFill.withValues(alpha: 0.9),
                       borderRadius: BorderRadius.circular(13),
                       border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
                     ),
@@ -838,7 +994,7 @@ class SettingsView extends StatelessWidget {
                       controller.effectiveDownloadDir.isEmpty
                           ? 'Default Downloads folder'
                           : controller.effectiveDownloadDir,
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontSize: 12.5,
                         fontFamily: 'monospace',
                         color: AppTheme.textSecondary,
@@ -846,7 +1002,7 @@ class SettingsView extends StatelessWidget {
                     ),
                   ),
                   const SizedBox(height: 8),
-                  const Text(
+                  Text(
                     'Auto-sorted into /Video, /Audio, and /VeloShare subfolders.',
                     style: TextStyle(fontSize: 12, color: AppTheme.textSecondary),
                   ),
@@ -981,7 +1137,7 @@ class SettingsView extends StatelessWidget {
                     const SizedBox(height: 14),
                     Text(
                       controller.installStatusText,
-                      style: const TextStyle(fontSize: 12, color: AppTheme.amber, fontWeight: FontWeight.w600),
+                      style: TextStyle(fontSize: 12, color: AppTheme.amber, fontWeight: FontWeight.w600),
                     ),
                     const SizedBox(height: 7),
                     ClipRRect(
@@ -997,7 +1153,7 @@ class SettingsView extends StatelessWidget {
                     const SizedBox(height: 12),
                     Text(
                       controller.updateMessage!,
-                      style: const TextStyle(fontSize: 12, color: AppTheme.textSecondary),
+                      style: TextStyle(fontSize: 12, color: AppTheme.textSecondary),
                     ),
                   ],
                 ],
@@ -1011,7 +1167,7 @@ class SettingsView extends StatelessWidget {
               radius: 22,
               tintColor: AppTheme.accentPrimary.withValues(alpha: 0.11),
               borderColor: AppTheme.accentPrimary.withValues(alpha: 0.25),
-              child: const Row(
+              child: Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Icon(Icons.share_rounded, size: 22, color: AppTheme.cyan),
@@ -1026,7 +1182,7 @@ class SettingsView extends StatelessWidget {
                         ),
                         SizedBox(height: 4),
                         Text(
-                          'Tap Share in YouTube, Facebook, TikTok, Instagram, or Chrome and select VeloGrab — your link automatically pastes and starts extracting right away.',
+                          'Tap Share in YouTube, Facebook, TikTok, Instagram, or Chrome and select VeloGrab â€” your link automatically pastes and starts extracting right away.',
                           style: TextStyle(fontSize: 12.5, color: AppTheme.textSecondary, height: 1.45),
                         ),
                       ],
@@ -1059,8 +1215,8 @@ class _BridgeSecurityCardState extends State<_BridgeSecurityCard> {
   Widget build(BuildContext context) {
     final token = widget.controller.desktopBridgeToken;
     final masked = token.length > 12
-        ? '${token.substring(0, 6)}••••••••••••••••••••••••${token.substring(token.length - 6)}'
-        : '••••••••••••••••';
+        ? '${token.substring(0, 6)}â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢${token.substring(token.length - 6)}'
+        : 'â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢';
 
     return GlassCard(
       padding: const EdgeInsets.all(18),
@@ -1071,7 +1227,7 @@ class _BridgeSecurityCardState extends State<_BridgeSecurityCard> {
         children: [
           Row(
             children: [
-              const Icon(Icons.extension_rounded, size: 19, color: AppTheme.emerald),
+              Icon(Icons.extension_rounded, size: 19, color: AppTheme.emerald),
               const SizedBox(width: 9),
               const Expanded(
                 child: Text(
@@ -1086,7 +1242,7 @@ class _BridgeSecurityCardState extends State<_BridgeSecurityCard> {
                   borderRadius: BorderRadius.circular(99),
                   border: Border.all(color: AppTheme.emerald.withValues(alpha: 0.40)),
                 ),
-                child: const Text(
+                child: Text(
                   'Token Protected',
                   style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: AppTheme.emerald),
                 ),
@@ -1094,7 +1250,7 @@ class _BridgeSecurityCardState extends State<_BridgeSecurityCard> {
             ],
           ),
           const SizedBox(height: 6),
-          const Text(
+          Text(
             'Localhost bridge (127.0.0.1:47391) enforces strict extension Origin validation, rate limiting, and requires this secret X-VeloGrab-Token.',
             style: TextStyle(fontSize: 12, color: AppTheme.textSecondary, height: 1.4),
           ),
@@ -1112,7 +1268,7 @@ class _BridgeSecurityCardState extends State<_BridgeSecurityCard> {
                 Expanded(
                   child: SelectableText(
                     token.isEmpty ? 'Initializing...' : (_revealed ? token : masked),
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontSize: 12,
                       fontFamily: 'monospace',
                       color: AppTheme.cyan,
@@ -1132,7 +1288,7 @@ class _BridgeSecurityCardState extends State<_BridgeSecurityCard> {
             ),
           ),
           const SizedBox(height: 7),
-          const Text(
+          Text(
             'Official Extension ID: ${DesktopBridge.officialExtensionId}',
             style: TextStyle(fontSize: 11, fontFamily: 'monospace', color: AppTheme.textSecondary),
           ),
@@ -1149,7 +1305,7 @@ class _BridgeSecurityCardState extends State<_BridgeSecurityCard> {
                         ScaffoldMessenger.of(context).showSnackBar(
                           const SnackBar(
                             behavior: SnackBarBehavior.floating,
-                            content: Text('Auth token copied — paste it into the VeloGrab Chrome Extension!'),
+                            content: Text('Auth token copied â€” paste it into the VeloGrab Chrome Extension!'),
                           ),
                         );
                       },
@@ -1250,7 +1406,7 @@ class _UsageMetricTile extends StatelessWidget {
               const SizedBox(width: 6),
               Text(
                 label,
-                style: const TextStyle(
+                style: TextStyle(
                   fontSize: 11,
                   fontWeight: FontWeight.w700,
                   color: AppTheme.textSecondary,
@@ -1301,7 +1457,7 @@ class _StatusRow extends StatelessWidget {
           ),
           child: Text(
             value,
-            style: const TextStyle(fontSize: 12, color: AppTheme.textSecondary, fontWeight: FontWeight.w600),
+            style: TextStyle(fontSize: 12, color: AppTheme.textSecondary, fontWeight: FontWeight.w600),
           ),
         ),
       ],

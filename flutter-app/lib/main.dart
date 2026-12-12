@@ -1,5 +1,6 @@
 import 'dart:io';
 import 'package:flutter/material.dart';
+import 'l10n/app_strings.dart';
 import 'services/desktop_bridge.dart';
 import 'state/app_controller.dart';
 import 'ui/app_theme.dart';
@@ -68,10 +69,19 @@ class _VeloGrabAppState extends State<VeloGrabApp> {
     return ListenableBuilder(
       listenable: _controller,
       builder: (context, _) {
+        final platformBrightness = MediaQuery.platformBrightnessOf(context);
+        final effectiveBrightness = _controller.themeMode == ThemeMode.system
+            ? platformBrightness
+            : (_controller.themeMode == ThemeMode.light ? Brightness.light : Brightness.dark);
+        AppTheme.setBrightness(effectiveBrightness);
+        AppStrings.setLanguage(_controller.appLanguage);
+
         return MaterialApp(
           title: 'VeloGrab — MP3 & MP4 Downloader',
           debugShowCheckedModeBanner: false,
-          theme: AppTheme.darkTheme(_controller.accentPreset),
+          themeMode: _controller.themeMode,
+          theme: AppTheme.lightTheme(_controller.accentPreset),
+          darkTheme: AppTheme.darkTheme(_controller.accentPreset),
           home: SplashScreen(controller: _controller),
         );
       },

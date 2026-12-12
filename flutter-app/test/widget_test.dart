@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'dart:io';
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:media_downloader/l10n/app_strings.dart';
 import 'package:media_downloader/models/media_info.dart';
 import 'package:media_downloader/models/watchlist_item.dart';
 import 'package:media_downloader/services/desktop_bridge.dart';
@@ -761,9 +763,53 @@ Network Destination        Netmask          Gateway       Interface  Metric
 
       expect(received.any((i) => i.kind == 'file' && i.isVerified && i.title == 'preview.png'), isTrue);
       expect(received.any((i) => i.kind == 'clipboard' && i.textContent == 'Radar hello!'), isTrue);
+
+      // 6. Resumable transfer test: seed a partial .part file with first 1000 bytes -> sender resumes remaining bytes & verifies SHA-256!
+      final resumeSrc = File('${srcDir.path}${Platform.pathSeparator}resume_test.bin')
+        ..writeAsBytesSync(List<int>.generate(4096, (i) => (i * 7) % 251));
+      final tid = QuickRadarLanService.computeTransferId('resume_test.bin', 4096);
+      final seededPart = File('${dstDir.path}${Platform.pathSeparator}.veloshare_$tid.part')
+        ..writeAsBytesSync(resumeSrc.readAsBytesSync().sublist(0, 1000));
+      expect(seededPart.lengthSync(), 1000);
+
+      await QuickRadarLanService.sendFilesOverWifi(
+        target: target,
+        localDeviceId: 'vg_sender_phone',
+        senderName: 'Test-Phone',
+        sharedSecret: pairedPc.sharedSecret,
+        pin: '9988',
+        filePaths: [resumeSrc.path],
+      );
+      final resumedItem = received.firstWhere((i) => i.title == 'resume_test.bin');
+      expect(resumedItem.isVerified, isTrue);
+      expect(resumedItem.sizeBytes, 4096);
+      expect(seededPart.existsSync(), isFalse);
     } finally {
       await radar.dispose();
       await tmpDir.delete(recursive: true);
     }
+  });
+
+  test('Multi-language AppStrings (EN/SI/TA) and Light/Dark AppTheme switch cleanly', () {
+    expect(AppStrings.current, AppLanguage.en);
+    expect(AppStrings.t('nav_settings'), 'Settings');
+
+    AppStrings.setLanguage(AppLanguage.si);
+    expect(AppStrings.t('nav_settings'), 'සැකසුම්');
+    expect(AppStrings.t('resume_transfer'), contains('Resume'));
+
+    AppStrings.setLanguage(AppLanguage.ta);
+    expect(AppStrings.t('nav_settings'), 'அமைப்புகள்');
+
+    AppStrings.setLanguage(AppLanguage.en);
+    expect(AppStrings.t('nav_extract'), 'Extract');
+
+    AppTheme.setBrightness(Brightness.dark);
+    final darkBg = AppTheme.bg;
+    final darkText = AppTheme.textPrimary;
+    AppTheme.setBrightness(Brightness.light);
+    expect(AppTheme.bg, isNot(equals(darkBg)));
+    expect(AppTheme.textPrimary, isNot(equals(darkText)));
+    AppTheme.setBrightness(Brightness.dark);
   });
 }

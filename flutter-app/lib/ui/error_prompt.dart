@@ -1,7 +1,9 @@
-import 'package:flutter/material.dart';
+﻿import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import '../l10n/app_strings.dart';
 import '../services/error_formatter.dart';
 import 'app_theme.dart';
+import 'velo_toast.dart';
 
 /// Reusable glassmorphic error card showing a clear user-friendly message by
 /// default with an instant `Simple | Technical` toggle for developers.
@@ -52,7 +54,7 @@ class _DualErrorCardState extends State<DualErrorCard> {
                   color: AppTheme.rose.withValues(alpha: 0.16),
                   borderRadius: BorderRadius.circular(10),
                 ),
-                child: const Icon(Icons.error_outline_rounded, size: 18, color: AppTheme.rose),
+                child: Icon(Icons.error_outline_rounded, size: 18, color: AppTheme.rose),
               ),
               const SizedBox(width: 10),
               Expanded(
@@ -61,7 +63,7 @@ class _DualErrorCardState extends State<DualErrorCard> {
                   children: [
                     Text(
                       formatted.title,
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontSize: 13.5,
                         fontWeight: FontWeight.w800,
                         color: AppTheme.rose,
@@ -70,7 +72,7 @@ class _DualErrorCardState extends State<DualErrorCard> {
                     const SizedBox(height: 2),
                     Text(
                       _showTechnical ? 'Technical Details (Developer View)' : 'Simple Explanation',
-                      style: const TextStyle(fontSize: 10.5, color: AppTheme.textSecondary),
+                      style: TextStyle(fontSize: 10.5, color: AppTheme.textSecondary),
                     ),
                   ],
                 ),
@@ -85,7 +87,7 @@ class _DualErrorCardState extends State<DualErrorCard> {
                   tooltip: 'Dismiss',
                   constraints: const BoxConstraints(),
                   padding: const EdgeInsets.all(4),
-                  icon: const Icon(Icons.close_rounded, size: 17, color: AppTheme.textSecondary),
+                  icon: Icon(Icons.close_rounded, size: 17, color: AppTheme.textSecondary),
                   onPressed: widget.onDismiss,
                 ),
               ],
@@ -95,7 +97,7 @@ class _DualErrorCardState extends State<DualErrorCard> {
           if (!_showTechnical) ...[
             Text(
               formatted.userMessage,
-              style: const TextStyle(fontSize: 12.8, height: 1.45, color: AppTheme.textPrimary),
+              style: TextStyle(fontSize: 12.8, height: 1.45, color: AppTheme.textPrimary),
             ),
             if (formatted.hint != null && formatted.hint!.isNotEmpty) ...[
               const SizedBox(height: 8),
@@ -110,12 +112,12 @@ class _DualErrorCardState extends State<DualErrorCard> {
                 child: Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Icon(Icons.tips_and_updates_rounded, size: 14, color: AppTheme.amber),
+                    Icon(Icons.tips_and_updates_rounded, size: 14, color: AppTheme.amber),
                     const SizedBox(width: 7),
                     Expanded(
                       child: Text(
                         formatted.hint!,
-                        style: const TextStyle(fontSize: 11.8, height: 1.35, color: AppTheme.textSecondary),
+                        style: TextStyle(fontSize: 11.8, height: 1.35, color: AppTheme.textSecondary),
                       ),
                     ),
                   ],
@@ -127,7 +129,7 @@ class _DualErrorCardState extends State<DualErrorCard> {
               width: double.infinity,
               padding: const EdgeInsets.all(10),
               decoration: BoxDecoration(
-                color: const Color(0xFF060A16).withValues(alpha: 0.92),
+                color: AppTheme.inputFill.withValues(alpha: 0.92),
                 borderRadius: BorderRadius.circular(11),
                 border: Border.all(color: AppTheme.rose.withValues(alpha: 0.25)),
               ),
@@ -157,15 +159,10 @@ class _DualErrorCardState extends State<DualErrorCard> {
                 ),
                 onPressed: () {
                   Clipboard.setData(ClipboardData(text: formatted.technicalMessage));
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(
-                      content: Text('Technical error copied to clipboard'),
-                      behavior: SnackBarBehavior.floating,
-                    ),
-                  );
+                  VeloToast.info(context, AppStrings.t('error_copy'), subtitle: 'Copied technical log to clipboard');
                 },
                 icon: const Icon(Icons.copy_rounded, size: 14),
-                label: const Text('Copy Error', style: TextStyle(fontSize: 12)),
+                label: Text(AppStrings.t('error_copy'), style: const TextStyle(fontSize: 12)),
               ),
             ],
           ),
@@ -214,13 +211,13 @@ Future<void> showDualErrorDialog(
                         color: AppTheme.rose.withValues(alpha: 0.16),
                         borderRadius: BorderRadius.circular(12),
                       ),
-                      child: const Icon(Icons.warning_amber_rounded, size: 22, color: AppTheme.rose),
+                      child: Icon(Icons.warning_amber_rounded, size: 22, color: AppTheme.rose),
                     ),
                     const SizedBox(width: 12),
                     Expanded(
                       child: Text(
                         formatted.title,
-                        style: const TextStyle(
+                        style: TextStyle(
                           fontSize: 16,
                           fontWeight: FontWeight.w800,
                           color: AppTheme.textPrimary,
@@ -232,7 +229,7 @@ Future<void> showDualErrorDialog(
                 const SizedBox(height: 14),
                 Row(
                   children: [
-                    const Text(
+                    Text(
                       'Error View:',
                       style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: AppTheme.textSecondary),
                     ),
@@ -252,7 +249,7 @@ Future<void> showDualErrorDialog(
                             children: [
                               Text(
                                 formatted.userMessage,
-                                style: const TextStyle(fontSize: 13.5, height: 1.5, color: AppTheme.textPrimary),
+                                style: TextStyle(fontSize: 13.5, height: 1.5, color: AppTheme.textPrimary),
                               ),
                               if (formatted.hint != null && formatted.hint!.isNotEmpty) ...[
                                 const SizedBox(height: 12),
@@ -267,12 +264,12 @@ Future<void> showDualErrorDialog(
                                   child: Row(
                                     crossAxisAlignment: CrossAxisAlignment.start,
                                     children: [
-                                      const Icon(Icons.tips_and_updates_rounded, size: 16, color: AppTheme.amber),
+                                      Icon(Icons.tips_and_updates_rounded, size: 16, color: AppTheme.amber),
                                       const SizedBox(width: 8),
                                       Expanded(
                                         child: Text(
                                           formatted.hint!,
-                                          style: const TextStyle(
+                                          style: TextStyle(
                                             fontSize: 12.2,
                                             height: 1.4,
                                             color: AppTheme.textSecondary,
@@ -289,7 +286,7 @@ Future<void> showDualErrorDialog(
                             width: double.infinity,
                             padding: const EdgeInsets.all(12),
                             decoration: BoxDecoration(
-                              color: const Color(0xFF060A16).withValues(alpha: 0.94),
+                              color: AppTheme.inputFill.withValues(alpha: 0.94),
                               borderRadius: BorderRadius.circular(13),
                               border: Border.all(color: AppTheme.rose.withValues(alpha: 0.28)),
                             ),
@@ -352,15 +349,15 @@ class _ErrorModeToggle extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.all(2),
       decoration: BoxDecoration(
-        color: const Color(0xFF070C1B),
+        color: AppTheme.inputFill,
         borderRadius: BorderRadius.circular(10),
         border: Border.all(color: Colors.white.withValues(alpha: 0.1)),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          _pill('Simple', !showTechnical, () => onChanged(false)),
-          _pill('Technical', showTechnical, () => onChanged(true)),
+          _pill(AppStrings.t('error_simple'), !showTechnical, () => onChanged(false)),
+          _pill(AppStrings.t('error_technical'), showTechnical, () => onChanged(true)),
         ],
       ),
     );

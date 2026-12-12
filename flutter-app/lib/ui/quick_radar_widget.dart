@@ -1,4 +1,4 @@
-import 'dart:io';
+﻿import 'dart:io';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -174,8 +174,8 @@ Future<void> showVeloShareFilePreviewDialog(
                         ),
                         const SizedBox(height: 2),
                         Text(
-                          '${formatFileSize(item.sizeBytes)} • ${p.extension(fp).replaceFirst('.', '').toUpperCase().isEmpty ? 'FILE' : p.extension(fp).replaceFirst('.', '').toUpperCase()}',
-                          style: const TextStyle(fontSize: 11.5, color: AppTheme.textSecondary),
+                          '${formatFileSize(item.sizeBytes)} â€¢ ${p.extension(fp).replaceFirst('.', '').toUpperCase().isEmpty ? 'FILE' : p.extension(fp).replaceFirst('.', '').toUpperCase()}',
+                          style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondary),
                         ),
                       ],
                     ),
@@ -188,7 +188,7 @@ Future<void> showVeloShareFilePreviewDialog(
                         borderRadius: BorderRadius.circular(10),
                         border: Border.all(color: AppTheme.emerald.withValues(alpha: 0.4)),
                       ),
-                      child: const Row(
+                      child: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
                           Icon(Icons.verified_user_rounded, size: 13, color: AppTheme.emerald),
@@ -203,7 +203,7 @@ Future<void> showVeloShareFilePreviewDialog(
                   const SizedBox(width: 4),
                   IconButton(
                     onPressed: () => Navigator.of(ctx).pop(),
-                    icon: const Icon(Icons.close_rounded, color: AppTheme.textSecondary),
+                    icon: Icon(Icons.close_rounded, color: AppTheme.textSecondary),
                   ),
                 ],
               ),
@@ -216,7 +216,7 @@ Future<void> showVeloShareFilePreviewDialog(
                         borderRadius: BorderRadius.circular(16),
                         child: Container(
                           width: double.infinity,
-                          color: const Color(0xFF060A16),
+                          color: AppTheme.inputFill,
                           child: InteractiveViewer(
                             minScale: 0.5,
                             maxScale: 4.5,
@@ -232,14 +232,14 @@ Future<void> showVeloShareFilePreviewDialog(
                             width: double.infinity,
                             padding: const EdgeInsets.all(12),
                             decoration: BoxDecoration(
-                              color: const Color(0xFF060A16),
+                              color: AppTheme.inputFill,
                               borderRadius: BorderRadius.circular(14),
                               border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
                             ),
                             child: SingleChildScrollView(
                               child: SelectableText(
                                 textSnippet,
-                                style: const TextStyle(
+                                style: TextStyle(
                                   fontSize: 12,
                                   fontFamily: 'monospace',
                                   height: 1.45,
@@ -252,7 +252,7 @@ Future<void> showVeloShareFilePreviewDialog(
                             width: double.infinity,
                             padding: const EdgeInsets.all(22),
                             decoration: BoxDecoration(
-                              color: const Color(0xFF060A16).withValues(alpha: 0.85),
+                              color: AppTheme.inputFill.withValues(alpha: 0.85),
                               borderRadius: BorderRadius.circular(16),
                               border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
                             ),
@@ -266,7 +266,7 @@ Future<void> showVeloShareFilePreviewDialog(
                                       ? 'Ready to open with your default media or file viewer.'
                                       : 'This file was moved or deleted from disk.',
                                   textAlign: TextAlign.center,
-                                  style: const TextStyle(fontSize: 12.8, color: AppTheme.textSecondary),
+                                  style: TextStyle(fontSize: 12.8, color: AppTheme.textSecondary),
                                 ),
                               ],
                             ),
@@ -289,7 +289,7 @@ Future<void> showVeloShareFilePreviewDialog(
                         'Saved to: $fp',
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(fontSize: 11, fontFamily: 'monospace', color: AppTheme.textSecondary),
+                        style: TextStyle(fontSize: 11, fontFamily: 'monospace', color: AppTheme.textSecondary),
                       ),
                       if (item.isVerified) ...[
                         const SizedBox(height: 4),
@@ -297,7 +297,7 @@ Future<void> showVeloShareFilePreviewDialog(
                           'SHA-256: ${item.sha256}',
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(fontSize: 10.5, fontFamily: 'monospace', color: AppTheme.emerald),
+                          style: TextStyle(fontSize: 10.5, fontFamily: 'monospace', color: AppTheme.emerald),
                         ),
                       ],
                     ],
@@ -411,7 +411,7 @@ Future<bool> showIncomingQuickOfferDialog(
                         ),
                         Text(
                           '${offer.senderName} wants to share with you',
-                          style: const TextStyle(fontSize: 12, color: AppTheme.textSecondary),
+                          style: TextStyle(fontSize: 12, color: AppTheme.textSecondary),
                         ),
                       ],
                     ),
@@ -450,7 +450,7 @@ Future<bool> showIncomingQuickOfferDialog(
                     ),
                     child: Text(
                       'PIN: ${offer.pin}',
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontSize: 12,
                         fontWeight: FontWeight.w900,
                         fontFamily: 'monospace',
@@ -465,7 +465,7 @@ Future<bool> showIncomingQuickOfferDialog(
                 width: double.infinity,
                 padding: const EdgeInsets.all(12),
                 decoration: BoxDecoration(
-                  color: const Color(0xFF060A16).withValues(alpha: 0.9),
+                  color: AppTheme.inputFill.withValues(alpha: 0.9),
                   borderRadius: BorderRadius.circular(14),
                   border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
                 ),
@@ -473,7 +473,7 @@ Future<bool> showIncomingQuickOfferDialog(
                     ? Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          const Text(
+                          Text(
                             'Clipboard Text',
                             style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800, color: AppTheme.emerald),
                           ),
@@ -482,7 +482,7 @@ Future<bool> showIncomingQuickOfferDialog(
                             offer.clipboardPreview ?? '(Text snippet)',
                             maxLines: 3,
                             overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(fontSize: 12.5, color: AppTheme.textPrimary),
+                            style: TextStyle(fontSize: 12.5, color: AppTheme.textPrimary),
                           ),
                         ],
                       )
@@ -490,7 +490,7 @@ Future<bool> showIncomingQuickOfferDialog(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            '${offer.fileNames.length} file${offer.fileNames.length == 1 ? '' : 's'} • ${formatFileSize(offer.totalBytes)}',
+                            '${offer.fileNames.length} file${offer.fileNames.length == 1 ? '' : 's'} â€¢ ${formatFileSize(offer.totalBytes)}',
                             style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800),
                           ),
                           const SizedBox(height: 6),
@@ -506,7 +506,7 @@ Future<bool> showIncomingQuickOfferDialog(
                                           fn,
                                           maxLines: 1,
                                           overflow: TextOverflow.ellipsis,
-                                          style: const TextStyle(fontSize: 12, color: AppTheme.textSecondary),
+                                          style: TextStyle(fontSize: 12, color: AppTheme.textSecondary),
                                         ),
                                       ),
                                     ],
@@ -516,7 +516,7 @@ Future<bool> showIncomingQuickOfferDialog(
                           if (offer.fileNames.length > 4)
                             Text(
                               '+ ${offer.fileNames.length - 4} more file(s)',
-                              style: const TextStyle(fontSize: 11, color: AppTheme.textSecondary),
+                              style: TextStyle(fontSize: 11, color: AppTheme.textSecondary),
                             ),
                         ],
                       ),
@@ -655,7 +655,7 @@ class _AnimatedQuickRadarState extends State<AnimatedQuickRadar>
                     height: 56,
                     decoration: BoxDecoration(
                       shape: BoxShape.circle,
-                      gradient: const LinearGradient(
+                      gradient: LinearGradient(
                         colors: [AppTheme.cyan, AppTheme.emerald],
                         begin: Alignment.topLeft,
                         end: Alignment.bottomRight,
@@ -933,7 +933,7 @@ Future<String?> showReceiverPinEntryDialog(
                           ),
                           Text(
                             '$requesterName wants to pair with VeloGrab',
-                            style: const TextStyle(fontSize: 12, color: AppTheme.textSecondary),
+                            style: TextStyle(fontSize: 12, color: AppTheme.textSecondary),
                           ),
                         ],
                       ),
@@ -943,7 +943,7 @@ Future<String?> showReceiverPinEntryDialog(
                 const SizedBox(height: 14),
                 Text(
                   'Enter the 6-digit PIN shown on $requesterName to establish a trusted Quick Radar connection:',
-                  style: const TextStyle(fontSize: 12.5, height: 1.4, color: AppTheme.textPrimary),
+                  style: TextStyle(fontSize: 12.5, height: 1.4, color: AppTheme.textPrimary),
                 ),
                 const SizedBox(height: 12),
                 TextField(
@@ -964,7 +964,7 @@ Future<String?> showReceiverPinEntryDialog(
                     hintText: '000000',
                     errorText: errorText,
                     filled: true,
-                    fillColor: const Color(0xFF060A16).withValues(alpha: 0.92),
+                    fillColor: AppTheme.inputFill.withValues(alpha: 0.92),
                     border: OutlineInputBorder(
                       borderRadius: BorderRadius.circular(14),
                       borderSide: BorderSide(color: accent.withValues(alpha: 0.4)),
@@ -997,7 +997,7 @@ Future<String?> showReceiverPinEntryDialog(
                             return;
                           }
                           if (!verifyPin(entered)) {
-                            setState(() => errorText = 'Incorrect PIN — check the other device');
+                            setState(() => errorText = 'Incorrect PIN â€” check the other device');
                             return;
                           }
                           Navigator.of(ctx).pop(entered);
@@ -1041,7 +1041,7 @@ Widget buildSenderPinWaitingDialog({
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            const Icon(Icons.phonelink_lock_rounded, size: 36, color: AppTheme.cyan),
+            Icon(Icons.phonelink_lock_rounded, size: 36, color: AppTheme.cyan),
             const SizedBox(height: 10),
             Text(
               'Pairing with $targetName',
@@ -1052,21 +1052,21 @@ Widget buildSenderPinWaitingDialog({
             Text(
               'Enter this 6-digit PIN on $targetName (${isFast ? "Fast Wi-Fi" : "Bluetooth"}) to connect:',
               textAlign: TextAlign.center,
-              style: const TextStyle(fontSize: 12.5, color: AppTheme.textSecondary, height: 1.4),
+              style: TextStyle(fontSize: 12.5, color: AppTheme.textSecondary, height: 1.4),
             ),
             const SizedBox(height: 16),
             Container(
               width: double.infinity,
               padding: const EdgeInsets.symmetric(vertical: 16),
               decoration: BoxDecoration(
-                color: const Color(0xFF060A16).withValues(alpha: 0.94),
+                color: AppTheme.inputFill.withValues(alpha: 0.94),
                 borderRadius: BorderRadius.circular(16),
                 border: Border.all(color: AppTheme.emerald.withValues(alpha: 0.45)),
               ),
               child: Text(
                 formattedPin,
                 textAlign: TextAlign.center,
-                style: const TextStyle(
+                style: TextStyle(
                   fontSize: 32,
                   fontWeight: FontWeight.w900,
                   letterSpacing: 6,
@@ -1076,7 +1076,7 @@ Widget buildSenderPinWaitingDialog({
               ),
             ),
             const SizedBox(height: 14),
-            const Row(
+            Row(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
                 SizedBox(
@@ -1141,9 +1141,9 @@ Future<RadarDevice?> showPairNewDeviceDialog(
               children: [
                 Row(
                   children: [
-                    const Icon(Icons.add_link_rounded, size: 22, color: AppTheme.cyan),
+                    Icon(Icons.add_link_rounded, size: 22, color: AppTheme.cyan),
                     const SizedBox(width: 9),
-                    const Expanded(
+                    Expanded(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
@@ -1152,7 +1152,7 @@ Future<RadarDevice?> showPairNewDeviceDialog(
                             style: TextStyle(fontSize: 16, fontWeight: FontWeight.w900),
                           ),
                           Text(
-                            'Keep VeloShare → Receive → Quick Radar ON on the other device',
+                            'Keep VeloShare â†’ Receive â†’ Quick Radar ON on the other device',
                             style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondary),
                           ),
                         ],
@@ -1160,7 +1160,7 @@ Future<RadarDevice?> showPairNewDeviceDialog(
                     ),
                     IconButton(
                       onPressed: () => Navigator.of(ctx).pop(null),
-                      icon: const Icon(Icons.close_rounded, color: AppTheme.textSecondary),
+                      icon: Icon(Icons.close_rounded, color: AppTheme.textSecondary),
                     ),
                   ],
                 ),
@@ -1172,7 +1172,7 @@ Future<RadarDevice?> showPairNewDeviceDialog(
                       children: [
                         Row(
                           children: [
-                            const Expanded(
+                            Expanded(
                               child: Text(
                                 'FAST WI-FI / HOTSPOT (LIVE SCAN)',
                                 style: TextStyle(
@@ -1204,11 +1204,11 @@ Future<RadarDevice?> showPairNewDeviceDialog(
                                 width: double.infinity,
                                 padding: const EdgeInsets.all(13),
                                 decoration: BoxDecoration(
-                                  color: const Color(0xFF060A16).withValues(alpha: 0.8),
+                                  color: AppTheme.inputFill.withValues(alpha: 0.8),
                                   borderRadius: BorderRadius.circular(13),
                                   border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
                                 ),
-                                child: const Row(
+                                child: Row(
                                   children: [
                                     SizedBox(
                                       width: 16,
@@ -1250,7 +1250,7 @@ Future<RadarDevice?> showPairNewDeviceDialog(
                                   hintText: 'Or enter device IP (e.g. 10.211.178.68)',
                                   errorText: ipErr,
                                   filled: true,
-                                  fillColor: const Color(0xFF060A16).withValues(alpha: 0.9),
+                                  fillColor: AppTheme.inputFill.withValues(alpha: 0.9),
                                   border: OutlineInputBorder(
                                     borderRadius: BorderRadius.circular(12),
                                     borderSide: BorderSide(color: Colors.white.withValues(alpha: 0.1)),
@@ -1352,14 +1352,14 @@ Future<RadarDevice?> showPairNewDeviceDialog(
                         ),
                         const SizedBox(height: 6),
                         if (btErr != null)
-                          Text(btErr!, style: const TextStyle(fontSize: 12, color: AppTheme.rose))
+                          Text(btErr!, style: TextStyle(fontSize: 12, color: AppTheme.rose))
                         else if (!btLoaded)
-                          const Text(
+                          Text(
                             'Only needed if your PC and phone cannot share Wi-Fi or Hotspot. Pair your phone once in Windows/Android Bluetooth settings, then tap "Scan Bluetooth".',
                             style: TextStyle(fontSize: 12, color: AppTheme.textSecondary, height: 1.4),
                           )
                         else if (btCandidates.isEmpty)
-                          const Text(
+                          Text(
                             'No OS-paired phones/PCs found in Bluetooth settings.',
                             style: TextStyle(fontSize: 12, color: AppTheme.textSecondary),
                           )
@@ -1392,7 +1392,7 @@ Widget _pairCandidateTile({
     margin: const EdgeInsets.only(bottom: 8),
     padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
     decoration: BoxDecoration(
-      color: const Color(0xFF060B18).withValues(alpha: 0.9),
+      color: AppTheme.tileBg.withValues(alpha: 0.9),
       borderRadius: BorderRadius.circular(14),
       border: Border.all(color: accent.withValues(alpha: 0.38)),
     ),
@@ -1415,7 +1415,7 @@ Widget _pairCandidateTile({
                 style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w800),
               ),
               Text(
-                dev.isFastWifi ? 'Fast Wi-Fi • ${dev.ip}' : 'Bluetooth • ${dev.btAddress}',
+                dev.isFastWifi ? 'Fast Wi-Fi â€¢ ${dev.ip}' : 'Bluetooth â€¢ ${dev.btAddress}',
                 style: TextStyle(fontSize: 11.2, color: accent),
               ),
             ],

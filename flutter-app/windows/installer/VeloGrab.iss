@@ -42,6 +42,7 @@ Source: "..\..\build\windows\x64\runner\Release\*"; DestDir: "{app}"; Flags: ign
 Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"
 Name: "{group}\{cm:UninstallProgram,{#MyAppName}}"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: desktopicon
+Name: "{usersendto}\VeloGrab Share"; Filename: "{app}\{#MyAppExeName}"; Parameters: "--share"; Comment: "Send files with VeloGrab Share"
 
 [Registry]
 Root: HKCU; Subkey: "Software\Classes\velograb"; ValueType: string; ValueName: ""; ValueData: "URL:VeloGrab Protocol"; Flags: uninsdeletekey
@@ -50,7 +51,12 @@ Root: HKCU; Subkey: "Software\Classes\velograb\DefaultIcon"; ValueType: string; 
 Root: HKCU; Subkey: "Software\Classes\velograb\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\{#MyAppExeName}"" ""%1"""
 Root: HKCU; Subkey: "Software\Classes\*\shell\VeloGrabShare"; ValueType: string; ValueName: ""; ValueData: "Send with VeloGrab Share"; Flags: uninsdeletekey
 Root: HKCU; Subkey: "Software\Classes\*\shell\VeloGrabShare"; ValueType: string; ValueName: "Icon"; ValueData: """{app}\{#MyAppExeName}"",0"
+Root: HKCU; Subkey: "Software\Classes\*\shell\VeloGrabShare"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
 Root: HKCU; Subkey: "Software\Classes\*\shell\VeloGrabShare\command"; ValueType: string; ValueName: ""; ValueData: """{app}\{#MyAppExeName}"" --share ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\*\shell\VeloGrabShare"; ValueType: string; ValueName: ""; ValueData: "Send with VeloGrab Share"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\*\shell\VeloGrabShare"; ValueType: string; ValueName: "Icon"; ValueData: """{app}\{#MyAppExeName}"",0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\*\shell\VeloGrabShare"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\*\shell\VeloGrabShare\command"; ValueType: string; ValueName: ""; ValueData: """{app}\{#MyAppExeName}"" --share ""%1"""
 
 [Run]
 Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(MyAppName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent

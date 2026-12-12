@@ -1,8 +1,9 @@
-import 'dart:io';
+﻿import 'dart:io';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
+import '../l10n/app_strings.dart';
 import '../models/media_info.dart';
 import '../services/error_formatter.dart';
 import '../services/format_parser.dart';
@@ -166,7 +167,7 @@ class _DownloadsViewState extends State<DownloadsView> {
                                     : AppTheme.brandTextGradient)
                                 .createShader(bounds),
                             child: Text(
-                              inVault ? 'Private Vault' : 'Download Center',
+                              inVault ? AppStrings.t('private_vault') : AppStrings.t('downloads_title'),
                               style: const TextStyle(
                                 fontSize: 26,
                                 fontWeight: FontWeight.w900,
@@ -180,9 +181,9 @@ class _DownloadsViewState extends State<DownloadsView> {
                       const SizedBox(height: 3),
                       Text(
                         inVault
-                            ? 'PIN-protected downloads • Hidden from normal Download Center'
-                            : 'Manage active, paused, completed & cancelled downloads',
-                        style: const TextStyle(fontSize: 13, color: AppTheme.textSecondary),
+                            ? 'PIN-protected downloads â€¢ Hidden from normal Download Center'
+                            : AppStrings.t('downloads_subtitle'),
+                        style: TextStyle(fontSize: 13, color: AppTheme.textSecondary),
                       ),
                     ],
                   ),
@@ -200,7 +201,7 @@ class _DownloadsViewState extends State<DownloadsView> {
                             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
                           ),
                           icon: const Icon(Icons.arrow_back_rounded, size: 17),
-                          label: const Text('Normal', style: TextStyle(fontWeight: FontWeight.w700)),
+                          label: Text(AppStrings.t('normal_downloads'), style: const TextStyle(fontWeight: FontWeight.w700)),
                         ),
                         FilledButton.icon(
                           onPressed: _lockAndExitVault,
@@ -210,13 +211,13 @@ class _DownloadsViewState extends State<DownloadsView> {
                             padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 10),
                           ),
                           icon: const Icon(Icons.lock_rounded, size: 16),
-                          label: const Text('Lock Vault', style: TextStyle(fontWeight: FontWeight.w800)),
+                          label: Text(AppStrings.t('lock_vault'), style: const TextStyle(fontWeight: FontWeight.w800)),
                         ),
                       ] else ...[
                         OutlinedButton.icon(
                           onPressed: _openVault,
                           style: OutlinedButton.styleFrom(
-                            foregroundColor: const Color(0xFFD8B4FE),
+                            foregroundColor: AppTheme.isDark ? const Color(0xFFD8B4FE) : vaultAccent,
                             side: BorderSide(color: vaultAccent.withValues(alpha: 0.45)),
                             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
                           ),
@@ -227,7 +228,7 @@ class _DownloadsViewState extends State<DownloadsView> {
                             size: 16,
                             color: vaultAccent,
                           ),
-                          label: const Text('Vault', style: TextStyle(fontWeight: FontWeight.w800)),
+                          label: Text(AppStrings.t('private_vault'), style: const TextStyle(fontWeight: FontWeight.w800)),
                         ),
                         if (!Platform.isAndroid)
                           OutlinedButton.icon(
@@ -453,7 +454,7 @@ class _DownloadsViewState extends State<DownloadsView> {
                                         : 'Paste a video or YouTube playlist link on Home\nto start downloading in HD or MP3.')
                                     : 'Switch to another filter tab to view your other downloads.',
                                 textAlign: TextAlign.center,
-                                style: const TextStyle(fontSize: 13, color: AppTheme.textSecondary, height: 1.45),
+                                style: TextStyle(fontSize: 13, color: AppTheme.textSecondary, height: 1.45),
                               ),
                             ],
                           ),
@@ -545,7 +546,7 @@ class _DownloadTaskCard extends StatelessWidget {
     if (task.status == DownloadStatus.completed) {
       if (task.fileSize > 0) parts.add(formatFileSize(task.fileSize));
       parts.add('Completed');
-      return parts.join(' • ');
+      return parts.join(' â€¢ ');
     }
     if (task.status == DownloadStatus.paused) {
       if (task.downloadedText.isNotEmpty && task.totalSizeText.isNotEmpty) {
@@ -553,8 +554,8 @@ class _DownloadTaskCard extends StatelessWidget {
       } else if (task.totalSizeText.isNotEmpty) {
         parts.add(task.totalSizeText);
       }
-      parts.add('Paused — tap Resume to continue');
-      return parts.join(' • ');
+      parts.add('Paused â€” tap Resume to continue');
+      return parts.join(' â€¢ ');
     }
     if (task.status == DownloadStatus.cancelled) {
       return 'Download cancelled';
@@ -562,7 +563,7 @@ class _DownloadTaskCard extends StatelessWidget {
     if (task.status == DownloadStatus.failed) {
       if (task.error?.isNotEmpty == true) {
         final friendly = AppErrorFormatter.format(task.error!, contextHint: 'Download');
-        return '${friendly.title} — ${friendly.userMessage}';
+        return '${friendly.title} â€” ${friendly.userMessage}';
       }
       return 'Download failed';
     }
@@ -578,7 +579,7 @@ class _DownloadTaskCard extends StatelessWidget {
         final rem = diff.inHours > 0
             ? '${diff.inHours}h ${diff.inMinutes % 60}m'
             : '${diff.inMinutes.clamp(1, 59)}m';
-        return 'Scheduled for ${isToday ? 'Today' : 'Tomorrow'} $hour12:$minStr $ampm • starts in $rem';
+        return 'Scheduled for ${isToday ? 'Today' : 'Tomorrow'} $hour12:$minStr $ampm â€¢ starts in $rem';
       }
       return 'Waiting in download queue...';
     }
@@ -594,7 +595,7 @@ class _DownloadTaskCard extends StatelessWidget {
     }
     if (task.speed.isNotEmpty) parts.add(task.speed);
     if (task.eta.isNotEmpty) parts.add('${task.eta} remaining');
-    return parts.isNotEmpty ? parts.join(' • ') : task.statusLine;
+    return parts.isNotEmpty ? parts.join(' â€¢ ') : task.statusLine;
   }
 
   @override
@@ -642,13 +643,13 @@ class _DownloadTaskCard extends StatelessWidget {
                           fit: BoxFit.cover,
                           errorBuilder: (_, _, _) => Container(
                             color: AppTheme.surfaceLight,
-                            child: const Icon(Icons.movie_outlined, color: AppTheme.textSecondary),
+                            child: Icon(Icons.movie_outlined, color: AppTheme.textSecondary),
                           ),
                         )
                       else
                         Container(
                           color: AppTheme.surfaceLight,
-                          child: const Icon(Icons.movie_outlined, color: AppTheme.textSecondary),
+                          child: Icon(Icons.movie_outlined, color: AppTheme.textSecondary),
                         ),
                       if (task.durationString.isNotEmpty)
                         Positioned(
@@ -714,14 +715,14 @@ class _DownloadTaskCard extends StatelessWidget {
                     const SizedBox(height: 5),
                     Row(
                       children: [
-                        const Icon(Icons.language_rounded, size: 13, color: AppTheme.textSecondary),
+                        Icon(Icons.language_rounded, size: 13, color: AppTheme.textSecondary),
                         const SizedBox(width: 5),
                         Flexible(
                           child: Text(
                             hostLabel,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(fontSize: 12, color: AppTheme.textSecondary),
+                            style: TextStyle(fontSize: 12, color: AppTheme.textSecondary),
                           ),
                         ),
                         const SizedBox(width: 4),
@@ -737,7 +738,7 @@ class _DownloadTaskCard extends StatelessWidget {
                             );
                           },
                           borderRadius: BorderRadius.circular(6),
-                          child: const Padding(
+                          child: Padding(
                             padding: EdgeInsets.all(3),
                             child: Icon(Icons.copy_rounded, size: 13, color: AppTheme.textSecondary),
                           ),
@@ -771,7 +772,7 @@ class _DownloadTaskCard extends StatelessWidget {
                                 borderRadius: BorderRadius.circular(8),
                                 border: Border.all(color: AppTheme.emerald.withValues(alpha: 0.42)),
                               ),
-                              child: const Row(
+                              child: Row(
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
                                   Icon(Icons.verified_rounded, size: 12.5, color: AppTheme.emerald),
@@ -818,9 +819,9 @@ class _DownloadTaskCard extends StatelessWidget {
                             child: Container(
                               decoration: BoxDecoration(
                                 gradient: task.status == DownloadStatus.downloading
-                                    ? const LinearGradient(colors: [AppTheme.primary, AppTheme.cyan])
+                                    ? LinearGradient(colors: [AppTheme.primary, AppTheme.cyan])
                                     : task.status == DownloadStatus.completed
-                                        ? const LinearGradient(colors: [AppTheme.cyan, AppTheme.emerald])
+                                        ? LinearGradient(colors: [AppTheme.cyan, AppTheme.emerald])
                                         : null,
                                 color: (task.status == DownloadStatus.downloading ||
                                         task.status == DownloadStatus.completed)
@@ -1060,10 +1061,10 @@ Future<void> _showSha256Dialog(
                           borderRadius: BorderRadius.circular(11),
                           border: Border.all(color: AppTheme.emerald.withValues(alpha: 0.45)),
                         ),
-                        child: const Icon(Icons.verified_rounded, size: 20, color: AppTheme.emerald),
+                        child: Icon(Icons.verified_rounded, size: 20, color: AppTheme.emerald),
                       ),
                       const SizedBox(width: 11),
-                      const Expanded(
+                      Expanded(
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
@@ -1080,7 +1081,7 @@ Future<void> _showSha256Dialog(
                       ),
                       IconButton(
                         onPressed: () => Navigator.of(ctx).pop(),
-                        icon: const Icon(Icons.close_rounded, color: AppTheme.textSecondary),
+                        icon: Icon(Icons.close_rounded, color: AppTheme.textSecondary),
                       ),
                     ],
                   ),
@@ -1102,7 +1103,7 @@ Future<void> _showSha256Dialog(
                     ),
                     child: SelectableText(
                       hash,
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontSize: 11.5,
                         fontFamily: 'monospace',
                         color: AppTheme.emerald,
@@ -1168,9 +1169,9 @@ Future<void> _showSha256Dialog(
                                     checking = false;
                                     liveCheckOk = ok == true;
                                     if (ok == true) {
-                                      liveCheckMsg = 'File intact — disk hash matches SHA-256 ✓';
+                                      liveCheckMsg = 'File intact â€” disk hash matches SHA-256 âœ“';
                                     } else if (ok == false) {
-                                      liveCheckMsg = 'Hash mismatch — file was modified on disk!';
+                                      liveCheckMsg = 'Hash mismatch â€” file was modified on disk!';
                                     } else {
                                       liveCheckMsg = 'File no longer found at saved location.';
                                     }
@@ -1234,7 +1235,7 @@ class _DataStatPill extends StatelessWidget {
           const SizedBox(width: 7),
           Text(
             '$label: ',
-            style: const TextStyle(fontSize: 11.5, color: AppTheme.textSecondary, fontWeight: FontWeight.w600),
+            style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondary, fontWeight: FontWeight.w600),
           ),
           Text(
             value,
@@ -1298,7 +1299,7 @@ class _MetaTag extends StatelessWidget {
         children: [
           Text(
             '$title ',
-            style: const TextStyle(fontSize: 11, color: AppTheme.textSecondary),
+            style: TextStyle(fontSize: 11, color: AppTheme.textSecondary),
           ),
           Text(
             value,

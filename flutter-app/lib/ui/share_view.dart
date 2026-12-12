@@ -1,10 +1,11 @@
-import 'dart:async';
+﻿import 'dart:async';
 import 'dart:io';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
 import 'package:qr_flutter/qr_flutter.dart';
+import '../l10n/app_strings.dart';
 import '../services/format_parser.dart';
 import '../services/lan_beam_server.dart';
 import '../services/quick_radar_service.dart';
@@ -13,6 +14,7 @@ import '../state/app_controller.dart';
 import 'app_theme.dart';
 import 'error_prompt.dart';
 import 'quick_radar_widget.dart';
+import 'velo_toast.dart';
 
 enum _ShareTab { send, receive, history }
 
@@ -34,20 +36,8 @@ class _ShareViewState extends State<ShareView> {
   final TextEditingController _manualQrUrlController = TextEditingController();
   final TextEditingController _deviceNameController = TextEditingController();
 
-  // Quick Radar (Hybrid Fast Wi-Fi/Hotspot + Offline Bluetooth RFCOMM) state
-  final QuickRadarLanService _radarLan = QuickRadarLanService();
-  StreamSubscription<List<RadarDevice>>? _radarDevicesSub;
-  StreamSubscription<VeloShareProgress>? _radarProgressSub;
-  List<RadarDevice> _wifiRadarDevices = const [];
-  bool _radarScanning = false;
-  bool _btSupported = false;
-  bool _btEnabled = false;
-  bool _radarVisible = false;
-  bool _radarAllowNewPairing = true;
-  bool _radarWifiListening = false;
-  bool _radarBtListening = false;
+  // Quick Radar state (backed by AppController's global auto-active radarService)
   bool _radarTogglingVisible = false;
-  String _radarLocalIp = '';
   bool _radarSending = false;
   String? _radarSendingDeviceId;
   bool _radarSendClipboardMode = false;
@@ -97,78 +87,27 @@ class _ShareViewState extends State<ShareView> {
   }
 
   Future<void> _initQuickRadar() async {
-    if (widget.controller.localRadarDeviceId.isNotEmpty) {
-      _radarLan.setLocalDeviceId(widget.controller.localRadarDeviceId);
+    if (_deviceNameController.text.isEmpty) {
+      _deviceNameController.text = widget.controller.effectiveRadarDeviceName;
     }
-
-    String defaultName = Platform.isWindows ? 'Windows PC' : 'Android Phone';
-    try {
-      final host = Platform.localHostname.trim();
-      if (host.isNotEmpty && host.toLowerCase() != 'localhost') {
-        defaultName = host;
-      }
-    } catch (_) {}
-
-    final bt = await BluetoothQuickShareChannel.getStatus();
-    if (bt.name.isNotEmpty && !Platform.isWindows) {
-      defaultName = bt.name;
+    if (!widget.controller.radarVisible && !widget.controller.radarUserDisabled) {
+      unawaited(widget.controller.startGlobalQuickRadar());
     }
-    if (!mounted) return;
-    setState(() {
-      _btSupported = bt.supported;
-      _btEnabled = bt.enabled;
-      if (_deviceNameController.text.isEmpty) {
-        _deviceNameController.text = defaultName;
-      }
-    });
-
-    _radarDevicesSub = _radarLan.devicesStream.listen((devs) {
-      if (!mounted) return;
-      setState(() => _wifiRadarDevices = devs);
-      // Persist latest IP for paired devices so future Radar discovery finds them in <10ms
-      for (final d in devs) {
-        final td = widget.controller.findTrustedRadarDevice(d.deviceId);
-        if (td != null && d.ip != null && d.ip!.isNotEmpty && td.lastIp != d.ip) {
-          unawaited(widget.controller.saveTrustedRadarDevice(td.copyWith(lastIp: d.ip)));
-        }
-      }
-    });
-    _radarProgressSub = _radarLan.progressStream.listen((prog) {
-      if (mounted) setState(() => _clientProgress = prog.active ? prog : null);
-    });
-
-    BluetoothQuickShareChannel.attachCallbacks(
-      onIncomingOffer: _handleIncomingBtOfferOrPair,
-      onProgress: (prog) {
-        if (mounted) setState(() => _clientProgress = prog.active ? prog : null);
-      },
-      onItemReceived: (item) async {
-        // Ignore internal Bluetooth pairing handshake frames so user clipboard is untouched
-        if (item.kind == 'clipboard' &&
-            (item.textContent ?? '').startsWith('__VELOGRAB_PAIR_REQ__:')) {
-          return;
-        }
-        await widget.controller.recordVeloShareItem(item);
-      },
-      onError: (msg) {
-        if (mounted) setState(() => _errorBanner = msg);
-      },
-    );
   }
 
   String get _effectiveDeviceName {
     final v = _deviceNameController.text.trim();
     if (v.isNotEmpty) return v;
-    return Platform.isWindows ? 'Windows PC' : 'Android Device';
+    return widget.controller.effectiveRadarDeviceName;
   }
 
   /// Radar devices STRICTLY filtered to Paired / Trusted VeloGrab devices only:
-  /// 1. Paired devices currently open in Receive Mode on Fast Wi-Fi / Hotspot.
+  /// 1. Paired devices currently open in VeloGrab on Fast Wi-Fi / Hotspot.
   /// 2. Paired devices with a saved Bluetooth address (offline fallback when BT is ON & not already on Wi-Fi).
   List<RadarDevice> get _pairedRadarDevices {
     final c = widget.controller;
     final onlineWifiById = <String, RadarDevice>{
-      for (final d in _wifiRadarDevices) d.deviceId: d,
+      for (final d in c.discoveredWifiRadarDevices) d.deviceId: d,
     };
 
     final result = <RadarDevice>[];
@@ -176,7 +115,7 @@ class _ShareViewState extends State<ShareView> {
       final online = onlineWifiById[trusted.deviceId];
       if (online != null) {
         result.add(online);
-      } else if (_btSupported && _btEnabled && (trusted.btAddress ?? '').isNotEmpty) {
+      } else if (c.btSupported && c.btEnabled && (trusted.btAddress ?? '').isNotEmpty) {
         result.add(RadarDevice(
           id: 'bt_${trusted.deviceId}',
           deviceId: trusted.deviceId,
@@ -192,11 +131,11 @@ class _ShareViewState extends State<ShareView> {
     return result;
   }
 
-  /// Nearby VeloGrab apps broadcasting on Wi-Fi/Hotspot that are NOT paired yet
+  /// Nearby VeloGrab apps currently open on Wi-Fi/Hotspot that are NOT paired yet
   /// (shown ONLY inside the "Pair New Device" sheet, never cluttering the main Radar).
   List<RadarDevice> get _nearbyUnpairedWifiDevices {
     final c = widget.controller;
-    return _wifiRadarDevices
+    return c.discoveredWifiRadarDevices
         .where((d) => d.allowPairing && c.findTrustedRadarDevice(d.deviceId) == null)
         .toList();
   }
@@ -207,47 +146,6 @@ class _ShareViewState extends State<ShareView> {
       _method = method;
       _errorBanner = null;
     });
-    if (method == _TransferMethod.quickRadar && _tab == _ShareTab.send) {
-      await _startRadarScan();
-    } else if (method != _TransferMethod.quickRadar) {
-      await _stopRadarScan();
-    }
-  }
-
-  Future<void> _startRadarScan() async {
-    if (widget.controller.localRadarDeviceId.isNotEmpty) {
-      _radarLan.setLocalDeviceId(widget.controller.localRadarDeviceId);
-    }
-    setState(() {
-      _radarScanning = true;
-      _errorBanner = null;
-    });
-    try {
-      final knownIps = widget.controller.trustedRadarDevices
-          .map((d) => d.lastIp)
-          .whereType<String>()
-          .where((s) => s.isNotEmpty)
-          .toList();
-      await _radarLan.startScanning(knownPeerIps: knownIps);
-    } catch (_) {}
-
-    final bt = await BluetoothQuickShareChannel.getStatus();
-    if (mounted) {
-      setState(() {
-        _btSupported = bt.supported;
-        _btEnabled = bt.enabled;
-      });
-    }
-  }
-
-  Future<void> _stopRadarScan() async {
-    await _radarLan.stopScanning();
-    if (mounted) {
-      setState(() {
-        _radarScanning = false;
-        _wifiRadarDevices = const [];
-      });
-    }
   }
 
   Future<void> _toggleRadarVisible(bool enable) async {
@@ -256,195 +154,33 @@ class _ShareViewState extends State<ShareView> {
       _radarTogglingVisible = true;
       _errorBanner = null;
     });
-
-    if (!enable) {
-      await _radarLan.stopVisibleReceiver();
-      await BluetoothQuickShareChannel.stopServer();
-      if (mounted) {
-        setState(() {
-          _radarVisible = false;
-          _radarWifiListening = false;
-          _radarBtListening = false;
-          _radarTogglingVisible = false;
-        });
-      }
-      return;
-    }
-
-    final outDir = widget.controller.veloShareOutputDir;
-    if (outDir.isEmpty) {
-      setState(() {
-        _radarTogglingVisible = false;
-        _errorBanner = 'Storage folder is not ready yet.';
-      });
-      return;
-    }
-
-    if (widget.controller.localRadarDeviceId.isNotEmpty) {
-      _radarLan.setLocalDeviceId(widget.controller.localRadarDeviceId);
-    }
-
-    bool wifiOk = false;
-    bool btOk = false;
-    String? lastErr;
-
-    try {
-      await _radarLan.startVisibleReceiver(
-        outputDir: outDir,
-        deviceName: _effectiveDeviceName,
-        allowNewPairing: _radarAllowNewPairing,
-        trustedLookup: widget.controller.findTrustedRadarDevice,
-        autoAcceptTrusted: () => widget.controller.radarAutoAcceptTrusted,
-        onPairRequest: _handleIncomingWifiPairRequest,
-        onIncomingOffer: _handleIncomingQuickOffer,
-        onItemReceived: (item) async {
-          await widget.controller.recordVeloShareItem(item);
-        },
-      );
-      wifiOk = true;
-    } catch (e) {
-      lastErr = e.toString();
-    }
-
-    try {
-      final st = await BluetoothQuickShareChannel.getStatus();
-      _btSupported = st.supported;
-      _btEnabled = st.enabled;
-      if (st.supported && st.enabled) {
-        btOk = await BluetoothQuickShareChannel.startServer(
-          outputDir: outDir,
-          deviceName: _effectiveDeviceName,
-        );
-      }
-    } catch (e) {
-      lastErr ??= e.toString();
-    }
-
+    await widget.controller.setRadarDeviceName(_effectiveDeviceName);
+    await widget.controller.setRadarVisibleManual(enable);
     if (Platform.isWindows) {
       _firewallAllowed = await LanBeamServer.hasWindowsFirewallRule();
     }
-    final detectedIp = await LanBeamServer.detectLocalLanIp() ?? '';
-
-    if (!mounted) return;
-    setState(() {
-      _radarWifiListening = wifiOk;
-      _radarBtListening = btOk;
-      _radarVisible = wifiOk || btOk;
-      _radarLocalIp = detectedIp;
-      _radarTogglingVisible = false;
-      if (!_radarVisible && lastErr != null) {
-        _errorBanner = lastErr;
-      }
-    });
-  }
-
-  Future<QuickRadarPairDecision> _handleIncomingWifiPairRequest(QuickRadarPairRequest req) async {
-    if (!mounted) {
-      return const QuickRadarPairDecision(accepted: false, reason: 'Receiver not ready');
-    }
-    final enteredPin = await showReceiverPinEntryDialog(
-      context,
-      requesterName: req.requesterName,
-      requesterPlatform: req.requesterPlatform,
-      transport: req.transport,
-      verifyPin: (typed) => QuickRadarLanService.verifyPairingPin(typed, req.nonce, req.pinHash),
-    );
-    if (enteredPin == null) {
-      return const QuickRadarPairDecision(accepted: false, reason: 'Pairing declined or incorrect PIN');
-    }
-
-    final secret = QuickRadarLanService.generateSharedSecret();
-    final paired = TrustedRadarDevice(
-      deviceId: req.requesterId,
-      name: req.requesterName,
-      platform: req.requesterPlatform,
-      sharedSecret: secret,
-      btAddress: req.requesterBtAddress,
-      pairedAt: DateTime.now(),
-    );
-    await widget.controller.saveTrustedRadarDevice(paired);
     if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          behavior: SnackBarBehavior.floating,
-          content: Text('Paired with ${req.requesterName} ✓'),
-        ),
-      );
+      setState(() => _radarTogglingVisible = false);
     }
-    return QuickRadarPairDecision(
-      accepted: true,
-      pairedDevice: paired,
-      sharedSecret: secret,
-    );
-  }
-
-  Future<bool> _handleIncomingBtOfferOrPair(QuickRadarIncomingOffer offer) async {
-    if (!mounted) return false;
-    // Detect VeloGrab Bluetooth PIN Pairing handshake (`pin: "PAIR:<hashPrefix16>:<nonce16>"`)
-    if (offer.pin.startsWith('PAIR:')) {
-      if (!_radarAllowNewPairing) return false;
-      final parts = offer.pin.split(':');
-      if (parts.length < 3) return false;
-      final expectedPrefix = parts[1];
-      final nonce = parts[2];
-      final entered = await showReceiverPinEntryDialog(
-        context,
-        requesterName: offer.senderName,
-        requesterPlatform: offer.senderPlatform,
-        transport: RadarTransport.bluetooth,
-        verifyPin: (typed) => QuickRadarLanService.hashPairingPin(typed, nonce).startsWith(expectedPrefix),
-      );
-      if (entered == null) return false;
-
-      final preview = offer.clipboardPreview ?? '';
-      final remoteId = preview.startsWith('__VELOGRAB_PAIR_REQ__:')
-          ? preview.substring('__VELOGRAB_PAIR_REQ__:'.length).trim()
-          : 'bt_${offer.senderName}';
-      await widget.controller.saveTrustedRadarDevice(
-        TrustedRadarDevice(
-          deviceId: remoteId.isNotEmpty ? remoteId : 'bt_${DateTime.now().millisecondsSinceEpoch}',
-          name: offer.senderName,
-          platform: offer.senderPlatform,
-          sharedSecret: QuickRadarLanService.generateSharedSecret(),
-          pairedAt: DateTime.now(),
-        ),
-      );
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            behavior: SnackBarBehavior.floating,
-            content: Text('Paired with ${offer.senderName} over Bluetooth ✓'),
-          ),
-        );
-      }
-      return true;
-    }
-
-    if (widget.controller.radarAutoAcceptTrusted && widget.controller.trustedRadarDevices.isNotEmpty) {
-      return true;
-    }
-    return showIncomingQuickOfferDialog(context, offer: offer);
-  }
-
-  Future<bool> _handleIncomingQuickOffer(QuickRadarIncomingOffer offer) async {
-    if (!mounted) return false;
-    return showIncomingQuickOfferDialog(context, offer: offer);
   }
 
   Future<void> _openPairNewDeviceFlow() async {
-    await _startRadarScan();
+    final c = widget.controller;
+    if (!c.radarService.isScanning) {
+      unawaited(c.startGlobalQuickRadar());
+    }
     if (!mounted) return;
 
     final chosen = await showPairNewDeviceDialog(
       context,
-      wifiDevicesStream: _radarLan.devicesStream,
-      initialWifiDevices: _wifiRadarDevices,
-      isAlreadyPaired: (id) => widget.controller.findTrustedRadarDevice(id) != null,
-      probeDirectIp: (ip) => _radarLan.probeDirectIp(
+      wifiDevicesStream: c.radarService.devicesStream,
+      initialWifiDevices: c.discoveredWifiRadarDevices,
+      isAlreadyPaired: (id) => c.findTrustedRadarDevice(id) != null,
+      probeDirectIp: (ip) => c.radarService.probeDirectIp(
         ip,
         connectTimeout: const Duration(milliseconds: 1500),
       ),
-      onRescan: () => unawaited(_startRadarScan()),
+      onRescan: () => unawaited(c.startGlobalQuickRadar()),
       loadBtCandidates: BluetoothQuickShareChannel.scanOsBluetoothCandidates,
     );
     if (chosen == null || !mounted) return;
@@ -476,7 +212,7 @@ class _ShareViewState extends State<ShareView> {
       if (chosen.isFastWifi) {
         paired = await QuickRadarLanService.requestPairingOverWifi(
           target: chosen,
-          localDeviceId: _radarLan.localDeviceId,
+          localDeviceId: c.radarService.localDeviceId,
           localDeviceName: _effectiveDeviceName,
           pin: pin,
         );
@@ -487,7 +223,7 @@ class _ShareViewState extends State<ShareView> {
           target: chosen,
           senderName: _effectiveDeviceName,
           pin: 'PAIR:$hashPrefix:$nonce',
-          text: '__VELOGRAB_PAIR_REQ__:${_radarLan.localDeviceId}',
+          text: '__VELOGRAB_PAIR_REQ__:${c.radarService.localDeviceId}',
         );
         paired = TrustedRadarDevice(
           deviceId: chosen.deviceId,
@@ -504,13 +240,12 @@ class _ShareViewState extends State<ShareView> {
       }
       if (cancelled || !mounted) return;
 
-      await widget.controller.saveTrustedRadarDevice(paired);
+      await c.saveTrustedRadarDevice(paired);
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          behavior: SnackBarBehavior.floating,
-          content: Text('Paired with ${paired.name}! It will now appear on your Quick Radar ✓'),
-        ),
+      VeloToast.success(
+        context,
+        'Paired with ${paired.name}',
+        subtitle: 'It will appear automatically on Radar whenever VeloGrab is open',
       );
     } catch (e) {
       if (dialogCtx != null && dialogCtx!.mounted) {
@@ -523,18 +258,19 @@ class _ShareViewState extends State<ShareView> {
     }
   }
 
-  Future<void> _sendToRadarDevice(RadarDevice device) async {
+  Future<void> _sendToRadarDevice(RadarDevice device, {List<String>? overrideFiles}) async {
     if (_radarSending) return;
-    final trusted = widget.controller.findTrustedRadarDevice(device.deviceId);
+    final c = widget.controller;
+    final trusted = c.findTrustedRadarDevice(device.deviceId);
     if (trusted == null) {
-      setState(() => _errorBanner = 'Device is not paired — tap "Pair New Device" first.');
+      setState(() => _errorBanner = 'Device is not paired â€” tap "Pair New Device" first.');
       return;
     }
 
     final hasClip = _clipboardController.text.trim().isNotEmpty;
-    final files = List<String>.from(widget.controller.stagedShareFiles);
+    final files = overrideFiles ?? List<String>.from(c.stagedShareFiles);
 
-    final sendClip = _radarSendClipboardMode || (files.isEmpty && hasClip);
+    final sendClip = overrideFiles == null && (_radarSendClipboardMode || (files.isEmpty && hasClip));
     if (!sendClip && files.isEmpty) {
       setState(() => _errorBanner = 'Select at least one file (or switch to Clipboard) before tapping a device on the radar.');
       return;
@@ -553,7 +289,7 @@ class _ShareViewState extends State<ShareView> {
         final item = device.isFastWifi
             ? await QuickRadarLanService.sendClipboardOverWifi(
                 target: device,
-                localDeviceId: _radarLan.localDeviceId,
+                localDeviceId: c.radarService.localDeviceId,
                 senderName: _effectiveDeviceName,
                 sharedSecret: trusted.sharedSecret,
                 pin: pin,
@@ -565,19 +301,18 @@ class _ShareViewState extends State<ShareView> {
                 pin: pin,
                 text: text,
               );
-        await widget.controller.recordVeloShareItem(item);
+        await c.recordVeloShareItem(item);
         if (!mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            behavior: SnackBarBehavior.floating,
-            content: Text('Clipboard sent to ${device.name} (${device.speedBadge}) ✓'),
-          ),
+        VeloToast.success(
+          context,
+          'Clipboard Sent to ${device.name}',
+          subtitle: device.speedBadge,
         );
       } else {
         final items = device.isFastWifi
             ? await QuickRadarLanService.sendFilesOverWifi(
                 target: device,
-                localDeviceId: _radarLan.localDeviceId,
+                localDeviceId: c.radarService.localDeviceId,
                 senderName: _effectiveDeviceName,
                 sharedSecret: trusted.sharedSecret,
                 pin: pin,
@@ -593,19 +328,27 @@ class _ShareViewState extends State<ShareView> {
                 filePaths: files,
               );
         for (final item in items) {
-          await widget.controller.recordVeloShareItem(item);
+          await c.recordVeloShareItem(item);
         }
+        c.setPendingResumableShare(null);
         if (!mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            behavior: SnackBarBehavior.floating,
-            content: Text(
-              'Sent ${items.length} file${items.length == 1 ? '' : 's'} to ${device.name} (${device.speedBadge}) ✓',
-            ),
-          ),
+        VeloToast.success(
+          context,
+          'Sent ${items.length} file${items.length == 1 ? '' : 's'} to ${device.name}',
+          subtitle: '${device.speedBadge} â€¢ SHA-256 Verified',
         );
       }
     } catch (e) {
+      if (!sendClip && files.isNotEmpty) {
+        c.setPendingResumableShare(ResumableShareJob(
+          kind: 'radar_send',
+          label: '${files.length} file(s) â†’ ${device.name}',
+          targetDevice: device,
+          filePaths: files,
+          errorReason: e.toString().replaceFirst('Exception: ', ''),
+          timestamp: DateTime.now(),
+        ));
+      }
       if (mounted) {
         setState(() => _errorBanner = e.toString());
         unawaited(showDualErrorDialog(context, e, contextHint: 'Quick Radar Transfer'));
@@ -618,6 +361,29 @@ class _ShareViewState extends State<ShareView> {
           _clientProgress = null;
         });
       }
+    }
+  }
+
+  Future<void> _resumePendingShareJob() async {
+    final job = widget.controller.pendingResumableShare;
+    if (job == null) return;
+    setState(() => _errorBanner = null);
+
+    if (job.kind == 'radar_send' && job.targetDevice != null && job.filePaths.isNotEmpty) {
+      // Prefer the freshest online IP for the paired device if available
+      final fresh = widget.controller.discoveredWifiRadarDevices
+          .where((d) => d.deviceId == job.targetDevice!.deviceId)
+          .firstOrNull;
+      await _sendToRadarDevice(fresh ?? job.targetDevice!, overrideFiles: job.filePaths);
+      return;
+    }
+    if (job.kind == 'qr_pull' && job.qrUrl != null) {
+      await _handleScannedShareQr(job.qrUrl!);
+      return;
+    }
+    if (job.kind == 'qr_push' && job.qrUrl != null && job.filePaths.isNotEmpty) {
+      widget.controller.stageShareFiles(job.filePaths, navigateToTab: false);
+      await _handleScannedShareQr(job.qrUrl!, preferPushFiles: true);
     }
   }
 
@@ -847,7 +613,7 @@ class _ShareViewState extends State<ShareView> {
           ScaffoldMessenger.of(context).showSnackBar(
             const SnackBar(
               behavior: SnackBarBehavior.floating,
-              content: Text('Clipboard text pushed directly to PC ✓'),
+              content: Text('Clipboard text pushed directly to PC âœ“'),
             ),
           );
         } catch (e) {
@@ -882,15 +648,23 @@ class _ShareViewState extends State<ShareView> {
         for (final item in sentItems) {
           await widget.controller.recordVeloShareItem(item);
         }
+        widget.controller.setPendingResumableShare(null);
         if (!mounted) return;
         setState(() => _clientProgress = null);
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            behavior: SnackBarBehavior.floating,
-            content: Text('Sent ${sentItems.length} file${sentItems.length == 1 ? '' : 's'} at Wi-Fi speed ✓'),
-          ),
+        VeloToast.success(
+          context,
+          'Sent ${sentItems.length} file${sentItems.length == 1 ? '' : 's'} at Wi-Fi speed',
+          subtitle: 'SHA-256 Verified',
         );
       } catch (e) {
+        widget.controller.setPendingResumableShare(ResumableShareJob(
+          kind: 'qr_push',
+          label: '${filesToSend.length} file(s) via QR Push',
+          qrUrl: qrUrl,
+          filePaths: filesToSend,
+          errorReason: e.toString().replaceFirst('Exception: ', ''),
+          timestamp: DateTime.now(),
+        ));
         if (!mounted) return;
         setState(() {
           _clientProgress = null;
@@ -914,21 +688,26 @@ class _ShareViewState extends State<ShareView> {
       for (final item in received) {
         await widget.controller.recordVeloShareItem(item);
       }
+      widget.controller.setPendingResumableShare(null);
       if (!mounted) return;
       setState(() => _clientProgress = null);
       final hasClip = received.any((r) => r.kind == 'clipboard');
       final fileCount = received.where((r) => r.kind == 'file').length;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          behavior: SnackBarBehavior.floating,
-          content: Text(
-            hasClip && fileCount == 0
-                ? 'Clipboard received & copied automatically ✓'
-                : 'Received $fileCount verified file${fileCount == 1 ? '' : 's'} ✓',
-          ),
-        ),
+      VeloToast.success(
+        context,
+        hasClip && fileCount == 0
+            ? 'Clipboard Received & Auto-Copied'
+            : 'Received $fileCount Verified File${fileCount == 1 ? '' : 's'}',
+        subtitle: 'Saved to /VeloShare',
       );
     } catch (e) {
+      widget.controller.setPendingResumableShare(ResumableShareJob(
+        kind: 'qr_pull',
+        label: 'QR File Pull',
+        qrUrl: qrUrl,
+        errorReason: e.toString().replaceFirst('Exception: ', ''),
+        timestamp: DateTime.now(),
+      ));
       if (!mounted) return;
       setState(() {
         _clientProgress = null;
@@ -940,10 +719,6 @@ class _ShareViewState extends State<ShareView> {
   @override
   void dispose() {
     widget.controller.removeListener(_onControllerChanged);
-    _radarDevicesSub?.cancel();
-    _radarProgressSub?.cancel();
-    _radarLan.dispose();
-    BluetoothQuickShareChannel.stopServer();
     _clipboardController.dispose();
     _manualQrUrlController.dispose();
     _deviceNameController.dispose();
@@ -999,8 +774,8 @@ class _ShareViewState extends State<ShareView> {
                             borderRadius: BorderRadius.circular(99),
                             border: Border.all(color: AppTheme.cyan.withValues(alpha: 0.42)),
                           ),
-                          child: const Text(
-                            'LAN • 0 DATA',
+                          child: Text(
+                            'LAN â€¢ 0 DATA',
                             style: TextStyle(
                               fontSize: 10,
                               fontWeight: FontWeight.w900,
@@ -1011,8 +786,8 @@ class _ShareViewState extends State<ShareView> {
                       ],
                     ),
                     const SizedBox(height: 3),
-                    const Text(
-                      'High-speed local Wi-Fi File & Clipboard transfer • PC ↔ Phone',
+                    Text(
+                      AppStrings.t('share_subtitle'),
                       style: TextStyle(fontSize: 13, color: AppTheme.textSecondary),
                     ),
                   ],
@@ -1025,7 +800,7 @@ class _ShareViewState extends State<ShareView> {
                       await c.openFile(dir.path);
                     },
                     icon: const Icon(Icons.folder_open_rounded, size: 17),
-                    label: const Text('Shared Folder', style: TextStyle(fontWeight: FontWeight.w700)),
+                    label: Text(AppStrings.t('share_folder'), style: const TextStyle(fontWeight: FontWeight.w700)),
                   ),
               ],
             ),
@@ -1035,28 +810,23 @@ class _ShareViewState extends State<ShareView> {
             Container(
               padding: const EdgeInsets.all(5),
               decoration: BoxDecoration(
-                color: AppTheme.surface.withValues(alpha: 0.85),
+                color: AppTheme.surface.withValues(alpha: 0.92),
                 borderRadius: BorderRadius.circular(18),
-                border: Border.all(color: Colors.white.withValues(alpha: 0.09)),
+                border: Border.all(color: AppTheme.subtleBorder),
               ),
               child: Row(
                 children: [
                   _ModeTabButton(
                     icon: Icons.upload_rounded,
-                    label: 'Send',
+                    label: AppStrings.t('tab_send'),
                     badge: staged.length,
                     selected: _tab == _ShareTab.send,
-                    onTap: () {
-                      setState(() => _tab = _ShareTab.send);
-                      if (_method == _TransferMethod.quickRadar && !_radarScanning) {
-                        _startRadarScan();
-                      }
-                    },
+                    onTap: () => setState(() => _tab = _ShareTab.send),
                   ),
                   const SizedBox(width: 4),
                   _ModeTabButton(
                     icon: Icons.download_rounded,
-                    label: 'Receive',
+                    label: AppStrings.t('tab_receive'),
                     badge: c.recentReceivedFiles.length,
                     selected: _tab == _ShareTab.receive,
                     onTap: () => setState(() => _tab = _ShareTab.receive),
@@ -1064,7 +834,7 @@ class _ShareViewState extends State<ShareView> {
                   const SizedBox(width: 4),
                   _ModeTabButton(
                     icon: Icons.history_rounded,
-                    label: 'History',
+                    label: AppStrings.t('tab_history'),
                     badge: history.length,
                     selected: _tab == _ShareTab.history,
                     onTap: () => setState(() => _tab = _ShareTab.history),
@@ -1085,14 +855,14 @@ class _ShareViewState extends State<ShareView> {
                   alignment: WrapAlignment.spaceBetween,
                   crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
-                    const Row(
+                    Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         Icon(Icons.tune_rounded, size: 16, color: AppTheme.cyan),
-                        SizedBox(width: 7),
+                        const SizedBox(width: 7),
                         Text(
-                          'Transfer Method',
-                          style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800),
+                          AppStrings.t('transfer_method'),
+                          style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800),
                         ),
                       ],
                     ),
@@ -1107,7 +877,7 @@ class _ShareViewState extends State<ShareView> {
                             color: _method == _TransferMethod.qrShare ? Colors.black : AppTheme.cyan,
                           ),
                           label: Text(
-                            'QR Share',
+                            AppStrings.t('method_qr'),
                             style: TextStyle(
                               fontSize: 12,
                               fontWeight: FontWeight.w800,
@@ -1125,7 +895,7 @@ class _ShareViewState extends State<ShareView> {
                             color: _method == _TransferMethod.quickRadar ? Colors.black : AppTheme.emerald,
                           ),
                           label: Text(
-                            'Quick Radar (Nearby)',
+                            AppStrings.t('method_radar'),
                             style: TextStyle(
                               fontSize: 12,
                               fontWeight: FontWeight.w800,
@@ -1143,6 +913,62 @@ class _ShareViewState extends State<ShareView> {
               ),
             ],
 
+            // Interrupted / Corrupted Resumable Transfer Card (1-Tap Resume!)
+            if (c.pendingResumableShare != null) ...[
+              const SizedBox(height: 12),
+              GlassCard(
+                padding: const EdgeInsets.all(14),
+                radius: 18,
+                borderColor: AppTheme.amber.withValues(alpha: 0.55),
+                child: Row(
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.all(9),
+                      decoration: BoxDecoration(
+                        color: AppTheme.amber.withValues(alpha: 0.16),
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Icon(Icons.replay_circle_filled_rounded, size: 22, color: AppTheme.amber),
+                    ),
+                    const SizedBox(width: 11),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            '${AppStrings.t('interrupted_transfer')}: ${c.pendingResumableShare!.label}',
+                            style: TextStyle(fontSize: 13, fontWeight: FontWeight.w800, color: AppTheme.amber),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            c.pendingResumableShare!.errorReason,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(fontSize: 11.8, color: AppTheme.textSecondary),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    FilledButton.icon(
+                      style: FilledButton.styleFrom(
+                        backgroundColor: AppTheme.amber,
+                        foregroundColor: Colors.black,
+                      ),
+                      onPressed: _resumePendingShareJob,
+                      icon: const Icon(Icons.play_arrow_rounded, size: 17),
+                      label: Text(AppStrings.t('resume_transfer'), style: const TextStyle(fontWeight: FontWeight.w800)),
+                    ),
+                    IconButton(
+                      tooltip: 'Dismiss',
+                      onPressed: () => c.setPendingResumableShare(null),
+                      icon: Icon(Icons.close_rounded, size: 17, color: AppTheme.textSecondary),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+
             // Dual-Mode User-Friendly + Technical Error Banner
             if (_errorBanner != null) ...[
               const SizedBox(height: 12),
@@ -1153,10 +979,14 @@ class _ShareViewState extends State<ShareView> {
               ),
             ],
 
-            // Active Client Pull/Push Progress Banner
-            if (_clientProgress != null && _clientProgress!.active) ...[
+            // Active Client / Global Radar Progress Banner
+            if ((_clientProgress ?? c.globalRadarProgress) != null &&
+                (_clientProgress ?? c.globalRadarProgress)!.active) ...[
               const SizedBox(height: 12),
-              _TransferProgressCard(progress: _clientProgress!, accent: AppTheme.cyan),
+              _TransferProgressCard(
+                progress: (_clientProgress ?? c.globalRadarProgress)!,
+                accent: AppTheme.cyan,
+              ),
             ],
 
             // Instant Received Files Preview Card (Mobile & Desktop)
@@ -1177,11 +1007,11 @@ class _ShareViewState extends State<ShareView> {
                   children: [
                     Row(
                       children: [
-                        const Icon(Icons.content_paste_go_rounded, size: 17, color: AppTheme.emerald),
+                        Icon(Icons.content_paste_go_rounded, size: 17, color: AppTheme.emerald),
                         const SizedBox(width: 8),
-                        const Expanded(
+                        Expanded(
                           child: Text(
-                            'Received Clipboard (Auto-Copied ✓)',
+                            'Received Clipboard (Auto-Copied âœ“)',
                             style: TextStyle(
                               fontSize: 13,
                               fontWeight: FontWeight.w800,
@@ -1269,7 +1099,7 @@ class _ShareViewState extends State<ShareView> {
             children: [
               Row(
                 children: [
-                  const Icon(Icons.drive_folder_upload_rounded, size: 20, color: AppTheme.cyan),
+                  Icon(Icons.drive_folder_upload_rounded, size: 20, color: AppTheme.cyan),
                   const SizedBox(width: 9),
                   const Expanded(
                     child: Text(
@@ -1283,7 +1113,7 @@ class _ShareViewState extends State<ShareView> {
                         c.clearStagedShareFiles();
                         if (_senderRunning && _senderMode == 'send') await _stopSenderSession();
                       },
-                      child: const Text('Clear All', style: TextStyle(color: AppTheme.rose)),
+                      child: Text('Clear All', style: TextStyle(color: AppTheme.rose)),
                     ),
                 ],
               ),
@@ -1306,11 +1136,11 @@ class _ShareViewState extends State<ShareView> {
                   ),
                   child: Column(
                     children: [
-                      const Icon(Icons.cloud_upload_outlined, size: 32, color: AppTheme.cyan),
+                      Icon(Icons.cloud_upload_outlined, size: 32, color: AppTheme.cyan),
                       const SizedBox(height: 8),
                       Text(
                         isDesktop
-                            ? 'Drag & Drop Files Anywhere on This Window — or Click to Browse'
+                            ? 'Drag & Drop Files Anywhere on This Window â€” or Click to Browse'
                             : 'Tap to Pick Any Files (Photos, Videos, PDFs, APKs)',
                         textAlign: TextAlign.center,
                         style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w800),
@@ -1318,10 +1148,10 @@ class _ShareViewState extends State<ShareView> {
                       const SizedBox(height: 4),
                       Text(
                         isDesktop
-                            ? 'Tip: Right-click any file in Windows Explorer → "Send with VeloGrab Share"'
-                            : 'Supports selecting multiple files at once • 512 KB high-speed Wi-Fi streaming',
+                            ? 'Tip: Right-click any file in Windows Explorer â†’ "Send with VeloGrab Share"'
+                            : 'Supports selecting multiple files at once â€¢ 512 KB high-speed Wi-Fi streaming',
                         textAlign: TextAlign.center,
-                        style: const TextStyle(fontSize: 11.5, color: AppTheme.textSecondary),
+                        style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondary),
                       ),
                     ],
                   ),
@@ -1331,8 +1161,8 @@ class _ShareViewState extends State<ShareView> {
               if (staged.isNotEmpty) ...[
                 const SizedBox(height: 12),
                 Text(
-                  '${staged.length} file${staged.length == 1 ? '' : 's'} ready • ${formatFileSize(totalBytes)} total',
-                  style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: AppTheme.cyan),
+                  '${staged.length} file${staged.length == 1 ? '' : 's'} ready â€¢ ${formatFileSize(totalBytes)} total',
+                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: AppTheme.cyan),
                 ),
                 const SizedBox(height: 8),
                 ...staged.map((fp) {
@@ -1351,7 +1181,7 @@ class _ShareViewState extends State<ShareView> {
                       ),
                       child: Row(
                         children: [
-                          const Icon(Icons.insert_drive_file_outlined, size: 17, color: AppTheme.cyan),
+                          Icon(Icons.insert_drive_file_outlined, size: 17, color: AppTheme.cyan),
                           const SizedBox(width: 9),
                           Expanded(
                             child: Text(
@@ -1364,14 +1194,14 @@ class _ShareViewState extends State<ShareView> {
                           const SizedBox(width: 8),
                           Text(
                             formatFileSize(sz),
-                            style: const TextStyle(fontSize: 11.5, color: AppTheme.textSecondary),
+                            style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondary),
                           ),
                           const SizedBox(width: 4),
                           IconButton(
                             constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
                             padding: EdgeInsets.zero,
                             onPressed: () => c.removeStagedShareFile(fp),
-                            icon: const Icon(Icons.close_rounded, size: 16, color: AppTheme.textSecondary),
+                            icon: Icon(Icons.close_rounded, size: 16, color: AppTheme.textSecondary),
                           ),
                         ],
                       ),
@@ -1495,7 +1325,7 @@ class _ShareViewState extends State<ShareView> {
               children: [
                 Row(
                   children: [
-                    const Icon(Icons.wifi_tethering_rounded, size: 20, color: AppTheme.cyan),
+                    Icon(Icons.wifi_tethering_rounded, size: 20, color: AppTheme.cyan),
                     const SizedBox(width: 9),
                     Expanded(
                       child: Text(
@@ -1530,8 +1360,8 @@ class _ShareViewState extends State<ShareView> {
                 ),
                 const SizedBox(height: 10),
                 Text(
-                  'LAN $_senderSelectedIp:$_senderPort  •  Session Key Protected',
-                  style: const TextStyle(fontSize: 11.5, color: AppTheme.cyan, fontWeight: FontWeight.w700),
+                  'LAN $_senderSelectedIp:$_senderPort  â€¢  Session Key Protected',
+                  style: TextStyle(fontSize: 11.5, color: AppTheme.cyan, fontWeight: FontWeight.w700),
                 ),
                 if (_senderCandidates.length > 1) ...[
                   const SizedBox(height: 8),
@@ -1552,8 +1382,8 @@ class _ShareViewState extends State<ShareView> {
                   builder: (context, snap) {
                     final prog = snap.data;
                     if (prog == null) {
-                      return const Text(
-                        'Scan this QR with VeloGrab Mobile (Share → Receive → Scan QR) or any phone camera.',
+                      return Text(
+                        'Scan this QR with VeloGrab Mobile (Share â†’ Receive â†’ Scan QR) or any phone camera.',
                         textAlign: TextAlign.center,
                         style: TextStyle(fontSize: 12, color: AppTheme.textSecondary),
                       );
@@ -1600,7 +1430,7 @@ class _ShareViewState extends State<ShareView> {
             children: [
               Row(
                 children: [
-                  const Icon(Icons.download_for_offline_rounded, size: 21, color: AppTheme.emerald),
+                  Icon(Icons.download_for_offline_rounded, size: 21, color: AppTheme.emerald),
                   const SizedBox(width: 9),
                   Expanded(
                     child: Column(
@@ -1610,8 +1440,8 @@ class _ShareViewState extends State<ShareView> {
                           isDesktop ? 'Receive Files & Clipboard from Phone' : 'Receive from Another Device',
                           style: const TextStyle(fontSize: 15.5, fontWeight: FontWeight.w800),
                         ),
-                        const Text(
-                          'Token-protected local Wi-Fi receiver • SHA-256 verified',
+                        Text(
+                          'Token-protected local Wi-Fi receiver â€¢ SHA-256 verified',
                           style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondary),
                         ),
                       ],
@@ -1657,8 +1487,8 @@ class _ShareViewState extends State<ShareView> {
                 ),
                 const SizedBox(height: 10),
                 Text(
-                  'Receiver LAN $_receiverSelectedIp:$_receiverPort  •  Auto-expires in 10m',
-                  style: const TextStyle(fontSize: 11.5, color: AppTheme.emerald, fontWeight: FontWeight.w700),
+                  'Receiver LAN $_receiverSelectedIp:$_receiverPort  â€¢  Auto-expires in 10m',
+                  style: TextStyle(fontSize: 11.5, color: AppTheme.emerald, fontWeight: FontWeight.w700),
                 ),
                 if (_receiverCandidates.length > 1) ...[
                   const SizedBox(height: 8),
@@ -1679,8 +1509,8 @@ class _ShareViewState extends State<ShareView> {
                   builder: (context, snap) {
                     final prog = snap.data;
                     if (prog == null) {
-                      return const Text(
-                        'On Android: pick files or text in Share → Send → tap "Scan PC Receive QR". Or scan with any phone camera!',
+                      return Text(
+                        'On Android: pick files or text in Share â†’ Send â†’ tap "Scan PC Receive QR". Or scan with any phone camera!',
                         textAlign: TextAlign.center,
                         style: TextStyle(fontSize: 12, color: AppTheme.textSecondary),
                       );
@@ -1737,12 +1567,12 @@ class _ShareViewState extends State<ShareView> {
         children: [
           Row(
             children: [
-              const Icon(Icons.mark_email_read_rounded, size: 18, color: AppTheme.cyan),
+              Icon(Icons.mark_email_read_rounded, size: 18, color: AppTheme.cyan),
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
                   'Received Files (${items.length})',
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontSize: 13.5,
                     fontWeight: FontWeight.w800,
                     color: AppTheme.cyan,
@@ -1769,7 +1599,7 @@ class _ShareViewState extends State<ShareView> {
               margin: const EdgeInsets.only(bottom: 8),
               padding: const EdgeInsets.all(10),
               decoration: BoxDecoration(
-                color: const Color(0xFF060B18).withValues(alpha: 0.85),
+                color: AppTheme.tileBg.withValues(alpha: 0.85),
                 borderRadius: BorderRadius.circular(14),
                 border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
               ),
@@ -1808,10 +1638,10 @@ class _ShareViewState extends State<ShareView> {
                             children: [
                               Text(
                                 formatFileSize(item.sizeBytes),
-                                style: const TextStyle(fontSize: 11.5, color: AppTheme.textSecondary),
+                                style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondary),
                               ),
                               if (item.isVerified)
-                                const Row(
+                                Row(
                                   mainAxisSize: MainAxisSize.min,
                                   children: [
                                     Icon(Icons.verified_rounded, size: 13, color: AppTheme.emerald),
@@ -1827,7 +1657,7 @@ class _ShareViewState extends State<ShareView> {
                                   ],
                                 ),
                               if (isPreviewableImagePath(fp))
-                                const Text(
+                                Text(
                                   'Tap to preview',
                                   style: TextStyle(fontSize: 11, color: AppTheme.cyan),
                                 ),
@@ -1844,24 +1674,24 @@ class _ShareViewState extends State<ShareView> {
                       item: item,
                       controller: c,
                     ),
-                    icon: const Icon(Icons.visibility_rounded, size: 19, color: AppTheme.cyan),
+                    icon: Icon(Icons.visibility_rounded, size: 19, color: AppTheme.cyan),
                   ),
                   if (fp.isNotEmpty)
                     IconButton(
                       tooltip: 'Open',
                       onPressed: () => c.openFile(fp),
-                      icon: const Icon(Icons.open_in_new_rounded, size: 19, color: AppTheme.emerald),
+                      icon: Icon(Icons.open_in_new_rounded, size: 19, color: AppTheme.emerald),
                     ),
                   if (isDesktop && fp.isNotEmpty)
                     IconButton(
                       tooltip: 'Show in folder',
                       onPressed: () => c.openFile(fp, revealInFolder: true),
-                      icon: const Icon(Icons.folder_open_rounded, size: 19, color: AppTheme.textSecondary),
+                      icon: Icon(Icons.folder_open_rounded, size: 19, color: AppTheme.textSecondary),
                     ),
                   IconButton(
                     tooltip: 'Dismiss',
                     onPressed: () => c.dismissReceivedFilePreview(item.id),
-                    icon: const Icon(Icons.close_rounded, size: 17, color: AppTheme.textSecondary),
+                    icon: Icon(Icons.close_rounded, size: 17, color: AppTheme.textSecondary),
                   ),
                 ],
               ),
@@ -1872,7 +1702,7 @@ class _ShareViewState extends State<ShareView> {
               alignment: Alignment.centerRight,
               child: TextButton(
                 onPressed: () => setState(() => _tab = _ShareTab.history),
-                child: Text('View all ${items.length} received files in History →'),
+                child: Text('View all ${items.length} received files in History â†’'),
               ),
             ),
         ],
@@ -1908,7 +1738,7 @@ class _ShareViewState extends State<ShareView> {
             children: [
               Row(
                 children: [
-                  const Icon(Icons.inventory_2_rounded, size: 18, color: AppTheme.cyan),
+                  Icon(Icons.inventory_2_rounded, size: 18, color: AppTheme.cyan),
                   const SizedBox(width: 8),
                   const Expanded(
                     child: Text(
@@ -1945,7 +1775,7 @@ class _ShareViewState extends State<ShareView> {
                         label: const Text('Clear'),
                       ),
                     if (isDesktop)
-                      const Text(
+                      Text(
                         'Drag & drop or right-click any file in Explorer',
                         style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondary),
                       ),
@@ -1955,7 +1785,7 @@ class _ShareViewState extends State<ShareView> {
                   const SizedBox(height: 10),
                   Text(
                     '${staged.length} file${staged.length == 1 ? '' : 's'} ready (${formatFileSize(totalBytes)})',
-                    style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: AppTheme.emerald),
+                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: AppTheme.emerald),
                   ),
                   const SizedBox(height: 6),
                   ...staged.take(5).map((fp) {
@@ -1978,7 +1808,7 @@ class _ShareViewState extends State<ShareView> {
                             constraints: const BoxConstraints(),
                             padding: const EdgeInsets.all(2),
                             onPressed: () => c.removeStagedShareFile(fp),
-                            icon: const Icon(Icons.close_rounded, size: 15, color: AppTheme.textSecondary),
+                            icon: Icon(Icons.close_rounded, size: 15, color: AppTheme.textSecondary),
                           ),
                         ],
                       ),
@@ -1987,7 +1817,7 @@ class _ShareViewState extends State<ShareView> {
                   if (staged.length > 5)
                     Text(
                       '+ ${staged.length - 5} more file(s)',
-                      style: const TextStyle(fontSize: 11.5, color: AppTheme.textSecondary),
+                      style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondary),
                     ),
                 ],
               ] else ...[
@@ -1998,7 +1828,7 @@ class _ShareViewState extends State<ShareView> {
                   decoration: InputDecoration(
                     hintText: 'Paste or type text to beam to a nearby radar device...',
                     filled: true,
-                    fillColor: const Color(0xFF060A16).withValues(alpha: 0.9),
+                    fillColor: AppTheme.inputFill.withValues(alpha: 0.9),
                     border: OutlineInputBorder(
                       borderRadius: BorderRadius.circular(14),
                       borderSide: BorderSide(color: Colors.white.withValues(alpha: 0.1)),
@@ -2032,7 +1862,7 @@ class _ShareViewState extends State<ShareView> {
                 alignment: WrapAlignment.spaceBetween,
                 crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
-                  const Row(
+                  Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       Icon(Icons.radar_rounded, size: 20, color: AppTheme.emerald),
@@ -2045,7 +1875,27 @@ class _ShareViewState extends State<ShareView> {
                   ),
                   Wrap(
                     spacing: 8,
+                    crossAxisAlignment: WrapCrossAlignment.center,
                     children: [
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+                        decoration: BoxDecoration(
+                          color: AppTheme.emerald.withValues(alpha: 0.14),
+                          borderRadius: BorderRadius.circular(99),
+                          border: Border.all(color: AppTheme.emerald.withValues(alpha: 0.4)),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(Icons.circle, size: 8, color: AppTheme.emerald),
+                            const SizedBox(width: 5),
+                            Text(
+                              'Auto-Live',
+                              style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: AppTheme.emerald),
+                            ),
+                          ],
+                        ),
+                      ),
                       FilledButton.icon(
                         style: FilledButton.styleFrom(
                           backgroundColor: AppTheme.cyan,
@@ -2054,20 +1904,18 @@ class _ShareViewState extends State<ShareView> {
                         ),
                         onPressed: _openPairNewDeviceFlow,
                         icon: const Icon(Icons.add_link_rounded, size: 16),
-                        label: const Text('Pair New Device', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800)),
-                      ),
-                      OutlinedButton.icon(
-                        onPressed: _startRadarScan,
-                        icon: const Icon(Icons.refresh_rounded, size: 16),
-                        label: const Text('Rescan', style: TextStyle(fontSize: 12)),
+                        label: Text(
+                          AppStrings.t('pair_new_device'),
+                          style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800),
+                        ),
                       ),
                     ],
                   ),
                 ],
               ),
               const SizedBox(height: 6),
-              const Text(
-                'Radar shows ONLY your PIN-paired VeloGrab devices when they are open in Receive Mode — zero random Bluetooth clutter. Fast Wi-Fi / Hotspot transfers at full speed.',
+              Text(
+                AppStrings.t('radar_auto_hint'),
                 style: TextStyle(fontSize: 12, color: AppTheme.textSecondary, height: 1.4),
               ),
               if (unpairedNearby.isNotEmpty) ...[
@@ -2084,15 +1932,15 @@ class _ShareViewState extends State<ShareView> {
                     ),
                     child: Row(
                       children: [
-                        const Icon(Icons.devices_other_rounded, size: 18, color: AppTheme.cyan),
+                        Icon(Icons.devices_other_rounded, size: 18, color: AppTheme.cyan),
                         const SizedBox(width: 9),
                         Expanded(
                           child: Text(
-                            '${unpairedNearby.length} new VeloGrab device${unpairedNearby.length == 1 ? '' : 's'} nearby (${unpairedNearby.map((d) => d.name).take(2).join(', ')}) — Tap to pair with PIN',
-                            style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: AppTheme.cyan),
+                            '${unpairedNearby.length} new VeloGrab device${unpairedNearby.length == 1 ? '' : 's'} nearby (${unpairedNearby.map((d) => d.name).take(2).join(', ')}) â€” Tap to pair with PIN',
+                            style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: AppTheme.cyan),
                           ),
                         ),
-                        const Icon(Icons.arrow_forward_ios_rounded, size: 13, color: AppTheme.cyan),
+                        Icon(Icons.arrow_forward_ios_rounded, size: 13, color: AppTheme.cyan),
                       ],
                     ),
                   ),
@@ -2109,7 +1957,7 @@ class _ShareViewState extends State<ShareView> {
                   ),
                   child: Row(
                     children: [
-                      const Icon(Icons.shield_outlined, size: 18, color: AppTheme.amber),
+                      Icon(Icons.shield_outlined, size: 18, color: AppTheme.amber),
                       const SizedBox(width: 9),
                       const Expanded(
                         child: Text(
@@ -2133,10 +1981,10 @@ class _ShareViewState extends State<ShareView> {
               ],
               const SizedBox(height: 14),
 
-              // Pulsing Radar Canvas
+              // Pulsing Radar Canvas (always auto-updating while Quick Radar Send is open!)
               AnimatedQuickRadar(
                 devices: devices,
-                scanning: _radarScanning,
+                scanning: c.radarService.isScanning,
                 busySending: _radarSending,
                 sendingDeviceId: _radarSendingDeviceId,
                 onDeviceTap: _sendToRadarDevice,
@@ -2149,25 +1997,25 @@ class _ShareViewState extends State<ShareView> {
                 Container(
                   padding: const EdgeInsets.all(14),
                   decoration: BoxDecoration(
-                    color: const Color(0xFF060A16).withValues(alpha: 0.8),
+                    color: AppTheme.tileBg,
                     borderRadius: BorderRadius.circular(14),
-                    border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
+                    border: Border.all(color: AppTheme.subtleBorder),
                   ),
                   child: Column(
                     children: [
                       Text(
                         trustedList.isEmpty
-                            ? 'No paired VeloGrab devices yet'
-                            : 'Waiting for paired device to open Receive Mode...',
+                            ? AppStrings.t('no_paired_devices')
+                            : AppStrings.t('waiting_paired_devices'),
                         style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w800),
                       ),
                       const SizedBox(height: 5),
                       Text(
                         trustedList.isEmpty
-                            ? 'Tap "Pair New Device" above and enter the 6-digit PIN on your other phone/PC once. After pairing, it will automatically appear here whenever Receive Mode is ON.'
-                            : 'Open VeloGrab → Share → Receive → Quick Radar on your paired device to see it appear on the radar.',
+                            ? 'Tap "Pair New Device" above and enter the 6-digit PIN on your other phone/PC once. After pairing, it appears here automatically whenever VeloGrab is open.'
+                            : 'As soon as VeloGrab is opened on your paired device, it appears here automatically â€” and disappears when closed.',
                         textAlign: TextAlign.center,
-                        style: const TextStyle(fontSize: 11.8, color: AppTheme.textSecondary, height: 1.4),
+                        style: TextStyle(fontSize: 11.8, color: AppTheme.textSecondary, height: 1.4),
                       ),
                     ],
                   ),
@@ -2181,7 +2029,7 @@ class _ShareViewState extends State<ShareView> {
                       margin: const EdgeInsets.only(bottom: 8),
                       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
                       decoration: BoxDecoration(
-                        color: const Color(0xFF060B18).withValues(alpha: 0.88),
+                        color: AppTheme.tileBg.withValues(alpha: 0.88),
                         borderRadius: BorderRadius.circular(14),
                         border: Border.all(color: accent.withValues(alpha: 0.38)),
                       ),
@@ -2259,11 +2107,11 @@ class _ShareViewState extends State<ShareView> {
                 const SizedBox(height: 10),
                 Row(
                   children: [
-                    const Icon(Icons.verified_user_rounded, size: 15, color: AppTheme.emerald),
+                    Icon(Icons.verified_user_rounded, size: 15, color: AppTheme.emerald),
                     const SizedBox(width: 6),
                     Text(
                       'Paired VeloGrab Devices (${trustedList.length})',
-                      style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: AppTheme.textSecondary),
+                      style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: AppTheme.textSecondary),
                     ),
                   ],
                 ),
@@ -2272,13 +2120,13 @@ class _ShareViewState extends State<ShareView> {
                   spacing: 8,
                   runSpacing: 8,
                   children: trustedList.map((td) {
-                    final isOnline = _wifiRadarDevices.any((w) => w.deviceId == td.deviceId);
+                    final isOnline = c.discoveredWifiRadarDevices.any((w) => w.deviceId == td.deviceId);
                     return Chip(
-                      backgroundColor: const Color(0xFF070D1D),
+                      backgroundColor: AppTheme.tileBg,
                       side: BorderSide(
                         color: isOnline
                             ? AppTheme.emerald.withValues(alpha: 0.5)
-                            : Colors.white.withValues(alpha: 0.12),
+                            : AppTheme.subtleBorder,
                       ),
                       avatar: Icon(
                         td.platform == 'windows'
@@ -2288,7 +2136,7 @@ class _ShareViewState extends State<ShareView> {
                         color: isOnline ? AppTheme.emerald : AppTheme.textSecondary,
                       ),
                       label: Text(
-                        '${td.name}${isOnline ? ' • Online' : ''}',
+                        '${td.name}${isOnline ? ' â€¢ Online' : ''}',
                         style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700),
                       ),
                       deleteIcon: const Icon(Icons.link_off_rounded, size: 15),
@@ -2306,12 +2154,14 @@ class _ShareViewState extends State<ShareView> {
   }
 
   Widget _buildQuickRadarReceiveTab(BuildContext context, bool isDesktop) {
+    final c = widget.controller;
+    final visible = c.radarVisible;
     return GlassCard(
       padding: const EdgeInsets.all(20),
       radius: 24,
-      borderColor: _radarVisible
+      borderColor: visible
           ? AppTheme.emerald.withValues(alpha: 0.55)
-          : Colors.white.withValues(alpha: 0.1),
+          : AppTheme.subtleBorder,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -2322,20 +2172,20 @@ class _ShareViewState extends State<ShareView> {
                 height: 46,
                 decoration: BoxDecoration(
                   gradient: LinearGradient(
-                    colors: _radarVisible
+                    colors: visible
                         ? [AppTheme.emerald, AppTheme.cyan]
-                        : [AppTheme.surface, AppTheme.surface],
+                        : [AppTheme.surfaceLight, AppTheme.surfaceLight],
                   ),
                   borderRadius: BorderRadius.circular(14),
                   border: Border.all(
-                    color: _radarVisible
+                    color: visible
                         ? AppTheme.emerald.withValues(alpha: 0.6)
-                        : Colors.white.withValues(alpha: 0.12),
+                        : AppTheme.subtleBorder,
                   ),
                 ),
                 child: Icon(
                   Icons.radar_rounded,
-                  color: _radarVisible ? Colors.black : AppTheme.textSecondary,
+                  color: visible ? Colors.black : AppTheme.textSecondary,
                   size: 24,
                 ),
               ),
@@ -2344,21 +2194,19 @@ class _ShareViewState extends State<ShareView> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Text(
-                      'Quick Radar Receive',
-                      style: TextStyle(fontSize: 16, fontWeight: FontWeight.w900),
+                    Text(
+                      AppStrings.t('quick_radar_receive'),
+                      style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w900),
                     ),
                     Text(
-                      _radarVisible
-                          ? 'Visible to nearby VeloGrab devices — asks your permission before receiving'
-                          : 'Turn ON to let nearby devices find you on Radar (Wi-Fi & Bluetooth)',
-                      style: const TextStyle(fontSize: 12, color: AppTheme.textSecondary),
+                      visible ? AppStrings.t('radar_auto_active') : AppStrings.t('radar_standby'),
+                      style: TextStyle(fontSize: 12, color: AppTheme.textSecondary),
                     ),
                   ],
                 ),
               ),
               Switch(
-                value: _radarVisible,
+                value: visible,
                 activeThumbColor: AppTheme.emerald,
                 onChanged: _radarTogglingVisible ? null : _toggleRadarVisible,
               ),
@@ -2369,7 +2217,7 @@ class _ShareViewState extends State<ShareView> {
           // Device Display Name
           TextField(
             controller: _deviceNameController,
-            enabled: !_radarVisible,
+            onSubmitted: (v) => c.setRadarDeviceName(v),
             decoration: InputDecoration(
               labelText: 'Your Radar Device Name',
               prefixIcon: Icon(
@@ -2377,10 +2225,10 @@ class _ShareViewState extends State<ShareView> {
                 size: 19,
               ),
               filled: true,
-              fillColor: const Color(0xFF060A16).withValues(alpha: 0.9),
+              fillColor: AppTheme.inputFill,
               border: OutlineInputBorder(
                 borderRadius: BorderRadius.circular(14),
-                borderSide: BorderSide(color: Colors.white.withValues(alpha: 0.1)),
+                borderSide: BorderSide(color: AppTheme.subtleBorder),
               ),
             ),
           ),
@@ -2389,35 +2237,32 @@ class _ShareViewState extends State<ShareView> {
           SwitchListTile(
             contentPadding: EdgeInsets.zero,
             dense: true,
-            title: const Text(
-              'Allow New Device Pairing (PIN Mode)',
-              style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
+            title: Text(
+              AppStrings.t('allow_new_pairing'),
+              style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
             ),
-            subtitle: const Text(
-              'Lets a new VeloGrab device request a 6-digit PIN pairing connection',
+            subtitle: Text(
+              AppStrings.t('allow_new_pairing_desc'),
               style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondary),
             ),
-            value: _radarAllowNewPairing,
+            value: c.radarAllowNewPairing,
             activeThumbColor: AppTheme.cyan,
-            onChanged: (val) {
-              setState(() => _radarAllowNewPairing = val);
-              _radarLan.setAllowNewPairing(val);
-            },
+            onChanged: (val) => c.setRadarAllowNewPairing(val),
           ),
           SwitchListTile(
             contentPadding: EdgeInsets.zero,
             dense: true,
-            title: const Text(
-              'Auto-Accept from Paired Devices',
-              style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
+            title: Text(
+              AppStrings.t('auto_accept_trusted'),
+              style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
             ),
-            subtitle: const Text(
-              'Skip Accept popup for files sent from your cryptographically paired PC/Phone',
+            subtitle: Text(
+              AppStrings.t('auto_accept_trusted_desc'),
               style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondary),
             ),
-            value: widget.controller.radarAutoAcceptTrusted,
+            value: c.radarAutoAcceptTrusted,
             activeThumbColor: AppTheme.emerald,
-            onChanged: (val) => widget.controller.setRadarAutoAcceptTrusted(val),
+            onChanged: (val) => c.setRadarAutoAcceptTrusted(val),
           ),
 
           const SizedBox(height: 10),
@@ -2429,19 +2274,19 @@ class _ShareViewState extends State<ShareView> {
             children: [
               _statusPill(
                 icon: Icons.bolt_rounded,
-                label: _radarWifiListening
-                    ? 'Fast Wi-Fi / Hotspot: Active${_radarLocalIp.isNotEmpty ? ' ($_radarLocalIp)' : ''}'
+                label: c.radarWifiListening
+                    ? 'Fast Wi-Fi / Hotspot: Active${c.radarLocalIp.isNotEmpty ? ' (${c.radarLocalIp})' : ''}'
                     : 'Fast Wi-Fi / Hotspot Radar: Standby',
-                color: _radarWifiListening ? AppTheme.emerald : AppTheme.textSecondary,
+                color: c.radarWifiListening ? AppTheme.emerald : AppTheme.textSecondary,
               ),
               _statusPill(
                 icon: Icons.bluetooth_rounded,
-                label: _radarBtListening
+                label: c.radarBtListening
                     ? 'Bluetooth Offline Link: Listening'
-                    : (_btSupported
-                        ? (_btEnabled ? 'Bluetooth Offline Link: Standby' : 'Bluetooth Turned Off')
+                    : (c.btSupported
+                        ? (c.btEnabled ? 'Bluetooth Offline Link: Standby' : 'Bluetooth Turned Off')
                         : 'Bluetooth Unavailable'),
-                color: _radarBtListening ? AppTheme.cyan : AppTheme.textSecondary,
+                color: c.radarBtListening ? AppTheme.cyan : AppTheme.textSecondary,
               ),
             ],
           ),
@@ -2457,7 +2302,7 @@ class _ShareViewState extends State<ShareView> {
               ),
               child: Row(
                 children: [
-                  const Icon(Icons.shield_outlined, size: 18, color: AppTheme.amber),
+                  Icon(Icons.shield_outlined, size: 18, color: AppTheme.amber),
                   const SizedBox(width: 9),
                   const Expanded(
                     child: Text(
@@ -2484,22 +2329,22 @@ class _ShareViewState extends State<ShareView> {
             width: double.infinity,
             padding: const EdgeInsets.all(13),
             decoration: BoxDecoration(
-              color: const Color(0xFF060A16).withValues(alpha: 0.85),
+              color: AppTheme.inputFill.withValues(alpha: 0.85),
               borderRadius: BorderRadius.circular(14),
               border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
             ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text(
+                Text(
                   'Security & File Preview',
                   style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800, color: AppTheme.emerald),
                 ),
                 const SizedBox(height: 4),
-                const Text(
-                  '• Every incoming transfer requires your 1-tap Accept confirmation with a matching 4-digit PIN.\n'
-                  '• Received files are saved into your /VeloShare folder, verified with SHA-256, and displayed immediately above with live previews.\n'
-                  '• For maximum offline speed without router Wi-Fi, turn on Phone Hotspot (Mobile Data can stay OFF) or use paired Bluetooth.',
+                Text(
+                  'â€¢ Every incoming transfer requires your 1-tap Accept confirmation with a matching 4-digit PIN.\n'
+                  'â€¢ Received files are saved into your /VeloShare folder, verified with SHA-256, and displayed immediately above with live previews.\n'
+                  'â€¢ For maximum offline speed without router Wi-Fi, turn on Phone Hotspot (Mobile Data can stay OFF) or use paired Bluetooth.',
                   style: TextStyle(fontSize: 12, color: AppTheme.textSecondary, height: 1.45),
                 ),
               ],
@@ -2542,14 +2387,14 @@ class _ShareViewState extends State<ShareView> {
       return GlassCard(
         padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 34),
         radius: 22,
-        child: const Column(
+        child: Column(
           children: [
             Icon(Icons.swap_horiz_rounded, size: 36, color: AppTheme.cyan),
             SizedBox(height: 12),
             Text('No VeloShare transfers yet', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
             SizedBox(height: 5),
             Text(
-              'Files and clipboard snippets shared via VeloShare appear here — completely separate from your Download Center.',
+              'Files and clipboard snippets shared via VeloShare appear here â€” completely separate from your Download Center.',
               textAlign: TextAlign.center,
               style: TextStyle(fontSize: 12.5, color: AppTheme.textSecondary, height: 1.4),
             ),
@@ -2565,8 +2410,8 @@ class _ShareViewState extends State<ShareView> {
           alignment: Alignment.centerRight,
           child: TextButton.icon(
             onPressed: c.clearShareHistory,
-            icon: const Icon(Icons.delete_sweep_rounded, size: 17, color: AppTheme.textSecondary),
-            label: const Text('Clear Share History', style: TextStyle(color: AppTheme.textSecondary)),
+            icon: Icon(Icons.delete_sweep_rounded, size: 17, color: AppTheme.textSecondary),
+            label: Text('Clear Share History', style: TextStyle(color: AppTheme.textSecondary)),
           ),
         ),
         ...history.map((item) {
@@ -2618,11 +2463,11 @@ class _ShareViewState extends State<ShareView> {
                           spacing: 8,
                           children: [
                             Text(
-                              '${isRx ? 'Received' : 'Sent'} • ${isClip ? 'Clipboard' : formatFileSize(item.sizeBytes)}',
-                              style: const TextStyle(fontSize: 11.5, color: AppTheme.textSecondary),
+                              '${isRx ? 'Received' : 'Sent'} â€¢ ${isClip ? 'Clipboard' : formatFileSize(item.sizeBytes)}',
+                              style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondary),
                             ),
                             if (item.isVerified)
-                              const Row(
+                              Row(
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
                                   Icon(Icons.verified_rounded, size: 13, color: AppTheme.emerald),
@@ -2661,18 +2506,18 @@ class _ShareViewState extends State<ShareView> {
                         item: item,
                         controller: c,
                       ),
-                      icon: const Icon(Icons.visibility_rounded, size: 18, color: AppTheme.cyan),
+                      icon: Icon(Icons.visibility_rounded, size: 18, color: AppTheme.cyan),
                     ),
                     IconButton(
                       tooltip: 'Open file',
                       onPressed: () => c.openFile(item.filePath!),
-                      icon: const Icon(Icons.open_in_new_rounded, size: 18, color: AppTheme.emerald),
+                      icon: Icon(Icons.open_in_new_rounded, size: 18, color: AppTheme.emerald),
                     ),
                     if (isDesktop)
                       IconButton(
                         tooltip: 'Show in folder',
                         onPressed: () => c.openFile(item.filePath!, revealInFolder: true),
-                        icon: const Icon(Icons.folder_open_rounded, size: 18, color: AppTheme.textSecondary),
+                        icon: Icon(Icons.folder_open_rounded, size: 18, color: AppTheme.textSecondary),
                       ),
                   ],
                 ],
@@ -2780,7 +2625,7 @@ class _TransferProgressCard extends StatelessWidget {
                 child: Text(
                   progress.active
                       ? '${progress.totalFiles > 1 ? '[${progress.currentFileIndex}/${progress.totalFiles}] ' : ''}${progress.label}'
-                      : (progress.label.isNotEmpty ? progress.label : 'Transfer complete ✓'),
+                      : (progress.label.isNotEmpty ? progress.label : 'Transfer complete âœ“'),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800),
@@ -2806,9 +2651,9 @@ class _TransferProgressCard extends StatelessWidget {
             ),
             const SizedBox(height: 5),
             Text(
-              '${pct.round()}%  •  ${formatFileSize(progress.bytesTransferred)} / ${formatFileSize(progress.totalBytes)}'
-              '${progress.etaText.isNotEmpty ? '  •  ${progress.etaText} left' : ''}',
-              style: const TextStyle(fontSize: 11, color: AppTheme.textSecondary),
+              '${pct.round()}%  â€¢  ${formatFileSize(progress.bytesTransferred)} / ${formatFileSize(progress.totalBytes)}'
+              '${progress.etaText.isNotEmpty ? '  â€¢  ${progress.etaText} left' : ''}',
+              style: TextStyle(fontSize: 11, color: AppTheme.textSecondary),
             ),
           ],
         ],
@@ -2881,9 +2726,9 @@ class _FirewallBanner extends StatelessWidget {
       ),
       child: Row(
         children: [
-          const Icon(Icons.security_rounded, size: 17, color: AppTheme.amber),
+          Icon(Icons.security_rounded, size: 17, color: AppTheme.amber),
           const SizedBox(width: 8),
-          const Expanded(
+          Expanded(
             child: Text(
               'Allow Windows Firewall once so phones on Wi-Fi / Hotspot can connect.',
               style: TextStyle(fontSize: 11, color: AppTheme.textPrimary),

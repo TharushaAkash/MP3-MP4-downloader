@@ -1,6 +1,7 @@
-import 'dart:io';
+﻿import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
+import '../l10n/app_strings.dart';
 import '../state/app_controller.dart';
 import 'app_theme.dart';
 
@@ -42,9 +43,9 @@ class AboutView extends StatelessWidget {
           children: [
             ShaderMask(
               shaderCallback: (bounds) => AppTheme.brandTextGradient.createShader(bounds),
-              child: const Text(
-                'About',
-                style: TextStyle(
+              child: Text(
+                AppStrings.t('about_title'),
+                style: const TextStyle(
                   fontSize: 26,
                   fontWeight: FontWeight.w900,
                   letterSpacing: -0.6,
@@ -53,7 +54,7 @@ class AboutView extends StatelessWidget {
               ),
             ),
             const SizedBox(height: 4),
-            const Text(
+            Text(
               'App version, GitHub updates & developer details',
               style: TextStyle(fontSize: 13, color: AppTheme.textSecondary),
             ),
@@ -124,7 +125,7 @@ class AboutView extends StatelessWidget {
                           ],
                         ),
                         const SizedBox(height: 6),
-                        const Text(
+                        Text(
                           'Fast on-device 4K Video, YouTube Playlist & 320 kbps MP3 downloader built with Flutter.',
                           style: TextStyle(fontSize: 13, color: AppTheme.textSecondary, height: 1.45),
                         ),
@@ -183,7 +184,7 @@ class AboutView extends StatelessWidget {
                     hasUpdate
                         ? 'A newer version (${updateInfo!.releaseName.isNotEmpty ? updateInfo.releaseName : 'v${updateInfo.latestVersion}'}) is ready to download from GitHub.'
                         : 'Current version: v${AppMeta.appVersion}. Check GitHub Releases anytime for new features and fixes.',
-                    style: const TextStyle(fontSize: 12.5, color: AppTheme.textSecondary, height: 1.45),
+                    style: TextStyle(fontSize: 12.5, color: AppTheme.textSecondary, height: 1.45),
                   ),
                   if (hasUpdate && updateInfo!.releaseNotes.isNotEmpty) ...[
                     const SizedBox(height: 10),
@@ -197,7 +198,7 @@ class AboutView extends StatelessWidget {
                       ),
                       child: Text(
                         updateInfo.releaseNotes,
-                        style: const TextStyle(fontSize: 12, color: AppTheme.textPrimary, height: 1.4),
+                        style: TextStyle(fontSize: 12, color: AppTheme.textPrimary, height: 1.4),
                       ),
                     ),
                   ],
@@ -205,7 +206,7 @@ class AboutView extends StatelessWidget {
                     const SizedBox(height: 8),
                     Text(
                       'Could not check updates: ${controller.appUpdateError}',
-                      style: const TextStyle(fontSize: 12, color: AppTheme.rose),
+                      style: TextStyle(fontSize: 12, color: AppTheme.rose),
                     ),
                   ],
                   const SizedBox(height: 14),
@@ -309,7 +310,7 @@ class AboutView extends StatelessWidget {
                         ),
                       ),
                       const SizedBox(width: 14),
-                      const Expanded(
+                      Expanded(
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
@@ -319,7 +320,7 @@ class AboutView extends StatelessWidget {
                             ),
                             SizedBox(height: 2),
                             Text(
-                              'Creator & Developer • ${AppMeta.githubHandle}',
+                              'Creator & Developer â€¢ ${AppMeta.githubHandle}',
                               style: TextStyle(fontSize: 12.5, color: AppTheme.textSecondary),
                             ),
                           ],
@@ -402,7 +403,7 @@ class AboutView extends StatelessWidget {
                   Divider(height: 20, color: Colors.white.withValues(alpha: 0.08)),
                   _InfoRow(label: 'Platform', value: _platformLabel()),
                   Divider(height: 20, color: Colors.white.withValues(alpha: 0.08)),
-                  const _InfoRow(label: 'Engine Stack', value: 'Flutter • yt-dlp • FFmpeg'),
+                  const _InfoRow(label: 'Engine Stack', value: 'Flutter â€¢ yt-dlp â€¢ FFmpeg'),
                 ],
               ),
             ),
@@ -426,12 +427,12 @@ class _InfoRow extends StatelessWidget {
         Expanded(
           child: Text(
             label,
-            style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600, color: AppTheme.textSecondary),
+            style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600, color: AppTheme.textSecondary),
           ),
         ),
         Text(
           value,
-          style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w800, color: AppTheme.textPrimary),
+          style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w800, color: AppTheme.textPrimary),
         ),
       ],
     );

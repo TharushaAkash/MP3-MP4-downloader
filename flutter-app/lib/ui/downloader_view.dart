@@ -1,9 +1,10 @@
-import 'dart:io';
+﻿import 'dart:io';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
 import 'package:url_launcher/url_launcher.dart';
+import '../l10n/app_strings.dart';
 import '../models/media_info.dart';
 import '../services/format_parser.dart';
 import '../services/velo_share_server.dart';
@@ -381,7 +382,7 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
               children: [
                 Row(
                   children: [
-                    const Icon(Icons.schedule_rounded, size: 20, color: AppTheme.amber),
+                    Icon(Icons.schedule_rounded, size: 20, color: AppTheme.amber),
                     const SizedBox(width: 9),
                     const Expanded(
                       child: Text(
@@ -391,12 +392,12 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
                     ),
                     IconButton(
                       onPressed: () => Navigator.of(ctx).pop(),
-                      icon: const Icon(Icons.close_rounded, color: AppTheme.textSecondary),
+                      icon: Icon(Icons.close_rounded, color: AppTheme.textSecondary),
                     ),
                   ],
                 ),
                 const SizedBox(height: 6),
-                const Text(
+                Text(
                   'Choose when VeloGrab should automatically start downloading this item:',
                   style: TextStyle(fontSize: 12, color: AppTheme.textSecondary),
                 ),
@@ -406,22 +407,22 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
                   runSpacing: 8,
                   children: [
                     ActionChip(
-                      avatar: const Icon(Icons.nights_stay_rounded, size: 16, color: AppTheme.amber),
+                      avatar: Icon(Icons.nights_stay_rounded, size: 16, color: AppTheme.amber),
                       label: Text('Night Off-Peak (${_formatScheduleLabel(offPeak)})'),
                       onPressed: () => Navigator.of(ctx).pop(offPeak),
                     ),
                     ActionChip(
-                      avatar: const Icon(Icons.timer_outlined, size: 16, color: AppTheme.cyan),
+                      avatar: Icon(Icons.timer_outlined, size: 16, color: AppTheme.cyan),
                       label: const Text('In 30 min'),
                       onPressed: () => Navigator.of(ctx).pop(DateTime.now().add(const Duration(minutes: 30))),
                     ),
                     ActionChip(
-                      avatar: const Icon(Icons.timer_outlined, size: 16, color: AppTheme.cyan),
+                      avatar: Icon(Icons.timer_outlined, size: 16, color: AppTheme.cyan),
                       label: const Text('In 1 hour'),
                       onPressed: () => Navigator.of(ctx).pop(DateTime.now().add(const Duration(hours: 1))),
                     ),
                     ActionChip(
-                      avatar: const Icon(Icons.timer_outlined, size: 16, color: AppTheme.cyan),
+                      avatar: Icon(Icons.timer_outlined, size: 16, color: AppTheme.cyan),
                       label: const Text('In 3 hours'),
                       onPressed: () => Navigator.of(ctx).pop(DateTime.now().add(const Duration(hours: 3))),
                     ),
@@ -490,7 +491,7 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
       scheduledAt: _scheduledAt,
     );
     if (!mounted || count == 0) return;
-    final schedNote = _scheduledAt != null ? ' • Scheduled for ${_formatScheduleLabel(_scheduledAt!)}' : '';
+    final schedNote = _scheduledAt != null ? ' â€¢ Scheduled for ${_formatScheduleLabel(_scheduledAt!)}' : '';
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(
@@ -533,7 +534,7 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
     if (VeloShareClient.getVeloShareMode(scanned) != null) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text('VeloShare QR detected — opening VeloShare...'),
+          content: Text('VeloShare QR detected â€” opening VeloShare...'),
           behavior: SnackBarBehavior.floating,
           duration: Duration(seconds: 2),
         ),
@@ -568,8 +569,8 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
       SnackBar(
         content: Text(
           isBeam
-              ? 'Wi-Fi Beam connected — receiving file directly from PC...'
-              : 'Scanned QR link — extracting...',
+              ? 'Wi-Fi Beam connected â€” receiving file directly from PC...'
+              : 'Scanned QR link â€” extracting...',
         ),
         behavior: SnackBarBehavior.floating,
         duration: const Duration(seconds: 2),
@@ -588,7 +589,7 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           behavior: SnackBarBehavior.floating,
-          content: Text('Added "${item.title}" to Watchlist — auto-checks for new uploads!'),
+          content: Text('Added "${item.title}" to Watchlist â€” auto-checks for new uploads!'),
         ),
       );
     } catch (e) {
@@ -741,8 +742,8 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
                         ),
                       ),
                       const SizedBox(height: 2),
-                      const Text(
-                        '4K Video, Playlists & 320 kbps MP3 • On-device engine',
+                      Text(
+                        '4K Video, Playlists & 320 kbps MP3 â€¢ On-device engine',
                         style: TextStyle(fontSize: 12.5, color: AppTheme.textSecondary),
                       ),
                     ],
@@ -811,11 +812,11 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
                         border: Border.all(color: Colors.white.withValues(alpha: 0.12)),
                       ),
                       child: (c.refreshingHome || c.extracting)
-                          ? const Padding(
+                          ? Padding(
                               padding: EdgeInsets.all(10),
                               child: CircularProgressIndicator(strokeWidth: 2, color: AppTheme.cyan),
                             )
-                          : const Icon(Icons.refresh_rounded, size: 19, color: AppTheme.textPrimary),
+                          : Icon(Icons.refresh_rounded, size: 19, color: AppTheme.textPrimary),
                     ),
                   ),
                 ),
@@ -836,7 +837,7 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
                   children: [
                     Row(
                       children: [
-                        const Icon(Icons.build_circle_outlined, color: AppTheme.amber),
+                        Icon(Icons.build_circle_outlined, color: AppTheme.amber),
                         const SizedBox(width: 10),
                         Expanded(
                           child: Text(
@@ -924,7 +925,7 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
                             _detectedClipboardUrl!,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(fontSize: 11.5, color: AppTheme.textSecondary),
+                            style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondary),
                           ),
                         ],
                       ),
@@ -957,7 +958,7 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
                           _detectedClipboardUrl = null;
                         });
                       },
-                      icon: const Icon(Icons.close_rounded, size: 17, color: AppTheme.textSecondary),
+                      icon: Icon(Icons.close_rounded, size: 17, color: AppTheme.textSecondary),
                     ),
                   ],
                 ),
@@ -982,25 +983,25 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
                         keyboardType: TextInputType.url,
                         style: const TextStyle(fontSize: 14.5),
                         decoration: InputDecoration(
-                          hintText: 'Paste or Share any video/audio link (https://...)',
+                          hintText: AppStrings.t('paste_url_hint'),
                           prefixIcon: const Icon(Icons.link_rounded, color: Color(0xFFA5B4FC)),
                           suffixIcon: Padding(
                             padding: const EdgeInsets.only(right: 6),
                             child: _urlController.text.isNotEmpty
                                 ? IconButton(
-                                    tooltip: 'Clear',
+                                    tooltip: AppStrings.t('btn_clear'),
                                     onPressed: () {
                                       _urlController.clear();
                                       _customVideoSaveDir = null;
                                       c.clearExtractResult();
                                       setState(() {});
                                     },
-                                    icon: const Icon(Icons.close_rounded, size: 18, color: AppTheme.textSecondary),
+                                    icon: Icon(Icons.close_rounded, size: 18, color: AppTheme.textSecondary),
                                   )
                                 : TextButton.icon(
                                     onPressed: _pasteAndExtract,
                                     icon: const Icon(Icons.content_paste_rounded, size: 16),
-                                    label: const Text('Paste'),
+                                    label: Text(AppStrings.t('btn_paste')),
                                   ),
                           ),
                         ),
@@ -1045,8 +1046,8 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
                                   ),
                             label: Text(
                               c.extracting
-                                  ? 'Extracting...'
-                                  : (typedIsPlaylist ? 'Load Playlist' : 'Extract'),
+                                  ? '${AppStrings.t('btn_extract')}...'
+                                  : (typedIsPlaylist ? 'Load Playlist' : AppStrings.t('btn_extract')),
                               style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14.5),
                             ),
                           ),
@@ -1075,7 +1076,7 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
                   const SizedBox(height: 12),
                   Row(
                     children: [
-                      const Icon(Icons.tips_and_updates_outlined, size: 15, color: AppTheme.emerald),
+                      Icon(Icons.tips_and_updates_outlined, size: 15, color: AppTheme.emerald),
                       const SizedBox(width: 6),
                       Expanded(
                         child: Text(
@@ -1156,14 +1157,14 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
                       child: CircularProgressIndicator(strokeWidth: 3.2, color: AppTheme.primary),
                     ),
                     const SizedBox(height: 18),
-                    const Text(
+                    Text(
                       'Analyzing media & fetching all HD / Audio streams...',
                       textAlign: TextAlign.center,
                       style: TextStyle(color: AppTheme.textPrimary, fontWeight: FontWeight.w700, fontSize: 15),
                     ),
                     const SizedBox(height: 6),
-                    const Text(
-                      'Takes ~6–10 seconds on YouTube HD • Instant when cached',
+                    Text(
+                      'Takes ~6â€“10 seconds on YouTube HD â€¢ Instant when cached',
                       textAlign: TextAlign.center,
                       style: TextStyle(color: AppTheme.textSecondary, fontSize: 12),
                     ),
@@ -1261,7 +1262,7 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
                               fit: BoxFit.cover,
                               errorBuilder: (_, _, _) => Container(
                                 color: AppTheme.surfaceLight,
-                                child: const Icon(Icons.playlist_play_rounded, color: AppTheme.cyan, size: 32),
+                                child: Icon(Icons.playlist_play_rounded, color: AppTheme.cyan, size: 32),
                               ),
                             ),
                             Positioned(
@@ -1276,7 +1277,7 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
                                 child: Row(
                                   mainAxisSize: MainAxisSize.min,
                                   children: [
-                                    const Icon(Icons.playlist_play_rounded, size: 13, color: AppTheme.cyan),
+                                    Icon(Icons.playlist_play_rounded, size: 13, color: AppTheme.cyan),
                                     const SizedBox(width: 2),
                                     Text(
                                       '$totalCount',
@@ -1312,7 +1313,7 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
                                   const Icon(Icons.playlist_add_check_rounded, size: 14, color: Colors.white),
                                   const SizedBox(width: 5),
                                   Text(
-                                    'PLAYLIST • $totalCount videos',
+                                    'PLAYLIST â€¢ $totalCount videos',
                                     style: const TextStyle(
                                       fontSize: 11,
                                       fontWeight: FontWeight.w800,
@@ -1361,7 +1362,7 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
                                     borderRadius: BorderRadius.circular(99),
                                     border: Border.all(color: Colors.white.withValues(alpha: 0.14)),
                                   ),
-                                  child: const Text(
+                                  child: Text(
                                     'Extract Single Video Instead',
                                     style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: AppTheme.cyan),
                                   ),
@@ -1411,7 +1412,7 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
                           const SizedBox(height: 4),
                           Text(
                             playlist.uploader,
-                            style: const TextStyle(fontSize: 12.5, color: AppTheme.textSecondary),
+                            style: TextStyle(fontSize: 12.5, color: AppTheme.textSecondary),
                           ),
                         ],
                       ],
@@ -1422,7 +1423,7 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
               const SizedBox(height: 16),
 
               // Quality Preset Picker
-              const Text(
+              Text(
                 'Download Quality for Selected Videos',
                 style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: AppTheme.textSecondary),
               ),
@@ -1507,7 +1508,7 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
                       const SizedBox(width: 10),
                       Text(
                         '$selectedCount / $totalCount ticked',
-                        style: const TextStyle(
+                        style: TextStyle(
                           fontSize: 12.5,
                           fontWeight: FontWeight.w700,
                           color: AppTheme.textSecondary,
@@ -1542,7 +1543,7 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
                       icon: const Icon(Icons.download_rounded, size: 18),
                       label: Text(
                         selectedCount > 0
-                            ? 'Download Selected ($selectedCount) • ${selectedPreset.quality}'
+                            ? 'Download Selected ($selectedCount) â€¢ ${selectedPreset.quality}'
                             : 'Select videos to download',
                         style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13.5),
                       ),
@@ -1630,13 +1631,13 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
                                   fit: BoxFit.cover,
                                   errorBuilder: (_, _, _) => Container(
                                     color: AppTheme.surfaceLight,
-                                    child: const Icon(Icons.movie_outlined, color: AppTheme.textSecondary, size: 20),
+                                    child: Icon(Icons.movie_outlined, color: AppTheme.textSecondary, size: 20),
                                   ),
                                 )
                               else
                                 Container(
                                   color: AppTheme.surfaceLight,
-                                  child: const Icon(Icons.movie_outlined, color: AppTheme.textSecondary, size: 20),
+                                  child: Icon(Icons.movie_outlined, color: AppTheme.textSecondary, size: 20),
                                 ),
                               if (entry.durationString.isNotEmpty)
                                 Positioned(
@@ -1687,7 +1688,7 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
                                 entry.uploader,
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(fontSize: 11.5, color: AppTheme.textSecondary),
+                                style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondary),
                               ),
                             ],
                           ],
@@ -1699,7 +1700,7 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
                     IconButton(
                       tooltip: 'Inspect all formats for this video',
                       onPressed: () => _triggerExtract(entry.url, false, null, null, true),
-                      icon: const Icon(Icons.tune_rounded, size: 18, color: AppTheme.textSecondary),
+                      icon: Icon(Icons.tune_rounded, size: 18, color: AppTheme.textSecondary),
                     ),
                   ],
                 ),
@@ -1723,7 +1724,7 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
       (Icons.public_rounded, '1,000+ Sites', AppTheme.primary),
     ];
 
-    const highlights = [
+    final highlights = [
       (Icons.hd_rounded, 'Up to 4K & 60fps', 'Lossless HD video + AAC audio remuxed into faststart MP4', AppTheme.primary),
       (Icons.headphones_rounded, 'Studio 320k MP3', '320 / 256 / 192 / 128 kbps MP3 & zero-reencode M4A/Opus', AppTheme.secondary),
       (Icons.radar_rounded, 'Browser Sniff HD', 'Captures decrypted .m3u8 streams on protected/mirror sites', AppTheme.emerald),
@@ -1812,7 +1813,7 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
                                 h.$3,
                                 maxLines: 2,
                                 overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(fontSize: 11.5, color: AppTheme.textSecondary, height: 1.3),
+                                style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondary, height: 1.3),
                               ),
                             ],
                           ),
@@ -1854,12 +1855,12 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
                         Image.network(
                           media.thumbnail!,
                           fit: BoxFit.cover,
-                          errorBuilder: (_, _, _) => const Center(
+                          errorBuilder: (_, _, _) => Center(
                             child: Icon(Icons.movie_outlined, size: 42, color: AppTheme.textSecondary),
                           ),
                         )
                       else
-                        const Center(
+                        Center(
                           child: Icon(Icons.movie_outlined, size: 42, color: AppTheme.textSecondary),
                         ),
                       // Subtle bottom vignette for readable overlay pills
@@ -1902,7 +1903,7 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
                     media.title,
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontSize: 17,
                       fontWeight: FontWeight.w800,
                       color: AppTheme.textPrimary,
@@ -1943,13 +1944,13 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
                       if (uploadDate != null) _MetaChip(icon: Icons.calendar_today_outlined, label: uploadDate),
                     ],
                   ),
-                  const SizedBox(height: 13),
+                  SizedBox(height: 13),
                   Wrap(
                     spacing: 8,
                     runSpacing: 8,
                     children: [
                       if (media.cached)
-                        const _MetaChip(
+                        _MetaChip(
                           icon: Icons.bolt_rounded,
                           label: 'Instant cache',
                           highlight: AppTheme.emerald,
@@ -2055,7 +2056,7 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
             Divider(height: 24, color: Colors.white.withValues(alpha: 0.08)),
             Text(
               media.description!,
-              style: const TextStyle(fontSize: 13, color: AppTheme.textSecondary, height: 1.45),
+              style: TextStyle(fontSize: 13, color: AppTheme.textSecondary, height: 1.45),
             ),
           ],
         ],
@@ -2106,7 +2107,7 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
               children: [
                 Row(
                   children: [
-                    const Text(
+                    Text(
                       'Save to',
                       style: TextStyle(
                         fontSize: 11,
@@ -2139,7 +2140,7 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
                   displayDir,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontSize: 12,
                     fontFamily: 'monospace',
                     color: AppTheme.textPrimary,
@@ -2155,7 +2156,7 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
               constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
               padding: const EdgeInsets.all(4),
               onPressed: () => setState(() => _customVideoSaveDir = null),
-              icon: const Icon(Icons.close_rounded, size: 17, color: AppTheme.textSecondary),
+              icon: Icon(Icons.close_rounded, size: 17, color: AppTheme.textSecondary),
             ),
           OutlinedButton.icon(
             onPressed: _pickCustomSaveFolder,
@@ -2262,9 +2263,9 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
                   const SizedBox(height: 1),
                   Text(
                     enabled
-                        ? 'Hidden from normal Download Center • Discreet completion notification'
+                        ? 'Hidden from normal Download Center â€¢ Discreet completion notification'
                         : 'Hide from normal Download Center list behind your Vault PIN',
-                    style: const TextStyle(fontSize: 11, color: AppTheme.textSecondary),
+                    style: TextStyle(fontSize: 11, color: AppTheme.textSecondary),
                   ),
                 ],
               ),
@@ -2324,7 +2325,7 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
                 children: [
                   Text(
                     hasSchedule
-                        ? 'Scheduled • ${_formatScheduleLabel(_scheduledAt!)}'
+                        ? 'Scheduled â€¢ ${_formatScheduleLabel(_scheduledAt!)}'
                         : 'Schedule Download Time',
                     style: TextStyle(
                       fontSize: 12.5,
@@ -2337,7 +2338,7 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
                     hasSchedule
                         ? 'Will auto-start at the scheduled time (you can also Start Now anytime)'
                         : 'Start immediately, or schedule for off-peak / later',
-                    style: const TextStyle(fontSize: 11, color: AppTheme.textSecondary),
+                    style: TextStyle(fontSize: 11, color: AppTheme.textSecondary),
                   ),
                 ],
               ),
@@ -2348,7 +2349,7 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
                 constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
                 padding: const EdgeInsets.all(4),
                 onPressed: () => setState(() => _scheduledAt = null),
-                icon: const Icon(Icons.close_rounded, size: 17, color: AppTheme.textSecondary),
+                icon: Icon(Icons.close_rounded, size: 17, color: AppTheme.textSecondary),
               ),
             OutlinedButton.icon(
               onPressed: _openSchedulePicker,
@@ -2432,7 +2433,7 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
               ),
               child: Row(
                 children: [
-                  const Icon(Icons.radar_rounded, size: 18, color: AppTheme.emerald),
+                  Icon(Icons.radar_rounded, size: 18, color: AppTheme.emerald),
                   const SizedBox(width: 10),
                   const Expanded(
                     child: Text(
@@ -2460,7 +2461,7 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
                 children: [
                   Text(
                     'No ${_activeTab.toLowerCase()} formats found directly.',
-                    style: const TextStyle(color: AppTheme.textSecondary),
+                    style: TextStyle(color: AppTheme.textSecondary),
                   ),
                   const SizedBox(height: 10),
                   FilledButton.icon(
@@ -2517,7 +2518,7 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
                               children: [
                                 Text(
                                   f.label,
-                                  style: const TextStyle(
+                                  style: TextStyle(
                                     fontSize: 14.5,
                                     fontWeight: FontWeight.w700,
                                     color: AppTheme.textPrimary,
@@ -2565,7 +2566,7 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
                                   ),
                                 ),
                                 if (f.resolution.isNotEmpty)
-                                  Text(f.resolution, style: const TextStyle(fontSize: 12, color: AppTheme.textSecondary)),
+                                  Text(f.resolution, style: TextStyle(fontSize: 12, color: AppTheme.textSecondary)),
                                 if (f.fps != null && f.fps! > 0)
                                   Text(
                                     '${f.fps} fps',
@@ -2576,13 +2577,13 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
                                     ),
                                   ),
                                 if (bitrateText != null)
-                                  Text('• $bitrateText', style: const TextStyle(fontSize: 12, color: AppTheme.textSecondary)),
+                                  Text('â€¢ $bitrateText', style: TextStyle(fontSize: 12, color: AppTheme.textSecondary)),
                                 if (f.vcodec.isNotEmpty)
-                                  Text('• ${f.vcodec}', style: const TextStyle(fontSize: 12, color: AppTheme.textSecondary)),
+                                  Text('â€¢ ${f.vcodec}', style: TextStyle(fontSize: 12, color: AppTheme.textSecondary)),
                                 if (f.acodec.isNotEmpty)
                                   Text(
-                                    '• ${isVideo ? 'Audio: ${f.acodec}' : f.acodec}',
-                                    style: const TextStyle(fontSize: 12, color: AppTheme.textSecondary),
+                                    'â€¢ ${isVideo ? 'Audio: ${f.acodec}' : f.acodec}',
+                                    style: TextStyle(fontSize: 12, color: AppTheme.textSecondary),
                                   ),
                               ],
                             ),
@@ -2602,7 +2603,7 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
                             ),
                             child: Text(
                               sizeText,
-                              style: const TextStyle(
+                              style: TextStyle(
                                 fontSize: 12,
                                 fontFamily: 'monospace',
                                 fontWeight: FontWeight.w700,
@@ -2695,7 +2696,7 @@ class _LiveActiveDownloadBanner extends StatelessWidget {
                       isProcessing
                           ? task.statusLine
                           : '${task.formatLabel}${extraCount > 0 ? ' (+$extraCount more)' : ''}',
-                      style: const TextStyle(fontSize: 11.5, color: AppTheme.textSecondary),
+                      style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondary),
                     ),
                   ],
                 ),
@@ -2704,7 +2705,7 @@ class _LiveActiveDownloadBanner extends StatelessWidget {
               IconButton(
                 tooltip: 'Cancel',
                 onPressed: onCancel,
-                icon: const Icon(Icons.close_rounded, size: 18, color: AppTheme.rose),
+                icon: Icon(Icons.close_rounded, size: 18, color: AppTheme.rose),
               ),
             ],
           ),

@@ -1,4 +1,4 @@
-import 'dart:async';
+﻿import 'dart:async';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import '../models/media_info.dart';
@@ -61,7 +61,7 @@ class _StreamPickerSheet extends StatelessWidget {
           children: [
             Row(
               children: [
-                const Icon(Icons.radar_rounded, color: AppTheme.emerald),
+                Icon(Icons.radar_rounded, color: AppTheme.emerald),
                 const SizedBox(width: 8),
                 Text(
                   'Detected Streams (${streams.length})',
@@ -70,7 +70,7 @@ class _StreamPickerSheet extends StatelessWidget {
               ],
             ),
             const SizedBox(height: 6),
-            const Text(
+            Text(
               'Tap a stream below (HLS m3u8 usually contains all 720p/1080p HD qualities):',
               style: TextStyle(fontSize: 12.5, color: AppTheme.textSecondary),
             ),
@@ -162,9 +162,9 @@ class _DesktopSnifferDialogState extends State<_DesktopSnifferDialog> {
       backgroundColor: AppTheme.surface,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(20),
-        side: const BorderSide(color: AppTheme.border),
+        side: BorderSide(color: AppTheme.border),
       ),
-      title: const Row(
+      title: Row(
         children: [
           Icon(Icons.radar_rounded, color: AppTheme.emerald),
           SizedBox(width: 10),
@@ -180,7 +180,7 @@ class _DesktopSnifferDialogState extends State<_DesktopSnifferDialog> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             if (_error != null)
-              Text(_error!, style: const TextStyle(color: AppTheme.rose, fontSize: 13))
+              Text(_error!, style: TextStyle(color: AppTheme.rose, fontSize: 13))
             else ...[
               Container(
                 padding: const EdgeInsets.all(12),
@@ -213,7 +213,7 @@ class _DesktopSnifferDialogState extends State<_DesktopSnifferDialog> {
               ),
               const SizedBox(height: 14),
               if (_streams.isEmpty)
-                const Padding(
+                Padding(
                   padding: EdgeInsets.symmetric(vertical: 20),
                   child: Center(
                     child: Text(
@@ -292,11 +292,11 @@ class _SniffedStreamTile extends StatelessWidget {
                 stream.url,
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,
-                style: const TextStyle(fontSize: 11.5, fontFamily: 'monospace', color: AppTheme.textSecondary),
+                style: TextStyle(fontSize: 11.5, fontFamily: 'monospace', color: AppTheme.textSecondary),
               ),
             ),
             const SizedBox(width: 8),
-            const Icon(Icons.arrow_forward_ios_rounded, size: 14, color: AppTheme.textPrimary),
+            Icon(Icons.arrow_forward_ios_rounded, size: 14, color: AppTheme.textPrimary),
           ],
         ),
       ),

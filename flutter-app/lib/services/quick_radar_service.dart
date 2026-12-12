@@ -361,6 +361,12 @@ class QuickRadarLanService {
         if (senderId.isEmpty || senderId == _localDeviceId) continue;
 
         final type = decoded['type']?.toString() ?? '';
+        if (type == 'bye') {
+          if (_discovered.remove(senderId) != null) {
+            _emitDevices();
+          }
+          continue;
+        }
         if (type == 'probe' && _visibleReceiverActive && _boundTcpPort > 0) {
           _sendBeaconTo(dg.address, dg.port);
         } else if (type == 'beacon' && _scanningActive) {
@@ -685,10 +691,31 @@ class QuickRadarLanService {
     return _boundTcpPort;
   }
 
+  Future<void> _broadcastBye() async {
+    final sock = _udpSocket;
+    if (sock == null) return;
+    final payload = utf8.encode(jsonEncode({
+      'app': 'VeloGrabQuickRadar',
+      'type': 'bye',
+      'v': 2,
+      'id': _localDeviceId,
+    }));
+    final targets = await _broadcastTargets();
+    for (final t in targets) {
+      try {
+        sock.send(payload, t, discoveryPort);
+      } catch (_) {}
+    }
+  }
+
   Future<void> stopVisibleReceiver() async {
+    final wasActive = _visibleReceiverActive;
     _visibleReceiverActive = false;
     _beaconTimer?.cancel();
     _beaconTimer = null;
+    if (wasActive) {
+      await _broadcastBye();
+    }
     for (final c in _pendingOffers.values) {
       if (!c.isCompleted) c.complete(false);
     }
@@ -723,10 +750,10 @@ class QuickRadarLanService {
       unawaited(_runActiveTcpDiscovery(includeFullSubnet: tick % 3 == 0));
     });
     _pruneTimer?.cancel();
-    _pruneTimer = Timer.periodic(const Duration(seconds: 4), (_) {
+    _pruneTimer = Timer.periodic(const Duration(seconds: 3), (_) {
       final now = DateTime.now();
       final before = _discovered.length;
-      _discovered.removeWhere((_, d) => now.difference(d.lastSeen).inSeconds > 14);
+      _discovered.removeWhere((_, d) => now.difference(d.lastSeen).inSeconds > 7);
       if (_discovered.length != before) _emitDevices();
     });
   }
@@ -778,6 +805,10 @@ class QuickRadarLanService {
       }
       if (req.method == 'POST' && path == '/radar/offer') {
         await _handleOfferRequest(req);
+        return;
+      }
+      if (req.method == 'GET' && path == '/radar/resume') {
+        await _handleResumeCheck(req);
         return;
       }
       if (req.method == 'POST' && path == '/radar/upload') {
@@ -1096,6 +1127,38 @@ class QuickRadarLanService {
     await req.response.close();
   }
 
+  static String computeTransferId(String fileName, int fileSize) {
+    return Sha256Hasher.hashBytes(utf8.encode('${_safeName(fileName)}:$fileSize')).substring(0, 16);
+  }
+
+  File _partFileFor(String tid) {
+    final safeTid = tid.replaceAll(RegExp(r'[^a-fA-F0-9]'), '');
+    return File(p.join(_outputDir, '.veloshare_${safeTid.isEmpty ? 'part' : safeTid}.part'));
+  }
+
+  Future<void> _handleResumeCheck(HttpRequest req) async {
+    if (_validateSession(req) == null) {
+      req.response
+        ..statusCode = HttpStatus.unauthorized
+        ..write('Unauthorized');
+      await req.response.close();
+      return;
+    }
+    final tid = (req.uri.queryParameters['tid'] ?? '').trim();
+    int offset = 0;
+    if (tid.isNotEmpty) {
+      final part = _partFileFor(tid);
+      if (await part.exists()) {
+        offset = await part.length();
+      }
+    }
+    req.response
+      ..statusCode = HttpStatus.ok
+      ..headers.contentType = ContentType.json
+      ..write(jsonEncode({'offset': offset}));
+    await req.response.close();
+  }
+
   Future<void> _handleUploadRequest(HttpRequest req) async {
     if (_validateSession(req) == null) {
       req.response
@@ -1109,14 +1172,22 @@ class QuickRadarLanService {
     final safeFileName = _safeName(rawName);
     final expectedSize = int.tryParse(req.uri.queryParameters['size'] ?? '') ??
         (req.contentLength > 0 ? req.contentLength : 0);
+    final tid = (req.uri.queryParameters['tid']?.trim().isNotEmpty == true)
+        ? req.uri.queryParameters['tid']!.trim()
+        : computeTransferId(safeFileName, expectedSize);
+    final requestedOffset = int.tryParse(req.headers.value('x-veloshare-offset') ?? '0') ?? 0;
+    final expectedSha = (req.headers.value('x-veloshare-sha256') ?? '').trim().toLowerCase();
 
     final dir = Directory(_outputDir);
     if (!await dir.exists()) {
       await dir.create(recursive: true);
     }
-    final outFile = _resolveUniqueFile(_outputDir, safeFileName);
-    final sink = outFile.openWrite();
-    int received = 0;
+
+    final partFile = _partFileFor(tid);
+    int existingLen = await partFile.exists() ? await partFile.length() : 0;
+    final bool canAppend = requestedOffset > 0 && existingLen == requestedOffset;
+    final sink = partFile.openWrite(mode: canAppend ? FileMode.append : FileMode.write);
+    int received = canAppend ? requestedOffset : 0;
     final sw = Stopwatch()..start();
     int lastEmitMs = 0;
 
@@ -1128,12 +1199,15 @@ class QuickRadarLanService {
         if (now - lastEmitMs >= 140) {
           lastEmitMs = now;
           final sec = now / 1000.0;
+          final transferredThisLeg = received - (canAppend ? requestedOffset : 0);
           _emitProgress(VeloShareProgress(
             active: true,
-            label: 'Receiving $safeFileName (Fast Wi-Fi)...',
+            label: canAppend
+                ? 'Resuming $safeFileName (Fast Wi-Fi)...'
+                : 'Receiving $safeFileName (Fast Wi-Fi)...',
             bytesTransferred: received,
             totalBytes: expectedSize > 0 ? expectedSize : received,
-            speedText: _formatSpeedText(sec > 0.05 ? received / sec : 0),
+            speedText: _formatSpeedText(sec > 0.05 ? transferredThisLeg / sec : 0),
             currentFileIndex: 1,
             totalFiles: 1,
           ));
@@ -1141,6 +1215,58 @@ class QuickRadarLanService {
       }
       await sink.flush();
       await sink.close();
+
+      // Verify completeness before finalizing (keep .part on disk if dropped mid-way for Resume!)
+      if (expectedSize > 0 && received < expectedSize) {
+        _emitProgress(VeloShareProgress(
+          active: false,
+          label: 'Transfer paused at $received/$expectedSize bytes (resumable)',
+          bytesTransferred: received,
+          totalBytes: expectedSize,
+        ));
+        req.response
+          ..statusCode = HttpStatus.conflict
+          ..headers.contentType = ContentType.json
+          ..write(jsonEncode({
+            'ok': false,
+            'resumable': true,
+            'offset': received,
+            'reason': 'Incomplete transfer — tap Resume to continue from $received bytes',
+          }));
+        await req.response.close();
+        return;
+      }
+
+      String? sha;
+      try {
+        sha = await Sha256Hasher.hashFileAsync(partFile.path);
+      } catch (_) {}
+
+      // Integrity check: if SHA-256 mismatches, delete corrupted part so clean Resume re-transfers it!
+      if (expectedSha.isNotEmpty && (sha == null || !_constantTimeEquals(sha, expectedSha))) {
+        try {
+          if (await partFile.exists()) await partFile.delete();
+        } catch (_) {}
+        _emitProgress(VeloShareProgress(
+          active: false,
+          label: 'Corrupted transfer detected — ready to resume cleanly',
+          bytesTransferred: 0,
+          totalBytes: expectedSize,
+        ));
+        req.response
+          ..statusCode = HttpStatus.conflict
+          ..headers.contentType = ContentType.json
+          ..write(jsonEncode({
+            'ok': false,
+            'corrupted': true,
+            'reason': 'SHA-256 integrity mismatch — file corrupted during transfer',
+          }));
+        await req.response.close();
+        return;
+      }
+
+      final outFile = _resolveUniqueFile(_outputDir, safeFileName);
+      await partFile.rename(outFile.path);
 
       final sec = sw.elapsedMilliseconds / 1000.0;
       _emitProgress(VeloShareProgress(
@@ -1152,11 +1278,6 @@ class QuickRadarLanService {
         currentFileIndex: 1,
         totalFiles: 1,
       ));
-
-      String? sha;
-      try {
-        sha = await Sha256Hasher.hashFileAsync(outFile.path);
-      } catch (_) {}
 
       final item = VeloShareTransferItem(
         id: 'radar_rx_${DateTime.now().millisecondsSinceEpoch}',
@@ -1179,11 +1300,10 @@ class QuickRadarLanService {
       await req.response.close();
     } catch (e) {
       try {
+        await sink.flush();
         await sink.close();
       } catch (_) {}
-      try {
-        if (await outFile.exists()) await outFile.delete();
-      } catch (_) {}
+      // Keep .part file intact on network drop so user can Resume right from where it stopped!
       rethrow;
     }
   }
@@ -1332,48 +1452,93 @@ class QuickRadarLanService {
         final f = validFiles[i];
         final name = p.basename(f.path);
         final size = await f.length();
-        final uploadUri = Uri.parse('http://${target.ip}:${target.port}/radar/upload').replace(
-          queryParameters: {'session': sessionId, 'name': name, 'size': '$size'},
-        );
-        final req = await client.postUrl(uploadUri);
-        req.bufferOutput = false;
-        req.headers
-          ..set('X-VeloRadar-Key', sessionKey)
-          ..set(HttpHeaders.contentTypeHeader, 'application/octet-stream')
-          ..set(HttpHeaders.contentLengthHeader, '$size');
+        final tid = computeTransferId(name, size);
+        final expectedSha = await Sha256Hasher.hashFileAsync(f.path) ?? '';
 
-        final raf = await f.open();
-        try {
-          int offset = 0;
-          while (offset < size) {
-            final toRead = min(_chunkSize, size - offset);
-            final bytes = await raf.read(toRead);
-            if (bytes.isEmpty) break;
-            req.add(bytes);
-            offset += bytes.length;
-            bytesSentAll += bytes.length;
-            final now = sw.elapsedMilliseconds;
-            if (now - lastEmitMs >= 120) {
-              lastEmitMs = now;
-              final sec = now / 1000.0;
-              onProgress?.call(VeloShareProgress(
-                active: true,
-                label: 'Sending $name (${i + 1}/${validFiles.length})...',
-                bytesTransferred: bytesSentAll,
-                totalBytes: totalBytesAll,
-                speedText: _formatSpeedText(sec > 0.05 ? bytesSentAll / sec : 0),
-                currentFileIndex: i + 1,
-                totalFiles: validFiles.length,
-              ));
+        bool fileDone = false;
+        for (int attempt = 0; attempt < 2 && !fileDone; attempt++) {
+          int resumeOffset = 0;
+          try {
+            final resumeUri = Uri.parse('http://${target.ip}:${target.port}/radar/resume')
+                .replace(queryParameters: {'session': sessionId, 'tid': tid});
+            final rReq = await client.getUrl(resumeUri);
+            rReq.headers.set('X-VeloRadar-Key', sessionKey);
+            final rResp = await rReq.close().timeout(const Duration(seconds: 6));
+            final rBody = await utf8.decoder.bind(rResp).join();
+            if (rResp.statusCode == HttpStatus.ok) {
+              final rJson = jsonDecode(rBody) as Map<String, dynamic>;
+              final off = (rJson['offset'] as num?)?.toInt() ?? 0;
+              if (off > 0 && off < size) {
+                resumeOffset = off;
+              }
             }
+          } catch (_) {}
+
+          final remainingBytes = size - resumeOffset;
+          if (resumeOffset > 0) {
+            bytesSentAll += resumeOffset;
           }
-        } finally {
-          await raf.close();
-        }
-        final resp = await req.close();
-        await resp.drain<void>();
-        if (resp.statusCode != HttpStatus.ok) {
-          throw Exception('Upload failed for $name (HTTP ${resp.statusCode}).');
+
+          final uploadUri = Uri.parse('http://${target.ip}:${target.port}/radar/upload').replace(
+            queryParameters: {'session': sessionId, 'name': name, 'size': '$size', 'tid': tid},
+          );
+          final req = await client.postUrl(uploadUri);
+          req.bufferOutput = false;
+          req.headers
+            ..set('X-VeloRadar-Key', sessionKey)
+            ..set('X-VeloShare-Offset', '$resumeOffset')
+            ..set('X-VeloShare-Sha256', expectedSha)
+            ..set(HttpHeaders.contentTypeHeader, 'application/octet-stream')
+            ..set(HttpHeaders.contentLengthHeader, '$remainingBytes');
+
+          final raf = await f.open();
+          try {
+            if (resumeOffset > 0) {
+              await raf.setPosition(resumeOffset);
+            }
+            int offset = resumeOffset;
+            while (offset < size) {
+              final toRead = min(_chunkSize, size - offset);
+              final bytes = await raf.read(toRead);
+              if (bytes.isEmpty) break;
+              req.add(bytes);
+              offset += bytes.length;
+              bytesSentAll += bytes.length;
+              final now = sw.elapsedMilliseconds;
+              if (now - lastEmitMs >= 120) {
+                lastEmitMs = now;
+                final sec = now / 1000.0;
+                onProgress?.call(VeloShareProgress(
+                  active: true,
+                  label: resumeOffset > 0
+                      ? 'Resuming $name (${i + 1}/${validFiles.length})...'
+                      : 'Sending $name (${i + 1}/${validFiles.length})...',
+                  bytesTransferred: bytesSentAll,
+                  totalBytes: totalBytesAll,
+                  speedText: _formatSpeedText(sec > 0.05 ? bytesSentAll / sec : 0),
+                  currentFileIndex: i + 1,
+                  totalFiles: validFiles.length,
+                ));
+              }
+            }
+          } finally {
+            await raf.close();
+          }
+          final resp = await req.close();
+          final respBody = await utf8.decoder.bind(resp).join();
+          if (resp.statusCode == HttpStatus.ok) {
+            fileDone = true;
+          } else if (resp.statusCode == HttpStatus.conflict && attempt == 0) {
+            // Corrupted or incomplete — auto-retry cleanly once!
+            continue;
+          } else {
+            String msg = 'Upload failed for $name (HTTP ${resp.statusCode}).';
+            try {
+              final j = jsonDecode(respBody);
+              if (j is Map && j['reason'] != null) msg = j['reason'].toString();
+            } catch (_) {}
+            throw Exception(msg);
+          }
         }
         sentItems.add(VeloShareTransferItem(
           id: 'radar_tx_${DateTime.now().millisecondsSinceEpoch}_$i',
@@ -1382,6 +1547,7 @@ class QuickRadarLanService {
           direction: 'sent',
           sizeBytes: size,
           filePath: f.path,
+          sha256: expectedSha.isNotEmpty ? expectedSha : null,
           timestamp: DateTime.now(),
         ));
       }

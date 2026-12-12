@@ -64,18 +64,31 @@ enum AccentPreset {
 }
 
 class AppTheme {
-  static const bg = Color(0xFF050814);
-  static const surface = Color(0xFF0C1224);
-  static const surfaceLight = Color(0xFF141D35);
-  static const border = Color(0xFF223052);
+  static bool _isDark = true;
+  static bool get isDark => _isDark;
+  static void setBrightness(Brightness brightness) {
+    _isDark = brightness == Brightness.dark;
+  }
+
+  // Dynamic Light/Dark palette with careful WCAG AA+ contrast in both modes
+  static Color get bg => _isDark ? const Color(0xFF050814) : const Color(0xFFF3F6FC);
+  static Color get surface => _isDark ? const Color(0xFF0C1224) : const Color(0xFFFFFFFF);
+  static Color get surfaceLight => _isDark ? const Color(0xFF141D35) : const Color(0xFFEAF0FA);
+  static Color get inputFill => _isDark ? const Color(0xFF060A16) : const Color(0xFFEEF3FB);
+  static Color get tileBg => _isDark ? const Color(0xFF060B18) : const Color(0xFFF6F8FD);
+  static Color get border => _isDark ? const Color(0xFF223052) : const Color(0xFFCBD5E1);
+  static Color get subtleBorder =>
+      _isDark ? Colors.white.withValues(alpha: 0.09) : const Color(0xFF0F172A).withValues(alpha: 0.10);
+  static Color get textPrimary => _isDark ? const Color(0xFFF8FAFC) : const Color(0xFF0F172A);
+  static Color get textSecondary => _isDark ? const Color(0xFF94A3B8) : const Color(0xFF475569);
+
+  // Carefully tuned semantic colors (high legibility on both obsidian & alabaster)
   static const primary = Color(0xFF6366F1);
   static const secondary = Color(0xFFA855F7);
-  static const cyan = Color(0xFF38BDF8);
-  static const emerald = Color(0xFF10B981);
-  static const amber = Color(0xFFF59E0B);
-  static const rose = Color(0xFFF43F5E);
-  static const textPrimary = Color(0xFFF8FAFC);
-  static const textSecondary = Color(0xFF94A3B8);
+  static Color get cyan => _isDark ? const Color(0xFF38BDF8) : const Color(0xFF0284C7);
+  static Color get emerald => _isDark ? const Color(0xFF10B981) : const Color(0xFF059669);
+  static Color get amber => _isDark ? const Color(0xFFF59E0B) : const Color(0xFFD97706);
+  static Color get rose => _isDark ? const Color(0xFFF43F5E) : const Color(0xFFE11D48);
 
   static AccentPreset _activeAccent = AccentPreset.indigo;
 
@@ -84,7 +97,8 @@ class AppTheme {
 
   static Color get accentPrimary => _activeAccent.primary;
   static Color get accentSecondary => _activeAccent.secondary;
-  static Color get accentHighlight => _activeAccent.highlight;
+  static Color get accentHighlight =>
+      _isDark ? _activeAccent.highlight : _activeAccent.primary;
 
   static LinearGradient get primaryGradient => LinearGradient(
         begin: Alignment.topLeft,
@@ -92,13 +106,42 @@ class AppTheme {
         colors: [_activeAccent.primary, _activeAccent.secondary],
       );
 
-  static LinearGradient get brandTextGradient => LinearGradient(
-        colors: [
-          Colors.white,
-          Color.lerp(Colors.white, _activeAccent.primary, 0.35) ?? Colors.white,
-          _activeAccent.highlight,
-        ],
-      );
+  static LinearGradient get brandTextGradient => _isDark
+      ? LinearGradient(
+          colors: [
+            Colors.white,
+            Color.lerp(Colors.white, _activeAccent.primary, 0.35) ?? Colors.white,
+            _activeAccent.highlight,
+          ],
+        )
+      : LinearGradient(
+          colors: [
+            const Color(0xFF0F172A),
+            _activeAccent.primary,
+            _activeAccent.secondary,
+          ],
+        );
+
+  static SnackBarThemeData _snackBarTheme({required bool dark}) {
+    return SnackBarThemeData(
+      behavior: SnackBarBehavior.floating,
+      elevation: 10,
+      backgroundColor: dark ? const Color(0xFF101933) : const Color(0xFF1E293B),
+      contentTextStyle: const TextStyle(
+        color: Color(0xFFF8FAFC),
+        fontSize: 13,
+        fontWeight: FontWeight.w600,
+      ),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(16),
+        side: BorderSide(
+          color: _activeAccent.primary.withValues(alpha: dark ? 0.42 : 0.35),
+          width: 1.1,
+        ),
+      ),
+      insetPadding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
+    );
+  }
 
   static ThemeData darkTheme([AccentPreset? preset]) {
     if (preset != null) _activeAccent = preset;
@@ -106,15 +149,16 @@ class AppTheme {
     final sColor = _activeAccent.secondary;
     final base = ThemeData.dark(useMaterial3: true);
     return base.copyWith(
-      scaffoldBackgroundColor: bg,
+      scaffoldBackgroundColor: const Color(0xFF050814),
       colorScheme: ColorScheme.dark(
         primary: pColor,
         secondary: sColor,
-        surface: surface,
-        error: rose,
+        surface: const Color(0xFF0C1224),
+        error: const Color(0xFFF43F5E),
       ),
+      snackBarTheme: _snackBarTheme(dark: true),
       cardTheme: CardThemeData(
-        color: surface.withValues(alpha: 0.78),
+        color: const Color(0xFF0C1224).withValues(alpha: 0.78),
         elevation: 0,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(22),
@@ -123,7 +167,7 @@ class AppTheme {
       ),
       outlinedButtonTheme: OutlinedButtonThemeData(
         style: OutlinedButton.styleFrom(
-          foregroundColor: textPrimary,
+          foregroundColor: const Color(0xFFF8FAFC),
           side: BorderSide(color: Colors.white.withValues(alpha: 0.14)),
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
         ),
@@ -147,10 +191,67 @@ class AppTheme {
       ),
     );
   }
+
+  static ThemeData lightTheme([AccentPreset? preset]) {
+    if (preset != null) _activeAccent = preset;
+    final pColor = _activeAccent.primary;
+    final sColor = _activeAccent.secondary;
+    final base = ThemeData.light(useMaterial3: true);
+    return base.copyWith(
+      scaffoldBackgroundColor: const Color(0xFFF3F6FC),
+      colorScheme: ColorScheme.light(
+        primary: pColor,
+        secondary: sColor,
+        surface: const Color(0xFFFFFFFF),
+        onSurface: const Color(0xFF0F172A),
+        error: const Color(0xFFE11D48),
+      ),
+      snackBarTheme: _snackBarTheme(dark: false),
+      cardTheme: CardThemeData(
+        color: const Color(0xFFFFFFFF),
+        elevation: 0,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(22),
+          side: BorderSide(color: const Color(0xFF0F172A).withValues(alpha: 0.08), width: 1),
+        ),
+      ),
+      outlinedButtonTheme: OutlinedButtonThemeData(
+        style: OutlinedButton.styleFrom(
+          foregroundColor: const Color(0xFF0F172A),
+          side: BorderSide(color: const Color(0xFF0F172A).withValues(alpha: 0.16)),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        ),
+      ),
+      chipTheme: base.chipTheme.copyWith(
+        backgroundColor: const Color(0xFFEEF3FB),
+        labelStyle: const TextStyle(color: Color(0xFF0F172A)),
+        side: BorderSide(color: const Color(0xFF0F172A).withValues(alpha: 0.10)),
+      ),
+      dividerTheme: DividerThemeData(
+        color: const Color(0xFF0F172A).withValues(alpha: 0.09),
+      ),
+      inputDecorationTheme: InputDecorationTheme(
+        filled: true,
+        fillColor: const Color(0xFFEEF3FB),
+        hintStyle: const TextStyle(color: Color(0xFF64748B)),
+        border: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(16),
+          borderSide: BorderSide(color: const Color(0xFF0F172A).withValues(alpha: 0.12)),
+        ),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(16),
+          borderSide: BorderSide(color: const Color(0xFF0F172A).withValues(alpha: 0.12)),
+        ),
+        focusedBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(16),
+          borderSide: BorderSide(color: pColor, width: 1.8),
+        ),
+      ),
+    );
+  }
 }
 
-/// Reusable translucent frosted card optimized for 60/120 FPS scrolling
-/// (uses layered translucent gradients instead of expensive per-card GPU blur).
+/// Reusable frosted card optimized for 60/120 FPS scrolling in both Dark & Light modes.
 class GlassCard extends StatelessWidget {
   final Widget child;
   final EdgeInsetsGeometry? padding;
@@ -169,7 +270,11 @@ class GlassCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final baseTint = tintColor ?? AppTheme.surface.withValues(alpha: 0.86);
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final defaultBorder = dark
+        ? Colors.white.withValues(alpha: 0.09)
+        : const Color(0xFF0F172A).withValues(alpha: 0.09);
+
     return ClipRRect(
       borderRadius: BorderRadius.circular(radius),
       child: Container(
@@ -180,22 +285,29 @@ class GlassCard extends StatelessWidget {
               : LinearGradient(
                   begin: Alignment.topLeft,
                   end: Alignment.bottomRight,
-                  colors: [
-                    const Color(0xFF131C36).withValues(alpha: 0.84),
-                    AppTheme.surface.withValues(alpha: 0.90),
-                  ],
+                  colors: dark
+                      ? [
+                          const Color(0xFF131C36).withValues(alpha: 0.86),
+                          const Color(0xFF0C1224).withValues(alpha: 0.92),
+                        ]
+                      : [
+                          const Color(0xFFFFFFFF),
+                          const Color(0xFFF8FAFF),
+                        ],
                 ),
-          color: tintColor != null ? baseTint : null,
+          color: tintColor,
           borderRadius: BorderRadius.circular(radius),
           border: Border.all(
-            color: borderColor ?? Colors.white.withValues(alpha: 0.09),
+            color: borderColor ?? defaultBorder,
             width: 1,
           ),
           boxShadow: [
             BoxShadow(
-              color: Colors.black.withValues(alpha: 0.26),
-              blurRadius: 20,
-              offset: const Offset(0, 8),
+              color: dark
+                  ? Colors.black.withValues(alpha: 0.26)
+                  : const Color(0xFF0F172A).withValues(alpha: 0.06),
+              blurRadius: dark ? 20 : 18,
+              offset: Offset(0, dark ? 8 : 6),
             ),
           ],
         ),
@@ -205,7 +317,7 @@ class GlassCard extends StatelessWidget {
   }
 }
 
-/// Ambient dark mesh gradient backdrop used behind the entire VeloGrab app.
+/// Ambient mesh gradient backdrop supporting both Obsidian Dark & Crisp Daylight modes.
 class AmbientBackdrop extends StatelessWidget {
   final Widget child;
 
@@ -213,23 +325,26 @@ class AmbientBackdrop extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final dark = Theme.of(context).brightness == Brightness.dark;
     return Stack(
       fit: StackFit.expand,
       children: [
-        const ColoredBox(color: AppTheme.bg),
+        ColoredBox(color: dark ? const Color(0xFF050814) : const Color(0xFFF3F6FC)),
         Positioned(
           top: -120,
           left: -90,
-          child: Container(
-            width: 340,
-            height: 340,
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              gradient: RadialGradient(
-                colors: [
-                  AppTheme.accentPrimary.withValues(alpha: 0.23),
-                  Colors.transparent,
-                ],
+          child: IgnorePointer(
+            child: Container(
+              width: 340,
+              height: 340,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                gradient: RadialGradient(
+                  colors: [
+                    AppTheme.accentPrimary.withValues(alpha: dark ? 0.23 : 0.11),
+                    Colors.transparent,
+                  ],
+                ),
               ),
             ),
           ),
@@ -237,16 +352,18 @@ class AmbientBackdrop extends StatelessWidget {
         Positioned(
           top: 140,
           right: -110,
-          child: Container(
-            width: 360,
-            height: 360,
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              gradient: RadialGradient(
-                colors: [
-                  AppTheme.accentSecondary.withValues(alpha: 0.17),
-                  Colors.transparent,
-                ],
+          child: IgnorePointer(
+            child: Container(
+              width: 360,
+              height: 360,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                gradient: RadialGradient(
+                  colors: [
+                    AppTheme.accentSecondary.withValues(alpha: dark ? 0.17 : 0.09),
+                    Colors.transparent,
+                  ],
+                ),
               ),
             ),
           ),
@@ -254,16 +371,18 @@ class AmbientBackdrop extends StatelessWidget {
         Positioned(
           bottom: -140,
           left: 120,
-          child: Container(
-            width: 340,
-            height: 340,
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              gradient: RadialGradient(
-                colors: [
-                  AppTheme.accentHighlight.withValues(alpha: 0.13),
-                  Colors.transparent,
-                ],
+          child: IgnorePointer(
+            child: Container(
+              width: 340,
+              height: 340,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                gradient: RadialGradient(
+                  colors: [
+                    AppTheme.accentHighlight.withValues(alpha: dark ? 0.13 : 0.08),
+                    Colors.transparent,
+                  ],
+                ),
               ),
             ),
           ),

@@ -1,15 +1,19 @@
-import 'dart:async';
+﻿import 'dart:async';
 import 'dart:ui';
 import 'package:flutter/material.dart';
+import '../l10n/app_strings.dart';
 import '../models/media_info.dart';
 import '../services/format_parser.dart';
+import '../services/quick_radar_service.dart';
 import '../state/app_controller.dart';
 import 'about_view.dart';
 import 'app_theme.dart';
 import 'downloader_view.dart';
 import 'downloads_view.dart';
+import 'quick_radar_widget.dart';
 import 'settings_view.dart';
 import 'share_view.dart';
+import 'velo_toast.dart';
 import 'watchlist_view.dart';
 
 class HomeShell extends StatefulWidget {
@@ -37,72 +41,89 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
     _lastSeenShareNavVersion = widget.controller.navigateToShareVersion;
     widget.controller.addListener(_onControllerChanged);
     _completedSub = widget.controller.completedStream.listen(_onDownloadCompleted);
+    _attachGlobalRadarHandlers();
+  }
+
+  void _attachGlobalRadarHandlers() {
+    widget.controller.attachRadarUiCallbacks(
+      onWifiPairRequest: (req) async {
+        if (!mounted) {
+          return const QuickRadarPairDecision(accepted: false, reason: 'App not ready');
+        }
+        final enteredPin = await showReceiverPinEntryDialog(
+          context,
+          requesterName: req.requesterName,
+          requesterPlatform: req.requesterPlatform,
+          transport: req.transport,
+          verifyPin: (typed) {
+            if (req.pinHash.startsWith('PREFIX:')) {
+              final prefix = req.pinHash.substring('PREFIX:'.length);
+              return QuickRadarLanService.hashPairingPin(typed, req.nonce).startsWith(prefix);
+            }
+            return QuickRadarLanService.verifyPairingPin(typed, req.nonce, req.pinHash);
+          },
+        );
+        if (enteredPin == null) {
+          return const QuickRadarPairDecision(accepted: false, reason: 'Incorrect PIN or declined');
+        }
+        final secret = QuickRadarLanService.generateSharedSecret();
+        final paired = TrustedRadarDevice(
+          deviceId: req.requesterId,
+          name: req.requesterName,
+          platform: req.requesterPlatform,
+          sharedSecret: secret,
+          btAddress: req.requesterBtAddress,
+          pairedAt: DateTime.now(),
+        );
+        await widget.controller.saveTrustedRadarDevice(paired);
+        if (mounted) {
+          VeloToast.success(
+            context,
+            'Paired with ${req.requesterName}',
+            subtitle: 'Now visible automatically on Quick Radar',
+          );
+        }
+        return QuickRadarPairDecision(
+          accepted: true,
+          pairedDevice: paired,
+          sharedSecret: secret,
+        );
+      },
+      onIncomingOffer: (offer) async {
+        if (!mounted) return false;
+        return showIncomingQuickOfferDialog(context, offer: offer);
+      },
+      onToast: (title, subtitle, {bool isError = false}) {
+        if (!mounted) return;
+        if (isError) {
+          VeloToast.error(context, title, subtitle: subtitle);
+        } else {
+          VeloToast.success(context, title, subtitle: subtitle);
+        }
+      },
+    );
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.paused || state == AppLifecycleState.hidden) {
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden ||
+        state == AppLifecycleState.detached) {
       widget.controller.lockVault();
+      unawaited(widget.controller.setAppForeground(false));
+    } else if (state == AppLifecycleState.resumed) {
+      unawaited(widget.controller.setAppForeground(true));
     }
   }
 
   void _onDownloadCompleted(DownloadTask task) {
     if (!mounted) return;
-    final sizeText = task.fileSize > 0 ? ' • ${formatFileSize(task.fileSize)}' : '';
+    final sizeText = task.fileSize > 0 ? ' â€¢ ${formatFileSize(task.fileSize)}' : '';
     final isPrivate = task.isPrivate;
-    final messenger = ScaffoldMessenger.of(context);
-    messenger.hideCurrentSnackBar();
-    messenger.showSnackBar(
-      SnackBar(
-        behavior: SnackBarBehavior.floating,
-        backgroundColor: isPrivate ? const Color(0xFF19102B) : const Color(0xFF0B1F1C),
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(16),
-          side: BorderSide(
-            color: (isPrivate ? const Color(0xFFA855F7) : AppTheme.emerald).withValues(alpha: 0.45),
-          ),
-        ),
-        duration: const Duration(seconds: 5),
-        content: Row(
-          children: [
-            Icon(
-              isPrivate ? Icons.shield_rounded : Icons.check_circle_rounded,
-              color: isPrivate ? const Color(0xFFA855F7) : AppTheme.emerald,
-              size: 22,
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    isPrivate ? 'Private Download Completed' : 'Download Completed',
-                    style: TextStyle(
-                      fontWeight: FontWeight.w800,
-                      fontSize: 13,
-                      color: isPrivate ? const Color(0xFFD8B4FE) : AppTheme.emerald,
-                    ),
-                  ),
-                  Text(
-                    isPrivate ? '1 private file saved to Vault$sizeText' : '${task.title}$sizeText',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(fontSize: 12.5, color: Colors.white),
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
-        action: SnackBarAction(
-          label: 'Downloads',
-          textColor: AppTheme.cyan,
-          onPressed: () {
-            if (mounted) setState(() => _selectedIndex = 1);
-          },
-        ),
-      ),
+    VeloToast.success(
+      context,
+      isPrivate ? 'Private Download Completed' : 'Download Completed',
+      subtitle: isPrivate ? '1 private file saved to Vault$sizeText' : '${task.title}$sizeText',
     );
   }
 
@@ -136,6 +157,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    widget.controller.detachRadarUiCallbacks();
     _completedSub?.cancel();
     widget.controller.removeListener(_onControllerChanged);
     super.dispose();
@@ -181,9 +203,9 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                   Container(
                     width: 210,
                     decoration: BoxDecoration(
-                      color: AppTheme.surface.withValues(alpha: 0.72),
+                      color: AppTheme.surface.withValues(alpha: AppTheme.isDark ? 0.72 : 0.94),
                       border: Border(
-                        right: BorderSide(color: Colors.white.withValues(alpha: 0.07)),
+                        right: BorderSide(color: AppTheme.subtleBorder),
                       ),
                     ),
                     child: SafeArea(
@@ -229,7 +251,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                                           ),
                                         ),
                                       ),
-                                      const Text(
+                                      Text(
                                         'Media Studio',
                                         style: TextStyle(fontSize: 11, color: AppTheme.textSecondary),
                                       ),
@@ -241,14 +263,14 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                             const SizedBox(height: 28),
                             _SidebarNavItem(
                               icon: Icons.auto_awesome_rounded,
-                              label: 'Extract',
+                              label: AppStrings.t('nav_extract'),
                               selected: _selectedIndex == 0,
                               onTap: () => _selectTab(0),
                             ),
                             const SizedBox(height: 6),
                             _SidebarNavItem(
                               icon: Icons.download_rounded,
-                              label: 'Downloads',
+                              label: AppStrings.t('nav_downloads'),
                               badgeCount: activeCount,
                               selected: _selectedIndex == 1,
                               onTap: () => _selectTab(1),
@@ -256,7 +278,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                             const SizedBox(height: 6),
                             _SidebarNavItem(
                               icon: Icons.swap_horiz_rounded,
-                              label: 'VeloShare',
+                              label: AppStrings.t('nav_share'),
                               badgeCount: shareBadgeCount,
                               selected: _selectedIndex == 2,
                               onTap: () => _selectTab(2),
@@ -264,7 +286,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                             const SizedBox(height: 6),
                             _SidebarNavItem(
                               icon: Icons.subscriptions_rounded,
-                              label: 'Watchlist',
+                              label: AppStrings.t('nav_watchlist'),
                               badgeCount: watchlistNewCount,
                               selected: _selectedIndex == 3,
                               onTap: () => _selectTab(3),
@@ -272,48 +294,77 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                             const SizedBox(height: 6),
                             _SidebarNavItem(
                               icon: Icons.tune_rounded,
-                              label: 'Settings',
+                              label: AppStrings.t('nav_settings'),
                               selected: _selectedIndex == 4,
                               onTap: () => _selectTab(4),
                             ),
                             const SizedBox(height: 6),
                             _SidebarNavItem(
                               icon: Icons.info_outline_rounded,
-                              label: 'About',
+                              label: AppStrings.t('nav_about'),
                               badgeCount: hasAppUpdate ? 1 : 0,
                               selected: _selectedIndex == 5,
                               onTap: () => _selectTab(5),
                             ),
                             const Spacer(),
-                            InkWell(
-                              onTap: () => _selectTab(5),
-                              borderRadius: BorderRadius.circular(14),
-                              child: Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
-                                decoration: BoxDecoration(
-                                  color: Colors.white.withValues(alpha: 0.04),
-                                  borderRadius: BorderRadius.circular(14),
-                                  border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
-                                ),
-                                child: const Row(
-                                  children: [
-                                    Icon(Icons.verified_rounded, size: 16, color: AppTheme.cyan),
-                                    SizedBox(width: 8),
-                                    Expanded(
-                                      child: Text(
-                                        '${AppMeta.appName} v${AppMeta.appVersion}',
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: TextStyle(
-                                          fontSize: 12,
-                                          fontWeight: FontWeight.w700,
-                                          color: AppTheme.textSecondary,
-                                        ),
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: InkWell(
+                                    onTap: () => _selectTab(5),
+                                    borderRadius: BorderRadius.circular(14),
+                                    child: Container(
+                                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+                                      decoration: BoxDecoration(
+                                        color: AppTheme.surfaceLight.withValues(alpha: 0.7),
+                                        borderRadius: BorderRadius.circular(14),
+                                        border: Border.all(color: AppTheme.subtleBorder),
+                                      ),
+                                      child: Row(
+                                        children: [
+                                          Icon(Icons.verified_rounded, size: 15, color: AppTheme.cyan),
+                                          const SizedBox(width: 6),
+                                          Expanded(
+                                            child: Text(
+                                              'v${AppMeta.appVersion}',
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: TextStyle(
+                                                fontSize: 12,
+                                                fontWeight: FontWeight.w700,
+                                                color: AppTheme.textSecondary,
+                                              ),
+                                            ),
+                                          ),
+                                        ],
                                       ),
                                     ),
-                                  ],
+                                  ),
                                 ),
-                              ),
+                                const SizedBox(width: 6),
+                                Tooltip(
+                                  message: AppTheme.isDark ? 'Switch to Light Mode' : 'Switch to Dark Mode',
+                                  child: InkWell(
+                                    onTap: () => widget.controller.setThemeMode(
+                                      AppTheme.isDark ? ThemeMode.light : ThemeMode.dark,
+                                    ),
+                                    borderRadius: BorderRadius.circular(14),
+                                    child: Container(
+                                      padding: const EdgeInsets.all(10),
+                                      decoration: BoxDecoration(
+                                        color: AppTheme.surfaceLight.withValues(alpha: 0.7),
+                                        borderRadius: BorderRadius.circular(14),
+                                        border: Border.all(color: AppTheme.subtleBorder),
+                                      ),
+                                      child: Icon(
+                                        AppTheme.isDark ? Icons.light_mode_rounded : Icons.dark_mode_rounded,
+                                        size: 17,
+                                        color: AppTheme.amber,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ],
                             ),
                           ],
                         ),
@@ -350,12 +401,12 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                     height: 64,
                     padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
                     decoration: BoxDecoration(
-                      color: AppTheme.surface.withValues(alpha: 0.85),
+                      color: AppTheme.surface.withValues(alpha: AppTheme.isDark ? 0.86 : 0.96),
                       borderRadius: BorderRadius.circular(26),
-                      border: Border.all(color: Colors.white.withValues(alpha: 0.11)),
+                      border: Border.all(color: AppTheme.subtleBorder),
                       boxShadow: [
                         BoxShadow(
-                          color: Colors.black.withValues(alpha: 0.45),
+                          color: Colors.black.withValues(alpha: AppTheme.isDark ? 0.45 : 0.12),
                           blurRadius: 24,
                           offset: const Offset(0, 8),
                         ),
@@ -366,7 +417,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                         Expanded(
                           child: _FloatingNavPill(
                             icon: Icons.auto_awesome_rounded,
-                            label: 'Extract',
+                            label: AppStrings.t('nav_extract'),
                             selected: _selectedIndex == 0,
                             onTap: () => _selectTab(0),
                           ),
@@ -374,7 +425,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                         Expanded(
                           child: _FloatingNavPill(
                             icon: Icons.download_rounded,
-                            label: 'Down',
+                            label: AppStrings.t('nav_downloads'),
                             badgeCount: activeCount,
                             selected: _selectedIndex == 1,
                             onTap: () => _selectTab(1),
@@ -383,7 +434,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                         Expanded(
                           child: _FloatingNavPill(
                             icon: Icons.swap_horiz_rounded,
-                            label: 'Share',
+                            label: AppStrings.t('nav_share_short'),
                             badgeCount: shareBadgeCount,
                             selected: _selectedIndex == 2,
                             onTap: () => _selectTab(2),
@@ -392,7 +443,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                         Expanded(
                           child: _FloatingNavPill(
                             icon: Icons.subscriptions_rounded,
-                            label: 'Watch',
+                            label: AppStrings.t('nav_watchlist'),
                             badgeCount: watchlistNewCount,
                             selected: _selectedIndex == 3,
                             onTap: () => _selectTab(3),
@@ -401,7 +452,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                         Expanded(
                           child: _FloatingNavPill(
                             icon: Icons.tune_rounded,
-                            label: 'Settings',
+                            label: AppStrings.t('nav_settings'),
                             selected: _selectedIndex == 4,
                             onTap: () => _selectTab(4),
                           ),
@@ -409,7 +460,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                         Expanded(
                           child: _FloatingNavPill(
                             icon: Icons.info_outline_rounded,
-                            label: 'About',
+                            label: AppStrings.t('nav_about'),
                             badgeCount: hasAppUpdate ? 1 : 0,
                             selected: _selectedIndex == 5,
                             onTap: () => _selectTab(5),

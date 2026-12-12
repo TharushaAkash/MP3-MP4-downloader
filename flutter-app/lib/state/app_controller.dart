@@ -1,11 +1,12 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
+import '../l10n/app_strings.dart';
 import '../models/media_info.dart';
 import '../models/watchlist_item.dart';
 import '../services/desktop_bridge.dart';
@@ -18,12 +19,35 @@ import '../services/update_checker.dart';
 import '../services/velo_share_server.dart';
 import '../ui/app_theme.dart';
 
+class ResumableShareJob {
+  final String kind; // 'qr_pull' | 'qr_push' | 'radar_send'
+  final String label;
+  final String? qrUrl;
+  final RadarDevice? targetDevice;
+  final List<String> filePaths;
+  final String errorReason;
+  final DateTime timestamp;
+
+  const ResumableShareJob({
+    required this.kind,
+    required this.label,
+    this.qrUrl,
+    this.targetDevice,
+    this.filePaths = const [],
+    required this.errorReason,
+    required this.timestamp,
+  });
+}
+
 class AppController extends ChangeNotifier {
   static const _historyKey = 'download_history_v1';
   static const _downloadDirKey = 'custom_download_dir_v1';
   static const _maxConcurrentKey = 'max_concurrent_downloads_v1';
   static const _speedLimitKey = 'download_speed_limit_v1';
   static const _accentPresetKey = 'accent_preset_v1';
+  static const _themeModeKey = 'app_theme_mode_v1';
+  static const _languageKey = 'app_language_v1';
+  static const _radarDeviceNameKey = 'radar_device_name_v1';
   static const _embedMp3MetadataKey = 'embed_mp3_metadata_v1';
   static const _desktopBrowserCookiesKey = 'desktop_browser_cookies_v1';
   static const _customCookiesFileKey = 'custom_cookies_file_v1';
@@ -74,6 +98,8 @@ class AppController extends ChangeNotifier {
   int maxConcurrentDownloads = 2; // 1..4
   String speedLimit = ''; // '' = Unlimited, else '1M', '2M', '5M', '10M', '20M'
   AccentPreset accentPreset = AccentPreset.indigo;
+  ThemeMode themeMode = ThemeMode.dark;
+  AppLanguage appLanguage = AppLanguage.en;
   bool embedMp3Metadata = true;
   String desktopBrowserCookies = '';
   String customCookiesFile = '';
@@ -111,6 +137,27 @@ class AppController extends ChangeNotifier {
   bool radarAutoAcceptTrusted = false;
   String? pendingVeloShareQrUrl;
   String? latestReceivedClipboard;
+  ResumableShareJob? pendingResumableShare;
+
+  // Global Auto-Active Quick Radar Presence (auto-ON while app is open, auto-OFF on close)
+  final QuickRadarLanService radarService = QuickRadarLanService();
+  StreamSubscription<List<RadarDevice>>? _radarDevicesSub;
+  StreamSubscription<VeloShareProgress>? _radarProgressSub;
+  List<RadarDevice> discoveredWifiRadarDevices = const [];
+  VeloShareProgress? globalRadarProgress;
+  String radarDeviceName = '';
+  bool radarVisible = false;
+  bool radarUserDisabled = false;
+  bool radarAllowNewPairing = true;
+  bool radarWifiListening = false;
+  bool radarBtListening = false;
+  bool btSupported = false;
+  bool btEnabled = false;
+  String radarLocalIp = '';
+
+  Future<QuickRadarPairDecision> Function(QuickRadarPairRequest req)? _uiWifiPairHandler;
+  Future<bool> Function(QuickRadarIncomingOffer offer)? _uiIncomingOfferHandler;
+  void Function(String title, String? subtitle, {bool isError})? _uiToastHandler;
 
   bool extracting = false;
   int _extractSeq = 0;
@@ -297,6 +344,260 @@ class AppController extends ChangeNotifier {
     } catch (_) {}
   }
 
+  Future<void> setThemeMode(ThemeMode mode) async {
+    if (themeMode == mode) return;
+    themeMode = mode;
+    notifyListeners();
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final str = mode == ThemeMode.light
+          ? 'light'
+          : (mode == ThemeMode.system ? 'system' : 'dark');
+      await prefs.setString(_themeModeKey, str);
+    } catch (_) {}
+  }
+
+  Future<void> setLanguage(AppLanguage lang) async {
+    if (appLanguage == lang) return;
+    appLanguage = lang;
+    AppStrings.setLanguage(lang);
+    notifyListeners();
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_languageKey, lang.code);
+    } catch (_) {}
+  }
+
+  void setPendingResumableShare(ResumableShareJob? job) {
+    pendingResumableShare = job;
+    notifyListeners();
+  }
+
+  Future<void> setRadarDeviceName(String name) async {
+    final trimmed = name.trim();
+    if (trimmed.isEmpty) return;
+    radarDeviceName = trimmed;
+    notifyListeners();
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_radarDeviceNameKey, trimmed);
+    } catch (_) {}
+  }
+
+  void setRadarAllowNewPairing(bool allow) {
+    radarAllowNewPairing = allow;
+    radarService.setAllowNewPairing(allow);
+    notifyListeners();
+  }
+
+  void attachRadarUiCallbacks({
+    required Future<QuickRadarPairDecision> Function(QuickRadarPairRequest req) onWifiPairRequest,
+    required Future<bool> Function(QuickRadarIncomingOffer offer) onIncomingOffer,
+    required void Function(String title, String? subtitle, {bool isError}) onToast,
+  }) {
+    _uiWifiPairHandler = onWifiPairRequest;
+    _uiIncomingOfferHandler = onIncomingOffer;
+    _uiToastHandler = onToast;
+  }
+
+  void detachRadarUiCallbacks() {
+    _uiWifiPairHandler = null;
+    _uiIncomingOfferHandler = null;
+    _uiToastHandler = null;
+  }
+
+  String get effectiveRadarDeviceName {
+    if (radarDeviceName.trim().isNotEmpty) return radarDeviceName.trim();
+    try {
+      final h = Platform.localHostname.trim();
+      if (h.isNotEmpty && h.toLowerCase() != 'localhost') return h;
+    } catch (_) {}
+    return Platform.isWindows ? 'Windows PC' : 'Android Phone';
+  }
+
+  /// Automatically starts Quick Radar Receiver (with Pairing Mode ON) + continuous
+  /// auto-updating Radar scanning whenever VeloGrab is open in the foreground.
+  Future<void> startGlobalQuickRadar({bool forceEnable = false}) async {
+    if (radarUserDisabled && !forceEnable) {
+      await _startRadarScannerOnly();
+      return;
+    }
+    if (forceEnable) radarUserDisabled = false;
+    final outDir = veloShareOutputDir;
+    if (outDir.isEmpty) return;
+
+    if (localRadarDeviceId.isNotEmpty) {
+      radarService.setLocalDeviceId(localRadarDeviceId);
+    }
+
+    _radarDevicesSub ??= radarService.devicesStream.listen((devs) {
+      discoveredWifiRadarDevices = devs;
+      for (final d in devs) {
+        final td = findTrustedRadarDevice(d.deviceId);
+        if (td != null && d.ip != null && d.ip!.isNotEmpty && td.lastIp != d.ip) {
+          unawaited(saveTrustedRadarDevice(td.copyWith(lastIp: d.ip)));
+        }
+      }
+      notifyListeners();
+    });
+    _radarProgressSub ??= radarService.progressStream.listen((prog) {
+      globalRadarProgress = prog.active ? prog : null;
+      notifyListeners();
+    });
+
+    BluetoothQuickShareChannel.attachCallbacks(
+      onIncomingOffer: _handleGlobalBtOfferOrPair,
+      onProgress: (prog) {
+        globalRadarProgress = prog.active ? prog : null;
+        notifyListeners();
+      },
+      onItemReceived: (item) async {
+        if (item.kind == 'clipboard' &&
+            (item.textContent ?? '').startsWith('__VELOGRAB_PAIR_REQ__:')) {
+          return;
+        }
+        await recordVeloShareItem(item);
+        _uiToastHandler?.call(
+          item.kind == 'clipboard' ? 'Clipboard Received' : 'File Received via Quick Radar',
+          item.title,
+        );
+      },
+      onError: (msg) {
+        _uiToastHandler?.call('Quick Radar Notice', msg, isError: true);
+      },
+    );
+
+    bool wifiOk = false;
+    bool btOk = false;
+
+    try {
+      await radarService.startVisibleReceiver(
+        outputDir: outDir,
+        deviceName: effectiveRadarDeviceName,
+        allowNewPairing: radarAllowNewPairing,
+        trustedLookup: findTrustedRadarDevice,
+        autoAcceptTrusted: () => radarAutoAcceptTrusted,
+        onPairRequest: (req) async {
+          final h = _uiWifiPairHandler;
+          if (h == null) {
+            return const QuickRadarPairDecision(accepted: false, reason: 'App UI is busy');
+          }
+          return h(req);
+        },
+        onIncomingOffer: (offer) async {
+          final h = _uiIncomingOfferHandler;
+          if (h == null) return false;
+          return h(offer);
+        },
+        onItemReceived: (item) async {
+          await recordVeloShareItem(item);
+          _uiToastHandler?.call(
+            item.kind == 'clipboard' ? 'Clipboard Received ✓' : 'File Received ✓',
+            item.title,
+          );
+        },
+      );
+      wifiOk = true;
+    } catch (_) {}
+
+    try {
+      final st = await BluetoothQuickShareChannel.getStatus();
+      btSupported = st.supported;
+      btEnabled = st.enabled;
+      if (radarDeviceName.isEmpty && st.name.isNotEmpty && !Platform.isWindows) {
+        radarDeviceName = st.name;
+      }
+      if (st.supported && st.enabled) {
+        btOk = await BluetoothQuickShareChannel.startServer(
+          outputDir: outDir,
+          deviceName: effectiveRadarDeviceName,
+        );
+      }
+    } catch (_) {}
+
+    radarLocalIp = await LanBeamServer.detectLocalLanIp() ?? '';
+    radarWifiListening = wifiOk;
+    radarBtListening = btOk;
+    radarVisible = wifiOk || btOk;
+    await _startRadarScannerOnly();
+    notifyListeners();
+  }
+
+  Future<void> _startRadarScannerOnly() async {
+    try {
+      final knownIps = trustedRadarDevices
+          .map((d) => d.lastIp)
+          .whereType<String>()
+          .where((s) => s.isNotEmpty)
+          .toList();
+      await radarService.startScanning(knownPeerIps: knownIps);
+    } catch (_) {}
+  }
+
+  Future<void> setRadarVisibleManual(bool enable) async {
+    if (!enable) {
+      radarUserDisabled = true;
+      await radarService.stopVisibleReceiver();
+      await BluetoothQuickShareChannel.stopServer();
+      radarVisible = false;
+      radarWifiListening = false;
+      radarBtListening = false;
+      notifyListeners();
+      return;
+    }
+    await startGlobalQuickRadar(forceEnable: true);
+  }
+
+  /// Called by HomeShell lifecycle observer:
+  /// - Background / Close -> broadcasts `bye` & stops receiver so device disappears from Radars immediately!
+  /// - Foreground / Open -> auto-resumes presence & scanning!
+  Future<void> setAppForeground(bool foreground) async {
+    if (!foreground) {
+      await radarService.stopVisibleReceiver();
+      await radarService.stopScanning();
+      await BluetoothQuickShareChannel.stopServer();
+      radarVisible = false;
+      radarWifiListening = false;
+      radarBtListening = false;
+      discoveredWifiRadarDevices = const [];
+      notifyListeners();
+    } else {
+      await startGlobalQuickRadar();
+    }
+  }
+
+  Future<bool> _handleGlobalBtOfferOrPair(QuickRadarIncomingOffer offer) async {
+    if (offer.pin.startsWith('PAIR:')) {
+      if (!radarAllowNewPairing) return false;
+      final parts = offer.pin.split(':');
+      if (parts.length < 3) return false;
+      final expectedPrefix = parts[1];
+      final nonce = parts[2];
+      final h = _uiWifiPairHandler;
+      if (h == null) return false;
+      final preview = offer.clipboardPreview ?? '';
+      final remoteId = preview.startsWith('__VELOGRAB_PAIR_REQ__:')
+          ? preview.substring('__VELOGRAB_PAIR_REQ__:'.length).trim()
+          : 'bt_${offer.senderName}';
+      final decision = await h(QuickRadarPairRequest(
+        requestId: offer.requestId,
+        requesterId: remoteId.isNotEmpty ? remoteId : 'bt_${DateTime.now().millisecondsSinceEpoch}',
+        requesterName: offer.senderName,
+        requesterPlatform: offer.senderPlatform,
+        transport: RadarTransport.bluetooth,
+        nonce: nonce,
+        pinHash: 'PREFIX:$expectedPrefix',
+      ));
+      return decision.accepted;
+    }
+    if (radarAutoAcceptTrusted && trustedRadarDevices.isNotEmpty) {
+      return true;
+    }
+    final h = _uiIncomingOfferHandler;
+    if (h == null) return false;
+    return h(offer);
+  }
+
   Future<void> recordVeloShareItem(VeloShareTransferItem item) async {
     shareHistory.insert(0, item);
     if (item.kind == 'clipboard' &&
@@ -402,6 +703,9 @@ class AppController extends ChangeNotifier {
       }
     }
 
+    // Auto-activate Quick Radar presence + pairing mode while app is open
+    unawaited(startGlobalQuickRadar());
+
     // Silent background check for newer GitHub releases
     unawaited(checkForAppUpdate(silent: true));
 
@@ -481,6 +785,13 @@ class AppController extends ChangeNotifier {
       speedLimit = prefs.getString(_speedLimitKey) ?? '';
       accentPreset = AccentPreset.fromId(prefs.getString(_accentPresetKey));
       AppTheme.setAccent(accentPreset);
+      final savedTheme = prefs.getString(_themeModeKey) ?? 'dark';
+      themeMode = savedTheme == 'light'
+          ? ThemeMode.light
+          : (savedTheme == 'system' ? ThemeMode.system : ThemeMode.dark);
+      appLanguage = AppLanguage.fromCode(prefs.getString(_languageKey));
+      AppStrings.setLanguage(appLanguage);
+      radarDeviceName = prefs.getString(_radarDeviceNameKey) ?? '';
       embedMp3Metadata = prefs.getBool(_embedMp3MetadataKey) ?? true;
       desktopBrowserCookies = prefs.getString(_desktopBrowserCookiesKey) ?? '';
       customCookiesFile = prefs.getString(_customCookiesFileKey) ?? '';
@@ -2243,6 +2554,10 @@ class AppController extends ChangeNotifier {
     _progressSub?.cancel();
     _sharedSub?.cancel();
     _incomingShareFilesSub?.cancel();
+    _radarDevicesSub?.cancel();
+    _radarProgressSub?.cancel();
+    unawaited(radarService.dispose());
+    unawaited(BluetoothQuickShareChannel.stopServer());
     _completedController.close();
     _engine.dispose();
     super.dispose();

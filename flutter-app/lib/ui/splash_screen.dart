@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+﻿import 'package:flutter/material.dart';
 import '../state/app_controller.dart';
 import 'app_theme.dart';
 import 'home_shell.dart';
@@ -167,7 +167,7 @@ class _SplashScreenState extends State<SplashScreen> with TickerProviderStateMix
                           ),
                         ),
                         const SizedBox(height: 6),
-                        const Text(
+                        Text(
                           'Ultra-Fast Video & Audio Studio',
                           style: TextStyle(
                             fontSize: 13.5,
@@ -181,7 +181,7 @@ class _SplashScreenState extends State<SplashScreen> with TickerProviderStateMix
                           width: 132,
                           child: ClipRRect(
                             borderRadius: BorderRadius.circular(99),
-                            child: const LinearProgressIndicator(
+                            child: LinearProgressIndicator(
                               minHeight: 3.5,
                               backgroundColor: AppTheme.surfaceLight,
                               color: AppTheme.primary,

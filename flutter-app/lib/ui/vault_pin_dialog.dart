@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+﻿import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../state/app_controller.dart';
 import 'app_theme.dart';
@@ -6,7 +6,7 @@ import 'app_theme.dart';
 enum VaultPinMode { setup, unlock, change }
 
 /// Shows a sleek glassmorphic PIN dialog for setting up, unlocking, or changing
-/// the VeloGrab Private Vault PIN (4–6 digits). Returns true on success.
+/// the VeloGrab Private Vault PIN (4â€“6 digits). Returns true on success.
 Future<bool> showVaultPinDialog(
   BuildContext context, {
   required VaultPinMode mode,
@@ -98,14 +98,14 @@ class _VaultPinDialogState extends State<_VaultPinDialog> {
   String get _subtitle {
     switch (widget.mode) {
       case VaultPinMode.unlock:
-        return 'Enter your 4–6 digit Private Vault PIN';
+        return 'Enter your 4â€“6 digit Private Vault PIN';
       case VaultPinMode.setup:
         return _step == 0
-            ? 'Choose a 4–6 digit PIN to hide private downloads'
+            ? 'Choose a 4â€“6 digit PIN to hide private downloads'
             : 'Re-enter your PIN to confirm';
       case VaultPinMode.change:
         if (_step == 0) return 'Enter your existing Private Vault PIN';
-        if (_step == 1) return 'Choose a new 4–6 digit PIN';
+        if (_step == 1) return 'Choose a new 4â€“6 digit PIN';
         return 'Re-enter your new PIN to confirm';
     }
   }
@@ -143,7 +143,7 @@ class _VaultPinDialogState extends State<_VaultPinDialog> {
         if (mounted) Navigator.of(context).pop(true);
       } else {
         setState(() {
-          _error = 'Incorrect PIN — try again';
+          _error = 'Incorrect PIN â€” try again';
           _entered = '';
         });
       }
@@ -161,7 +161,7 @@ class _VaultPinDialogState extends State<_VaultPinDialog> {
       } else {
         if (_entered != _firstPin) {
           setState(() {
-            _error = 'PINs do not match — start again';
+            _error = 'PINs do not match â€” start again';
             _firstPin = '';
             _entered = '';
             _step = 0;
@@ -199,7 +199,7 @@ class _VaultPinDialogState extends State<_VaultPinDialog> {
     } else {
       if (_entered != _firstPin) {
         setState(() {
-          _error = 'New PINs do not match — re-enter';
+          _error = 'New PINs do not match â€” re-enter';
           _firstPin = '';
           _entered = '';
           _step = 1;
@@ -282,14 +282,14 @@ class _VaultPinDialogState extends State<_VaultPinDialog> {
                           ),
                           Text(
                             _subtitle,
-                            style: const TextStyle(fontSize: 11.5, color: AppTheme.textSecondary),
+                            style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondary),
                           ),
                         ],
                       ),
                     ),
                     IconButton(
                       onPressed: () => Navigator.of(context).pop(false),
-                      icon: const Icon(Icons.close_rounded, color: AppTheme.textSecondary),
+                      icon: Icon(Icons.close_rounded, color: AppTheme.textSecondary),
                     ),
                   ],
                 ),
@@ -325,7 +325,7 @@ class _VaultPinDialogState extends State<_VaultPinDialog> {
                   child: _error != null
                       ? Text(
                           _error!,
-                          style: const TextStyle(
+                          style: TextStyle(
                             fontSize: 12,
                             fontWeight: FontWeight.w700,
                             color: AppTheme.rose,
@@ -333,7 +333,7 @@ class _VaultPinDialogState extends State<_VaultPinDialog> {
                         )
                       : Text(
                           '${_entered.length}/6 digits',
-                          style: const TextStyle(fontSize: 11, color: AppTheme.textSecondary),
+                          style: TextStyle(fontSize: 11, color: AppTheme.textSecondary),
                         ),
                 ),
                 const SizedBox(height: 12),

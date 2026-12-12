@@ -1,4 +1,4 @@
-import 'dart:io';
+﻿import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:qr_flutter/qr_flutter.dart';
@@ -40,7 +40,7 @@ Future<void> showQrLinkDialog(
                       child: const Icon(Icons.qr_code_2_rounded, size: 20, color: Colors.white),
                     ),
                     const SizedBox(width: 11),
-                    const Expanded(
+                    Expanded(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
@@ -57,7 +57,7 @@ Future<void> showQrLinkDialog(
                     ),
                     IconButton(
                       onPressed: () => Navigator.of(ctx).pop(),
-                      icon: const Icon(Icons.close_rounded, color: AppTheme.textSecondary),
+                      icon: Icon(Icons.close_rounded, color: AppTheme.textSecondary),
                     ),
                   ],
                 ),
@@ -105,7 +105,7 @@ Future<void> showQrLinkDialog(
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   textAlign: TextAlign.center,
-                  style: const TextStyle(fontSize: 11.5, color: AppTheme.textSecondary),
+                  style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondary),
                 ),
                 const SizedBox(height: 14),
                 Container(
@@ -120,7 +120,7 @@ Future<void> showQrLinkDialog(
                     children: [
                       Icon(Icons.qr_code_scanner_rounded, size: 17, color: AppTheme.accentHighlight),
                       const SizedBox(width: 8),
-                      const Expanded(
+                      Expanded(
                         child: Text(
                           'Open VeloGrab on Android and tap the QR Scan icon on Home.',
                           style: TextStyle(fontSize: 11.5, color: AppTheme.textPrimary, height: 1.35),
@@ -332,7 +332,7 @@ class _LanBeamDialogState extends State<_LanBeamDialog> {
                       width: 38,
                       height: 38,
                       decoration: BoxDecoration(
-                        gradient: const LinearGradient(
+                        gradient: LinearGradient(
                           colors: [AppTheme.cyan, AppTheme.emerald],
                         ),
                         borderRadius: BorderRadius.circular(12),
@@ -350,16 +350,16 @@ class _LanBeamDialogState extends State<_LanBeamDialog> {
                           ),
                           Text(
                             isAndroid
-                                ? 'Phone → PC / Phone over local Wi-Fi (0 data)'
-                                : 'PC → Phone over local Wi-Fi (0 data)',
-                            style: const TextStyle(fontSize: 11.5, color: AppTheme.textSecondary),
+                                ? 'Phone â†’ PC / Phone over local Wi-Fi (0 data)'
+                                : 'PC â†’ Phone over local Wi-Fi (0 data)',
+                            style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondary),
                           ),
                         ],
                       ),
                     ),
                     IconButton(
                       onPressed: () => Navigator.of(context).pop(),
-                      icon: const Icon(Icons.close_rounded, color: AppTheme.textSecondary),
+                      icon: Icon(Icons.close_rounded, color: AppTheme.textSecondary),
                     ),
                   ],
                 ),
@@ -386,7 +386,7 @@ class _LanBeamDialogState extends State<_LanBeamDialog> {
                 const SizedBox(height: 16),
 
               if (_starting)
-                const Padding(
+                Padding(
                   padding: EdgeInsets.symmetric(vertical: 42),
                   child: Column(
                     children: [
@@ -448,8 +448,8 @@ class _LanBeamDialogState extends State<_LanBeamDialog> {
                 ),
                 const SizedBox(height: 5),
                 Text(
-                  '${formatFileSize(_fileSize)}  •  LAN $_selectedIp:$_port',
-                  style: const TextStyle(fontSize: 11.5, color: AppTheme.cyan, fontWeight: FontWeight.w700),
+                  '${formatFileSize(_fileSize)}  â€¢  LAN $_selectedIp:$_port',
+                  style: TextStyle(fontSize: 11.5, color: AppTheme.cyan, fontWeight: FontWeight.w700),
                 ),
                 if (_candidates.length > 1) ...[
                   const SizedBox(height: 8),
@@ -500,9 +500,9 @@ class _LanBeamDialogState extends State<_LanBeamDialog> {
                     ),
                     child: Row(
                       children: [
-                        const Icon(Icons.security_rounded, size: 17, color: AppTheme.amber),
+                        Icon(Icons.security_rounded, size: 17, color: AppTheme.amber),
                         const SizedBox(width: 8),
-                        const Expanded(
+                        Expanded(
                           child: Text(
                             'Using a Phone Hotspot / Public Wi-Fi? Allow Windows Firewall once so your phone can connect.',
                             style: TextStyle(fontSize: 11, color: AppTheme.textPrimary, height: 1.3),
@@ -543,7 +543,7 @@ class _LanBeamDialogState extends State<_LanBeamDialog> {
                     final String statusMsg = active
                         ? 'Beaming to phone... ${pct.round()}% (${formatFileSize(st!.bytesSent)} / ${formatFileSize(st.totalBytes)})'
                         : done
-                            ? 'Transfer complete! (${st!.completedCount}× sent)'
+                            ? 'Transfer complete! (${st!.completedCount}Ã— sent)'
                             : 'Waiting for phone on the same Wi-Fi...';
 
                     return Container(
@@ -592,8 +592,8 @@ class _LanBeamDialogState extends State<_LanBeamDialog> {
                             ),
                           ] else ...[
                             const SizedBox(height: 5),
-                            const Text(
-                              'Scan with VeloGrab Mobile (Home → QR icon) or any phone camera on the same Wi-Fi.',
+                            Text(
+                              'Scan with VeloGrab Mobile (Home â†’ QR icon) or any phone camera on the same Wi-Fi.',
                               style: TextStyle(fontSize: 11, color: AppTheme.textSecondary, height: 1.35),
                             ),
                           ],
@@ -789,7 +789,7 @@ class _LanBeamReceiveDialogState extends State<_LanBeamReceiveDialog> {
                       width: 38,
                       height: 38,
                       decoration: BoxDecoration(
-                        gradient: const LinearGradient(
+                        gradient: LinearGradient(
                           colors: [AppTheme.emerald, AppTheme.cyan],
                         ),
                         borderRadius: BorderRadius.circular(12),
@@ -797,7 +797,7 @@ class _LanBeamReceiveDialogState extends State<_LanBeamReceiveDialog> {
                       child: const Icon(Icons.download_for_offline_rounded, size: 21, color: Colors.white),
                     ),
                     const SizedBox(width: 11),
-                    const Expanded(
+                    Expanded(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
@@ -806,7 +806,7 @@ class _LanBeamReceiveDialogState extends State<_LanBeamReceiveDialog> {
                             style: TextStyle(fontSize: 16.5, fontWeight: FontWeight.w800),
                           ),
                           Text(
-                            'Phone → PC over local Wi-Fi (Zero data)',
+                            'Phone â†’ PC over local Wi-Fi (Zero data)',
                             style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondary),
                           ),
                         ],
@@ -814,13 +814,13 @@ class _LanBeamReceiveDialogState extends State<_LanBeamReceiveDialog> {
                     ),
                     IconButton(
                       onPressed: () => Navigator.of(context).pop(),
-                      icon: const Icon(Icons.close_rounded, color: AppTheme.textSecondary),
+                      icon: Icon(Icons.close_rounded, color: AppTheme.textSecondary),
                     ),
                   ],
                 ),
                 const SizedBox(height: 16),
                 if (_starting)
-                  const Padding(
+                  Padding(
                     padding: EdgeInsets.symmetric(vertical: 40),
                     child: Column(
                       children: [
@@ -869,7 +869,7 @@ class _LanBeamReceiveDialogState extends State<_LanBeamReceiveDialog> {
                   const SizedBox(height: 12),
                   Text(
                     'Receiver LAN $_selectedIp:$_port',
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontSize: 11.5,
                       color: AppTheme.emerald,
                       fontWeight: FontWeight.w700,
@@ -924,9 +924,9 @@ class _LanBeamReceiveDialogState extends State<_LanBeamReceiveDialog> {
                       ),
                       child: Row(
                         children: [
-                          const Icon(Icons.security_rounded, size: 17, color: AppTheme.amber),
+                          Icon(Icons.security_rounded, size: 17, color: AppTheme.amber),
                           const SizedBox(width: 8),
-                          const Expanded(
+                          Expanded(
                             child: Text(
                               'Using a Phone Hotspot / Public Wi-Fi? Allow Windows Firewall once so your phone can send to this PC.',
                               style: TextStyle(fontSize: 11, color: AppTheme.textPrimary, height: 1.3),
@@ -1012,8 +1012,8 @@ class _LanBeamReceiveDialogState extends State<_LanBeamReceiveDialog> {
                               ),
                             ] else ...[
                               const SizedBox(height: 5),
-                              const Text(
-                                'On Android: tap "Beam" on any file (or "Beam File") → "Scan PC Receive QR". Or scan with any phone camera!',
+                              Text(
+                                'On Android: tap "Beam" on any file (or "Beam File") â†’ "Scan PC Receive QR". Or scan with any phone camera!',
                                 style: TextStyle(fontSize: 11, color: AppTheme.textSecondary, height: 1.35),
                               ),
                             ],
@@ -1029,7 +1029,7 @@ class _LanBeamReceiveDialogState extends State<_LanBeamReceiveDialog> {
                         padding: const EdgeInsets.only(bottom: 5),
                         child: Row(
                           children: [
-                            const Icon(Icons.check_circle_rounded, size: 15, color: AppTheme.emerald),
+                            Icon(Icons.check_circle_rounded, size: 15, color: AppTheme.emerald),
                             const SizedBox(width: 7),
                             Expanded(
                               child: Text(
@@ -1041,7 +1041,7 @@ class _LanBeamReceiveDialogState extends State<_LanBeamReceiveDialog> {
                             ),
                             Text(
                               formatFileSize(f.fileSize),
-                              style: const TextStyle(fontSize: 11, color: AppTheme.textSecondary),
+                              style: TextStyle(fontSize: 11, color: AppTheme.textSecondary),
                             ),
                           ],
                         ),
