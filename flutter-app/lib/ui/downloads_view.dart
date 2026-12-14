@@ -1122,7 +1122,9 @@ Future<void> _showAiSubtitleDialog(
                               style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
                             ),
                             Text(
-                              'Powered by Groq Whisper / Cloudflare AI',
+                              controller.usingBuiltInAiSubtitles
+                                  ? 'Built-In Free VeloGrab AI (No setup needed)'
+                                  : 'Custom Groq Whisper / Cloudflare AI',
                               style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondary),
                             ),
                           ],

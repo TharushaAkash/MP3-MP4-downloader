@@ -117,8 +117,13 @@ class AppController extends ChangeNotifier {
   String subtitleWorkerUrl = '';
   String defaultAiSubtitleLang = 'auto';
 
+  bool get usingBuiltInAiSubtitles =>
+      groqApiKey.trim().isEmpty && subtitleWorkerUrl.trim().isEmpty;
+
   bool get hasAiSubtitlesConfigured =>
-      groqApiKey.trim().isNotEmpty || subtitleWorkerUrl.trim().isNotEmpty;
+      groqApiKey.trim().isNotEmpty ||
+      subtitleWorkerUrl.trim().isNotEmpty ||
+      SubtitleAiService.defaultCloudflareWorkerUrl.isNotEmpty;
 
   // Private Vault state (hides private items from normal Download Center; no .nomedia)
   String _vaultPinHash = '';

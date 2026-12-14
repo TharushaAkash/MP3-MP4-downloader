@@ -10,6 +10,8 @@ import 'package:path_provider/path_provider.dart';
 class SubtitleAiService {
   static const int maxUploadBytes = 24 * 1024 * 1024; // 24 MB (Groq limit is 25 MB)
   static const String groqEndpoint = 'https://api.groq.com/openai/v1/audio/transcriptions';
+  static const String defaultCloudflareWorkerUrl =
+      'https://velograb-ai-subtitles.tharushaakasha22.workers.dev';
 
   static const List<(String, String)> supportedLanguages = [
     ('auto', 'Auto-Detect'),
@@ -90,7 +92,10 @@ class SubtitleAiService {
   }) async {
     final trimmedKey = groqApiKey.trim();
     final trimmedWorker = cloudflareWorkerUrl.trim();
-    if (trimmedWorker.isEmpty && trimmedKey.isEmpty) {
+    final effectiveWorker = (trimmedWorker.isEmpty && trimmedKey.isEmpty)
+        ? defaultCloudflareWorkerUrl
+        : trimmedWorker;
+    if (effectiveWorker.isEmpty && trimmedKey.isEmpty) {
       throw Exception(
         'AI Subtitles not configured yet. Add a free Groq API Key (console.groq.com) or Cloudflare Worker URL in Settings.',
       );
@@ -146,8 +151,8 @@ class SubtitleAiService {
         );
       }
 
-      final useWorker = trimmedWorker.isNotEmpty;
-      final endpoint = useWorker ? trimmedWorker : groqEndpoint;
+      final useWorker = effectiveWorker.isNotEmpty;
+      final endpoint = useWorker ? effectiveWorker : groqEndpoint;
       final uri = Uri.tryParse(endpoint);
       if (uri == null || (uri.scheme != 'https' && uri.scheme != 'http')) {
         throw Exception('Invalid AI Subtitle endpoint URL.');

@@ -1297,6 +1297,7 @@ class _AiSubtitlesCardState extends State<_AiSubtitlesCard> {
   Widget build(BuildContext context) {
     final c = widget.controller;
     final configured = c.hasAiSubtitlesConfigured;
+    final hasCustom = !c.usingBuiltInAiSubtitles;
 
     return GlassCard(
       padding: const EdgeInsets.all(18),
@@ -1325,7 +1326,7 @@ class _AiSubtitlesCardState extends State<_AiSubtitlesCard> {
                   ),
                 ),
                 child: Text(
-                  configured ? 'Ready' : 'Optional',
+                  hasCustom ? 'Custom Ready' : 'Built-In Ready',
                   style: TextStyle(
                     fontSize: 11,
                     fontWeight: FontWeight.w800,
@@ -1337,7 +1338,7 @@ class _AiSubtitlesCardState extends State<_AiSubtitlesCard> {
           ),
           const SizedBox(height: 6),
           Text(
-            'Auto-generate synced .srt subtitles when a video has no captions. Use a free Groq API Key (console.groq.com) or your free Cloudflare Worker URL.',
+            'Built-in free VeloGrab AI works automatically with zero setup! (Optional: enter your own Groq API Key or Cloudflare Worker URL below for personal quota.)',
             style: TextStyle(fontSize: 12, color: AppTheme.textSecondary, height: 1.4),
           ),
           const SizedBox(height: 12),
@@ -1406,15 +1407,15 @@ class _AiSubtitlesCardState extends State<_AiSubtitlesCard> {
                   VeloToast.success(
                     context,
                     'AI Subtitle Settings Saved',
-                    subtitle: c.hasAiSubtitlesConfigured
-                        ? 'Tap "AI Subs" on any completed video in Download Center'
-                        : 'Cleared AI subtitle credentials',
+                    subtitle: c.usingBuiltInAiSubtitles
+                        ? 'Using built-in free VeloGrab AI Subtitles'
+                        : 'Using your custom Groq / Cloudflare endpoint',
                   );
                 },
                 icon: const Icon(Icons.save_rounded, size: 16),
                 label: const Text('Save AI Subtitle Config', style: TextStyle(fontWeight: FontWeight.w800)),
               ),
-              if (configured)
+              if (hasCustom)
                 OutlinedButton.icon(
                   onPressed: () async {
                     _groqCtrl.clear();
@@ -1422,10 +1423,10 @@ class _AiSubtitlesCardState extends State<_AiSubtitlesCard> {
                     await c.setGroqApiKey('');
                     await c.setSubtitleWorkerUrl('');
                     if (!context.mounted) return;
-                    VeloToast.success(context, 'AI Subtitle Credentials Cleared');
+                    VeloToast.success(context, 'Reset to Built-In Free AI Subtitles');
                   },
-                  icon: Icon(Icons.delete_outline_rounded, size: 16, color: AppTheme.rose),
-                  label: const Text('Clear'),
+                  icon: Icon(Icons.restart_alt_rounded, size: 16, color: AppTheme.amber),
+                  label: const Text('Use Built-In'),
                 ),
             ],
           ),
