@@ -263,6 +263,26 @@ class SubtitleAiService {
     return null;
   }
 
+  static String friendlyLanguageName(String? code) {
+    final norm = normalizeLangCode(code ?? '');
+    if (norm == 'auto') return 'Auto-Detect';
+    for (final entry in supportedLanguages) {
+      if (entry.$1 == norm) return entry.$2;
+    }
+    const extra = {
+      'zh': 'Chinese',
+      'pt': 'Portuguese',
+      'ru': 'Russian',
+      'it': 'Italian',
+      'tr': 'Turkish',
+      'id': 'Indonesian',
+      'ur': 'Urdu',
+      'ml': 'Malayalam',
+      'te': 'Telugu',
+    };
+    return extra[norm] ?? norm.toUpperCase();
+  }
+
   /// Generates a synced, UTF-8 BOM `.srt` subtitle file next to [mediaPath]
   /// (with automatic translation into [language] when requested) and returns the saved `.srt` path.
   static Future<String> generateSubtitlesForFile({
@@ -270,6 +290,7 @@ class SubtitleAiService {
     String groqApiKey = '',
     String cloudflareWorkerUrl = '',
     String language = 'auto',
+    String sourceLanguage = 'auto',
     void Function(String status)? onStatus,
   }) async {
     final trimmedKey = groqApiKey.trim();
@@ -284,6 +305,7 @@ class SubtitleAiService {
     }
 
     final targetLang = normalizeLangCode(language);
+    final srcLang = normalizeLangCode(sourceLanguage);
     final sourceFile = File(mediaPath);
     if (!await sourceFile.exists()) {
       throw Exception('Media file not found on disk.');
@@ -301,12 +323,13 @@ class SubtitleAiService {
       // so even 500 MB 1080p videos fit easily under Groq's 25 MB upload limit!
       if (!isAudioOnly || sourceSize > maxUploadBytes) {
         final tmpDir = await getTemporaryDirectory();
-        final candidateTmp = File(p.join(
-          tmpDir.path,
-          'velograb_sub_${DateTime.now().millisecondsSinceEpoch}.mp3',
-        ));
         if (Platform.isAndroid) {
-          onStatus?.call('Extracting compact speech audio...');
+          // Use Android native MediaExtractor + MediaMuxer to strip video -> tiny .m4a audio in <0.5s!
+          final candidateTmp = File(p.join(
+            tmpDir.path,
+            'velograb_sub_${DateTime.now().millisecondsSinceEpoch}.m4a',
+          ));
+          onStatus?.call('Extracting audio track...');
           try {
             final extracted = await _androidChannel.invokeMethod<String>('extractCompactAudio', {
               'inputPath': mediaPath,
@@ -321,6 +344,10 @@ class SubtitleAiService {
             }
           } catch (_) {}
         } else if (!Platform.isIOS) {
+          final candidateTmp = File(p.join(
+            tmpDir.path,
+            'velograb_sub_${DateTime.now().millisecondsSinceEpoch}.mp3',
+          ));
           final ffmpeg = await _findDesktopFfmpeg();
           if (ffmpeg != null) {
             onStatus?.call('Extracting compact speech audio...');
@@ -368,6 +395,7 @@ class SubtitleAiService {
 
       final req = http.MultipartRequest('POST', uri);
       if (useWorker) {
+        req.fields['source_language'] = srcLang;
         req.fields['target_language'] = targetLang;
         req.fields['language'] = targetLang;
       } else {

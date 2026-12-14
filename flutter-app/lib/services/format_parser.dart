@@ -663,7 +663,24 @@ MediaInfo parseYtDlpJson(String rawJson, String originalUrl) {
     videoFormats: videoFormats,
     audioFormats: audioFormats,
     subtitles: _parseSubtitles(data),
+    language: _detectVideoLanguage(data),
   );
+}
+
+String? _detectVideoLanguage(Map<String, dynamic> data) {
+  final direct = (data['language'] as String? ?? '').trim();
+  if (direct.isNotEmpty) return direct.split(RegExp(r'[-_]')).first.toLowerCase();
+  // Fallback: check if YouTube automatic_captions has a `*-orig` track (the true spoken language!)
+  final auto = data['automatic_captions'];
+  if (auto is Map) {
+    for (final k in auto.keys) {
+      final key = k.toString().toLowerCase();
+      if (key.endsWith('-orig')) {
+        return key.substring(0, key.length - 5).split(RegExp(r'[-_]')).first;
+      }
+    }
+  }
+  return null;
 }
 
 const Map<String, String> _subtitleLanguageNames = {

@@ -11,12 +11,17 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.hardware.biometrics.BiometricManager
 import android.hardware.biometrics.BiometricPrompt
+import android.media.MediaCodec
+import android.media.MediaExtractor
+import android.media.MediaFormat
+import android.media.MediaMuxer
 import android.media.MediaScannerConnection
 import android.os.Build
 import android.os.CancellationSignal
 import android.os.Environment
 import android.os.Handler
 import android.os.Looper
+import java.nio.ByteBuffer
 import com.yausername.aria2c.Aria2c
 import com.yausername.ffmpeg.FFmpeg
 import com.yausername.youtubedl_android.YoutubeDL
@@ -783,36 +788,53 @@ class MainActivity : FlutterActivity() {
                             return@setMethodCallHandler
                         }
                         scope.launch {
+                            var extractor: MediaExtractor? = null
+                            var muxer: MediaMuxer? = null
                             try {
-                                ensureInitialized()
-                                val nativeDir = applicationInfo.nativeLibraryDir
-                                val ffmpegBin = File(nativeDir, "libffmpeg.so")
-                                if (!ffmpegBin.exists()) {
+                                val outFile = File(outputPath)
+                                if (outFile.exists()) outFile.delete()
+                                extractor = MediaExtractor()
+                                extractor.setDataSource(inputPath)
+                                var audioTrackIndex = -1
+                                var audioFormat: MediaFormat? = null
+                                for (i in 0 until extractor.trackCount) {
+                                    val fmt = extractor.getTrackFormat(i)
+                                    val mime = fmt.getString(MediaFormat.KEY_MIME) ?: ""
+                                    if (mime.startsWith("audio/")) {
+                                        audioTrackIndex = i
+                                        audioFormat = fmt
+                                        break
+                                    }
+                                }
+                                if (audioTrackIndex < 0 || audioFormat == null) {
                                     withContext(Dispatchers.Main) { result.success("") }
                                     return@launch
                                 }
-                                val pb = ProcessBuilder(
-                                    ffmpegBin.absolutePath,
-                                    "-y",
-                                    "-i", inputPath,
-                                    "-vn",
-                                    "-ac", "1",
-                                    "-ar", "16000",
-                                    "-b:a", "32k",
-                                    outputPath,
-                                )
-                                pb.environment()["LD_LIBRARY_PATH"] = nativeDir
-                                pb.redirectErrorStream(true)
-                                val proc = pb.start()
-                                proc.inputStream.bufferedReader().use { it.readText() }
-                                val code = proc.waitFor()
-                                val outFile = File(outputPath)
-                                val ok = code == 0 && outFile.exists() && outFile.length() > 0L
+                                extractor.selectTrack(audioTrackIndex)
+                                muxer = MediaMuxer(outputPath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+                                val muxTrack = muxer.addTrack(audioFormat)
+                                muxer.start()
+                                val buf = ByteBuffer.allocate(512 * 1024)
+                                val info = MediaCodec.BufferInfo()
+                                while (true) {
+                                    info.offset = 0
+                                    info.size = extractor.readSampleData(buf, 0)
+                                    if (info.size < 0) break
+                                    info.presentationTimeUs = extractor.sampleTime
+                                    info.flags = extractor.sampleFlags
+                                    muxer.writeSampleData(muxTrack, buf, info)
+                                    extractor.advance()
+                                }
+                                muxer.stop()
+                                val ok = outFile.exists() && outFile.length() > 0L
                                 withContext(Dispatchers.Main) {
                                     result.success(if (ok) outputPath else "")
                                 }
                             } catch (_: Throwable) {
                                 withContext(Dispatchers.Main) { result.success("") }
+                            } finally {
+                                try { muxer?.release() } catch (_: Throwable) {}
+                                try { extractor?.release() } catch (_: Throwable) {}
                             }
                         }
                     }

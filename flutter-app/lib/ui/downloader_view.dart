@@ -661,8 +661,8 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
   Future<void> _startDownload(MediaInfo media, MediaFormat format) async {
     final isVideo = format.type == 'Video';
     final hasOriginalSubs = media.subtitles.isNotEmpty;
-    final withSubs = _downloadSubtitles && isVideo && hasOriginalSubs;
-    final withAiSubs = _requestAiSubtitles && isVideo && !hasOriginalSubs;
+    final useNativeSubs = isVideo && _downloadSubtitles && hasOriginalSubs && !_requestAiSubtitles;
+    final useAiSubs = isVideo && _requestAiSubtitles;
     final validTrim = _enableTrim && _trimEndSec > _trimStartSec;
     widget.controller.startDownload(
       media,
@@ -670,10 +670,10 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
       overrideOutputDir: _customVideoSaveDir,
       isPrivate: _saveToPrivateVault,
       scheduledAt: _scheduledAt,
-      subtitleLang: withSubs ? _selectedSubtitleLang : null,
-      embedSubtitles: withSubs && _embedSubtitles,
-      generateAiSubtitles: withAiSubs,
-      aiSubtitleLang: withAiSubs ? _selectedAiSubtitleLang : null,
+      subtitleLang: useNativeSubs ? _selectedSubtitleLang : null,
+      embedSubtitles: useNativeSubs && _embedSubtitles,
+      generateAiSubtitles: useAiSubs,
+      aiSubtitleLang: useAiSubs ? _selectedAiSubtitleLang : null,
       trimStartSec: validTrim ? _trimStartSec : null,
       trimEndSec: validTrim ? _trimEndSec : null,
     );
@@ -2533,20 +2533,22 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
     final effectiveLang = hasTracks
         ? (tracks.any((t) => t.code == _selectedSubtitleLang) ? _selectedSubtitleLang : tracks.first.code)
         : _selectedSubtitleLang;
-    final active = hasTracks ? _downloadSubtitles : _requestAiSubtitles;
-    final accent = hasTracks ? AppTheme.cyan : AppTheme.amber;
+    final anySubsOn = _downloadSubtitles || _requestAiSubtitles;
+    final usingAi = _requestAiSubtitles || (!hasTracks && anySubsOn);
+    final accent = usingAi ? AppTheme.amber : AppTheme.cyan;
+    final detectedVideoLangName = SubtitleAiService.friendlyLanguageName(media.language);
 
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
       decoration: BoxDecoration(
-        color: active
+        color: anySubsOn
             ? accent.withValues(alpha: 0.08)
             : AppTheme.surface.withValues(alpha: 0.45),
         border: Border(
           bottom: BorderSide(
-            color: active
-                ? accent.withValues(alpha: 0.30)
+            color: anySubsOn
+                ? accent.withValues(alpha: 0.32)
                 : Colors.white.withValues(alpha: 0.06),
           ),
         ),
@@ -2557,115 +2559,202 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
           Row(
             children: [
               Icon(
-                hasTracks ? Icons.subtitles_rounded : Icons.auto_awesome_rounded,
+                usingAi ? Icons.auto_awesome_rounded : Icons.subtitles_rounded,
                 size: 18,
-                color: active ? accent : AppTheme.textSecondary,
+                color: anySubsOn ? accent : AppTheme.textSecondary,
               ),
               const SizedBox(width: 9),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(
-                      hasTracks ? 'Download Subtitles (.srt)' : 'Generate AI Subtitles (.srt)',
-                      style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800),
+                    const Text(
+                      'Subtitles & AI Translate (.srt)',
+                      style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800),
                     ),
                     Text(
                       hasTracks
-                          ? '${tracks.length} caption language${tracks.length == 1 ? '' : 's'} detected — optional'
-                          : 'No captions found — turn ON to generate & auto-translate AI subtitles',
+                          ? '${tracks.length} caption${tracks.length == 1 ? '' : 's'} found • or use AI Translate'
+                          : 'Optional — turn ON to generate & translate AI subtitles',
                       style: TextStyle(fontSize: 11, color: AppTheme.textSecondary),
                     ),
                   ],
                 ),
               ),
               Switch(
-                value: active,
+                value: anySubsOn,
                 onChanged: (val) => setState(() {
-                  if (hasTracks) {
-                    _downloadSubtitles = val;
-                    if (val) _selectedSubtitleLang = effectiveLang;
+                  if (!val) {
+                    _downloadSubtitles = false;
+                    _requestAiSubtitles = false;
+                  } else if (hasTracks) {
+                    _downloadSubtitles = true;
+                    _requestAiSubtitles = false;
+                    _selectedSubtitleLang = effectiveLang;
                   } else {
-                    _requestAiSubtitles = val;
+                    _downloadSubtitles = false;
+                    _requestAiSubtitles = true;
                   }
                 }),
               ),
             ],
           ),
-          if (hasTracks && _downloadSubtitles) ...[
-            const SizedBox(height: 8),
-            Wrap(
-              spacing: 10,
-              runSpacing: 8,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
-                  decoration: BoxDecoration(
-                    color: AppTheme.inputFill.withValues(alpha: 0.85),
-                    borderRadius: BorderRadius.circular(10),
-                    border: Border.all(color: AppTheme.cyan.withValues(alpha: 0.35)),
+          if (anySubsOn) ...[
+            if (hasTracks) ...[
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                children: [
+                  ChoiceChip(
+                    avatar: Icon(
+                      Icons.subtitles_rounded,
+                      size: 15,
+                      color: !usingAi ? Colors.black : AppTheme.cyan,
+                    ),
+                    label: Text(
+                      'Original Captions',
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w800,
+                        color: !usingAi ? Colors.black : AppTheme.textPrimary,
+                      ),
+                    ),
+                    selected: !usingAi,
+                    selectedColor: AppTheme.cyan,
+                    onSelected: (_) => setState(() {
+                      _downloadSubtitles = true;
+                      _requestAiSubtitles = false;
+                    }),
                   ),
-                  child: DropdownButtonHideUnderline(
-                    child: DropdownButton<String>(
-                      value: effectiveLang,
-                      isDense: true,
-                      dropdownColor: AppTheme.surface,
-                      style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: AppTheme.textPrimary),
-                      items: tracks
-                          .map((t) => DropdownMenuItem<String>(
-                                value: t.code,
-                                child: Text(t.displayLabel),
-                              ))
-                          .toList(),
-                      onChanged: (val) {
-                        if (val != null) setState(() => _selectedSubtitleLang = val);
-                      },
+                  ChoiceChip(
+                    avatar: Icon(
+                      Icons.auto_awesome_rounded,
+                      size: 15,
+                      color: usingAi ? Colors.black : AppTheme.amber,
+                    ),
+                    label: Text(
+                      'AI Generate & Translate',
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w800,
+                        color: usingAi ? Colors.black : AppTheme.textPrimary,
+                      ),
+                    ),
+                    selected: usingAi,
+                    selectedColor: AppTheme.amber,
+                    onSelected: (_) => setState(() {
+                      _downloadSubtitles = false;
+                      _requestAiSubtitles = true;
+                    }),
+                  ),
+                ],
+              ),
+            ],
+            if (!usingAi && hasTracks) ...[
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 10,
+                runSpacing: 8,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
+                    decoration: BoxDecoration(
+                      color: AppTheme.inputFill.withValues(alpha: 0.85),
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: AppTheme.cyan.withValues(alpha: 0.35)),
+                    ),
+                    child: DropdownButtonHideUnderline(
+                      child: DropdownButton<String>(
+                        value: effectiveLang,
+                        isDense: true,
+                        dropdownColor: AppTheme.surface,
+                        style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: AppTheme.textPrimary),
+                        items: tracks
+                            .map((t) => DropdownMenuItem<String>(
+                                  value: t.code,
+                                  child: Text(t.displayLabel),
+                                ))
+                            .toList(),
+                        onChanged: (val) {
+                          if (val != null) setState(() => _selectedSubtitleLang = val);
+                        },
+                      ),
                     ),
                   ),
+                  FilterChip(
+                    selected: _embedSubtitles,
+                    onSelected: (v) => setState(() => _embedSubtitles = v),
+                    avatar: Icon(
+                      Icons.closed_caption_rounded,
+                      size: 15,
+                      color: _embedSubtitles ? Colors.white : AppTheme.cyan,
+                    ),
+                    label: Text(
+                      'Embed inside MP4',
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w700,
+                        color: _embedSubtitles ? Colors.white : AppTheme.textPrimary,
+                      ),
+                    ),
+                    selectedColor: AppTheme.primary,
+                  ),
+                ],
+              ),
+            ] else ...[
+              const SizedBox(height: 8),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                decoration: BoxDecoration(
+                  color: AppTheme.amber.withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: AppTheme.amber.withValues(alpha: 0.35)),
                 ),
-                FilterChip(
-                  selected: _embedSubtitles,
-                  onSelected: (v) => setState(() => _embedSubtitles = v),
-                  avatar: Icon(
-                    Icons.closed_caption_rounded,
-                    size: 15,
-                    color: _embedSubtitles ? Colors.white : AppTheme.cyan,
-                  ),
-                  label: Text(
-                    'Embed inside MP4',
-                    style: TextStyle(
-                      fontSize: 11.5,
-                      fontWeight: FontWeight.w700,
-                      color: _embedSubtitles ? Colors.white : AppTheme.textPrimary,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.record_voice_over_rounded, size: 14, color: AppTheme.amber),
+                    const SizedBox(width: 6),
+                    Text(
+                      'Video Audio Language: $detectedVideoLangName',
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w800,
+                        color: AppTheme.amber,
+                      ),
                     ),
-                  ),
-                  selectedColor: AppTheme.primary,
+                  ],
                 ),
-              ],
-            ),
-          ] else if (!hasTracks && _requestAiSubtitles) ...[
-            const SizedBox(height: 8),
-            Wrap(
-              spacing: 7,
-              runSpacing: 7,
-              children: SubtitleAiService.supportedLanguages.take(6).map((opt) {
-                final selected = _selectedAiSubtitleLang == opt.$1;
-                return ChoiceChip(
-                  label: Text(
-                    opt.$2,
-                    style: TextStyle(
-                      fontSize: 11.5,
-                      fontWeight: selected ? FontWeight.w800 : FontWeight.w600,
-                      color: selected ? Colors.black : AppTheme.textPrimary,
+              ),
+              const SizedBox(height: 8),
+              Text(
+                'Translate Subtitles To:',
+                style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: AppTheme.textSecondary),
+              ),
+              const SizedBox(height: 6),
+              Wrap(
+                spacing: 7,
+                runSpacing: 7,
+                children: SubtitleAiService.supportedLanguages.take(6).map((opt) {
+                  final selected = _selectedAiSubtitleLang == opt.$1;
+                  return ChoiceChip(
+                    label: Text(
+                      opt.$2,
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: selected ? FontWeight.w800 : FontWeight.w600,
+                        color: selected ? Colors.black : AppTheme.textPrimary,
+                      ),
                     ),
-                  ),
-                  selected: selected,
-                  selectedColor: AppTheme.amber,
-                  onSelected: (_) => setState(() => _selectedAiSubtitleLang = opt.$1),
-                );
-              }).toList(),
-            ),
+                    selected: selected,
+                    selectedColor: AppTheme.amber,
+                    onSelected: (_) => setState(() => _selectedAiSubtitleLang = opt.$1),
+                  );
+                }).toList(),
+              ),
+            ],
           ],
         ],
       ),

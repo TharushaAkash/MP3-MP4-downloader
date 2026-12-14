@@ -1038,6 +1038,7 @@ class AppController extends ChangeNotifier {
       groqApiKey: groqApiKey,
       cloudflareWorkerUrl: subtitleWorkerUrl,
       language: language ?? defaultAiSubtitleLang,
+      sourceLanguage: task.sourceLanguage ?? 'auto',
       onStatus: onStatus,
     );
     task.subtitlePath = srtPath;
@@ -1556,6 +1557,7 @@ class AppController extends ChangeNotifier {
       embedSubtitles: !isAudio && embedSubtitles,
       generateAiSubtitles: !isAudio && generateAiSubtitles,
       aiSubtitleLang: (!isAudio && generateAiSubtitles) ? (aiSubtitleLang ?? defaultAiSubtitleLang) : null,
+      sourceLanguage: media.language,
       trimStartSec: (trimStartSec != null && trimEndSec != null && trimEndSec > trimStartSec)
           ? trimStartSec
           : null,

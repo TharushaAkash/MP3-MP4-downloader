@@ -1,26 +1,26 @@
 /**
- * VeloGrab Free AI Subtitle Worker v3 (Cloudflare Workers)
+ * VeloGrab Free AI Subtitle Worker v4 (Cloudflare Workers)
  *
- * Pipeline:
- *  1. Transcribes audio in its TRUE spoken language using Groq `whisper-large-v3`
- *     with both `word` and `segment` timestamps.
- *  2. Smart Timing Engine:
- *     - Uses word-aligned cues for spaced languages (English, Spanish, French, etc.)
- *       ONLY when word timestamps are healthy.
- *     - Uses segment-aligned cues for CJK/Indic/Sinhala/Tamil (zh, ja, ko, si, ta)
- *       or whenever word timestamps are sparse, with gentle hallucination filtering
- *       (`no_speech_prob > 0.92`) so spoken lines are NEVER dropped!
- *  3. Guaranteed Multi-Model Translation (Groq Llama 3.3 70B -> Llama 3.1 8B -> Qwen3 32B):
- *     - Translates ANY spoken language (Chinese, Spanish, English, Sinhala, Tamil, etc.)
- *       into the user's chosen output language while preserving 100% exact timestamps!
- *     - Fixes Sinhala/Tamil Unicode diacritics (`පිල්ලම්`) cleanly.
- *  4. Returns UTF-8 WITH BOM (\uFEFF) + `X-VeloGrab-Sub-Meta` diagnostic header.
+ * Breakthrough accuracy pipeline:
+ *  1. Target = English (`en`) & non-English audio:
+ *     Uses Groq Whisper Large v3's NATIVE `/audio/translations` endpoint so Chinese,
+ *     Sinhala, Tamil, Spanish, and Japanese audio is translated directly from raw audio
+ *     into fluent, tightly timed English without intermediate errors!
+ *  2. Sinhala audio -> Sinhala subtitles (`si` -> `si`):
+ *     Whisper's raw Sinhala spelling has high character corruption, whereas Whisper's
+ *     native Sinhala-audio-to-English decoder is far more accurate. So we run:
+ *       Sinhala Audio -> Whisper `/audio/translations` (accurate meaning + timing)
+ *       -> `openai/gpt-oss-120b` -> clean, natural Sinhala Unicode (`සිංහල`) with zero broken letters!
+ *  3. Any other pair (e.g. English/Spanish -> Sinhala/Tamil/Hindi or Original):
+ *     Whisper Large v3 `/audio/transcriptions` (smart word/segment timing)
+ *     + `openai/gpt-oss-120b` / `qwen/qwen3.8-27b` translation.
+ *  4. Always returns UTF-8 WITH BOM (\uFEFF) so Sinhala & Tamil render cleanly in all players.
  */
 
 const LANG_NAMES = {
   en: 'natural English',
-  si: 'natural Sinhala in proper Sinhala Unicode script (සිංහල, never Romanized Singlish)',
-  ta: 'natural Tamil in proper Tamil Unicode script (தமிழ்)',
+  si: 'natural, grammatically correct Sinhala in proper Sinhala Unicode script (සිංහල, never Romanized Singlish, no broken vowel signs)',
+  ta: 'natural, grammatically correct Tamil in proper Tamil Unicode script (தமிழ்)',
   hi: 'natural Hindi in Devanagari Unicode script',
   es: 'natural Spanish',
   fr: 'natural French',
@@ -86,7 +86,6 @@ function buildTimedCues(whisperData, detectedLang) {
   const words = Array.isArray(whisperData?.words) ? whisperData.words : [];
   const segments = Array.isArray(whisperData?.segments) ? whisperData.segments : [];
 
-  // Use word-aligned timing for spaced languages when word timestamps are healthy
   if (!SEGMENT_PREFERRED_LANGS.has(detectedLang) && hasHealthyWordTimestamps(words)) {
     const cues = [];
     let currentWords = [];
@@ -130,7 +129,6 @@ function buildTimedCues(whisperData, detectedLang) {
     if (cues.length > 0) return cues;
   }
 
-  // Segment-aligned timing (rock-solid for Chinese, Sinhala, Tamil, Japanese, Korean, etc.)
   const segCues = [];
   for (const seg of segments) {
     const text = (seg?.text || '').toString().trim();
@@ -188,7 +186,7 @@ async function translateBatch(slice, systemPrompt, apiKey) {
   for (let i = 0; i < slice.length; i++) {
     payload[String(i)] = slice[i].text;
   }
-  const userMessage = `Translate/process this JSON subtitle map and return ONLY valid JSON with the exact same keys:\n${JSON.stringify(payload)}`;
+  const userMessage = `Translate this JSON subtitle map and return ONLY valid JSON with the exact same numeric string keys:\n${JSON.stringify(payload)}`;
 
   let lastErr = '';
   for (const model of TRANSLATION_MODELS) {
@@ -228,18 +226,15 @@ async function translateBatch(slice, systemPrompt, apiKey) {
   return { ok: false, model: lastErr, mapped: null };
 }
 
-async function translateCuesWithGroq(cues, targetLang, detectedLang, apiKey) {
+async function translateCuesWithGroq(cues, targetLang, apiKey) {
   if (!cues.length || !apiKey) return { cues, translated: false, model: 'none' };
   const targetName = LANG_NAMES[targetLang] || targetLang;
-  const isCleanupOnly = targetLang === detectedLang;
   const batchSize = 40;
   const translated = cues.map((c) => ({ ...c }));
   let anyTranslated = false;
   let usedModel = 'none';
 
-  const systemPrompt = isCleanupOnly
-    ? `You are a professional subtitle editor. Fix broken Unicode characters, spelling, and punctuation in these ${targetName} subtitle lines while keeping the exact meaning and concise length. Return ONLY a JSON object with the exact same numeric string keys ("0", "1", ...).`
-    : `You are a professional movie subtitle translator. Translate every subtitle line naturally and accurately into ${targetName}. Keep each line concise for on-screen subtitles. NEVER skip or merge keys. Return ONLY a JSON object mapping the exact same numeric string keys ("0", "1", ...) to translated strings.`;
+  const systemPrompt = `You are an expert native movie subtitle translator. Translate every subtitle line naturally, accurately, and concisely into ${targetName}. Preserve meaning and conversational tone. NEVER skip or merge keys. Return ONLY a JSON object mapping the exact same numeric string keys ("0", "1", ...) to translated strings.`;
 
   for (let offset = 0; offset < cues.length; offset += batchSize) {
     const slice = cues.slice(offset, offset + batchSize);
@@ -259,6 +254,32 @@ async function translateCuesWithGroq(cues, targetLang, detectedLang, apiKey) {
   return { cues: translated, translated: anyTranslated, model: usedModel };
 }
 
+async function callGroqWhisper(endpoint, file, apiKey, { withWords = true, languageHint = 'auto' } = {}) {
+  const groqForm = new FormData();
+  groqForm.append('file', file, file.name || 'audio.mp3');
+  groqForm.append('model', 'whisper-large-v3');
+  groqForm.append('response_format', 'verbose_json');
+  groqForm.append('temperature', '0');
+  if (withWords) {
+    groqForm.append('timestamp_granularities[]', 'word');
+    groqForm.append('timestamp_granularities[]', 'segment');
+  }
+  if (languageHint && languageHint !== 'auto') {
+    groqForm.append('language', languageHint);
+  }
+
+  const res = await fetch(endpoint, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${apiKey}` },
+    body: groqForm,
+  });
+  const text = await res.text();
+  if (!res.ok) {
+    throw new Error(`Groq Whisper HTTP ${res.status}: ${text}`);
+  }
+  return JSON.parse(text);
+}
+
 export default {
   async fetch(request, env) {
     const corsHeaders = {
@@ -276,8 +297,8 @@ export default {
       return Response.json(
         {
           ok: true,
-          service: 'VeloGrab AI Subtitle Worker v3 (Smart Timing + Guaranteed Auto-Translate)',
-          usage: 'POST multipart/form-data with field "file" and optional "target_language" (en/si/ta/auto)',
+          service: 'VeloGrab AI Subtitle Worker v4 (Native Audio-to-EN + Clean Sinhala/Tamil Pivot)',
+          usage: 'POST multipart/form-data with "file", optional "source_language", optional "target_language"',
         },
         { status: 200, headers: corsHeaders }
       );
@@ -286,6 +307,7 @@ export default {
     try {
       const form = await request.formData();
       const file = form.get('file');
+      const sourceLang = normalizeLangCode(form.get('source_language') || 'auto');
       const targetLang = normalizeLangCode(form.get('target_language') || form.get('language') || 'auto');
 
       if (!file || typeof file === 'string') {
@@ -296,43 +318,89 @@ export default {
       }
 
       if (env.GROQ_API_KEY) {
-        const groqForm = new FormData();
-        groqForm.append('file', file, file.name || 'audio.mp3');
-        groqForm.append('model', 'whisper-large-v3');
-        groqForm.append('response_format', 'verbose_json');
-        groqForm.append('timestamp_granularities[]', 'word');
-        groqForm.append('timestamp_granularities[]', 'segment');
-        groqForm.append('temperature', '0');
-
-        const groqRes = await fetch('https://api.groq.com/openai/v1/audio/transcriptions', {
-          method: 'POST',
-          headers: { Authorization: `Bearer ${env.GROQ_API_KEY}` },
-          body: groqForm,
-        });
-
-        const text = await groqRes.text();
-        if (!groqRes.ok) {
-          return Response.json(
-            { error: `Groq API HTTP ${groqRes.status}: ${text}` },
-            { status: groqRes.status, headers: corsHeaders }
-          );
-        }
-
-        const data = JSON.parse(text);
-        const detectedLang = normalizeLangCode(data?.language || '');
-        let cues = buildTimedCues(data, detectedLang);
-
-        if (cues.length === 0 && data?.text) {
-          cues = [{ start: 0, end: 10, text: data.text.trim() }];
-        }
-
+        let cues = [];
+        let detectedLang = sourceLang;
+        let mode = 'transcribe';
         let trStatus = 'skipped';
         let trModel = 'none';
-        if (targetLang !== 'auto' && (targetLang !== detectedLang || targetLang === 'si' || targetLang === 'ta')) {
-          const tr = await translateCuesWithGroq(cues, targetLang, detectedLang, env.GROQ_API_KEY);
+
+        // PATH 1: Native Audio -> English Translation (best for Chinese/Sinhala/Tamil/Spanish audio -> English!)
+        if (targetLang === 'en' && sourceLang !== 'en') {
+          mode = 'native_en_translate';
+          const data = await callGroqWhisper(
+            'https://api.groq.com/openai/v1/audio/translations',
+            file,
+            env.GROQ_API_KEY,
+            { withWords: false }
+          );
+          detectedLang = normalizeLangCode(data?.language || sourceLang || 'auto');
+          cues = buildTimedCues(data, 'zh'); // use segment timing from /translations
+          if (cues.length === 0 && data?.text) {
+            cues = [{ start: 0, end: 10, text: data.text.trim() }];
+          }
+          trStatus = 'native';
+          trModel = 'whisper-large-v3';
+        }
+        // PATH 2: Sinhala Audio -> Clean Sinhala Unicode (Pivot via Whisper Audio-to-EN -> GPT-OSS-120B Sinhala!)
+        // Eliminates Whisper's broken Sinhala characters & missing vowel signs (`පිල්ලම්`)!
+        else if (sourceLang === 'si' && (targetLang === 'si' || targetLang === 'auto')) {
+          mode = 'si_pivot_clean';
+          const enData = await callGroqWhisper(
+            'https://api.groq.com/openai/v1/audio/translations',
+            file,
+            env.GROQ_API_KEY,
+            { withWords: false }
+          );
+          detectedLang = 'si';
+          cues = buildTimedCues(enData, 'si');
+          if (cues.length === 0 && enData?.text) {
+            cues = [{ start: 0, end: 10, text: enData.text.trim() }];
+          }
+          const tr = await translateCuesWithGroq(cues, 'si', env.GROQ_API_KEY);
           cues = tr.cues;
           trStatus = tr.translated ? 'ok' : 'failed';
           trModel = tr.model;
+        }
+        // PATH 3: Standard Transcribe (+ Auto-Translate when target differs, or Sinhala auto-detected pivot!)
+        else {
+          const data = await callGroqWhisper(
+            'https://api.groq.com/openai/v1/audio/transcriptions',
+            file,
+            env.GROQ_API_KEY,
+            { withWords: true, languageHint: sourceLang }
+          );
+          detectedLang = normalizeLangCode(data?.language || sourceLang || 'auto');
+
+          // If Whisper auto-detected Sinhala and user wants Sinhala/Original, pivot via Audio-to-EN for clean Sinhala Unicode!
+          if (detectedLang === 'si' && (targetLang === 'si' || targetLang === 'auto')) {
+            mode = 'si_auto_pivot';
+            const enData = await callGroqWhisper(
+              'https://api.groq.com/openai/v1/audio/translations',
+              file,
+              env.GROQ_API_KEY,
+              { withWords: false }
+            );
+            cues = buildTimedCues(enData, 'si');
+            if (cues.length === 0 && enData?.text) {
+              cues = [{ start: 0, end: 10, text: enData.text.trim() }];
+            }
+            const tr = await translateCuesWithGroq(cues, 'si', env.GROQ_API_KEY);
+            cues = tr.cues;
+            trStatus = tr.translated ? 'ok' : 'failed';
+            trModel = tr.model;
+          } else {
+            cues = buildTimedCues(data, detectedLang);
+            if (cues.length === 0 && data?.text) {
+              cues = [{ start: 0, end: 10, text: data.text.trim() }];
+            }
+            if (targetLang !== 'auto' && targetLang !== detectedLang) {
+              mode = 'transcribe_and_translate';
+              const tr = await translateCuesWithGroq(cues, targetLang, env.GROQ_API_KEY);
+              cues = tr.cues;
+              trStatus = tr.translated ? 'ok' : 'failed';
+              trModel = tr.model;
+            }
+          }
         }
 
         const srt = cuesToSrt(cues);
@@ -341,7 +409,7 @@ export default {
           headers: {
             ...corsHeaders,
             'Content-Type': 'text/plain; charset=utf-8',
-            'X-VeloGrab-Sub-Meta': `detected=${detectedLang};target=${targetLang};tr=${trStatus};model=${trModel};cues=${cues.length}`,
+            'X-VeloGrab-Sub-Meta': `detected=${detectedLang};target=${targetLang};mode=${mode};tr=${trStatus};model=${trModel};cues=${cues.length}`,
           },
         });
       }

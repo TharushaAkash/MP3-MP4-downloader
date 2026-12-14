@@ -133,6 +133,7 @@ class MediaInfo {
   final List<MediaFormat> videoFormats;
   final List<MediaFormat> audioFormats;
   final List<SubtitleTrack> subtitles;
+  final String? language;
   final bool cached;
   final String? referer;
   final String? userAgent;
@@ -157,6 +158,7 @@ class MediaInfo {
     required this.videoFormats,
     required this.audioFormats,
     this.subtitles = const [],
+    this.language,
     this.cached = false,
     this.referer,
     this.userAgent,
@@ -188,6 +190,7 @@ class MediaInfo {
         videoFormats: videoFormats,
         audioFormats: audioFormats,
         subtitles: subtitles,
+        language: language,
         cached: cached ?? this.cached,
         referer: referer ?? this.referer,
         userAgent: userAgent ?? this.userAgent,
@@ -274,6 +277,7 @@ class DownloadTask {
   final bool embedSubtitles;
   final bool generateAiSubtitles;
   final String? aiSubtitleLang;
+  final String? sourceLanguage;
   final int? trimStartSec;
   final int? trimEndSec;
 
@@ -316,6 +320,7 @@ class DownloadTask {
     this.embedSubtitles = false,
     this.generateAiSubtitles = false,
     this.aiSubtitleLang,
+    this.sourceLanguage,
     this.trimStartSec,
     this.trimEndSec,
     this.isPrivate = false,
@@ -386,6 +391,7 @@ class DownloadTask {
         'embedSubtitles': embedSubtitles,
         'generateAiSubtitles': generateAiSubtitles,
         'aiSubtitleLang': aiSubtitleLang,
+        'sourceLanguage': sourceLanguage,
         'trimStartSec': trimStartSec,
         'trimEndSec': trimEndSec,
         'isPrivate': isPrivate,
@@ -444,6 +450,7 @@ class DownloadTask {
       embedSubtitles: json['embedSubtitles'] == true,
       generateAiSubtitles: json['generateAiSubtitles'] == true,
       aiSubtitleLang: json['aiSubtitleLang'] as String?,
+      sourceLanguage: json['sourceLanguage'] as String?,
       trimStartSec: (json['trimStartSec'] as num?)?.toInt(),
       trimEndSec: (json['trimEndSec'] as num?)?.toInt(),
       isPrivate: json['isPrivate'] == true,
