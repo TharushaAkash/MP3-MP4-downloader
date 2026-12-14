@@ -198,36 +198,43 @@ class _VeloToastCardState extends State<_VeloToastCard> with TickerProviderState
                       child: Container(
                         clipBehavior: Clip.antiAlias,
                         decoration: BoxDecoration(
-                          gradient: LinearGradient(
-                            begin: Alignment.topLeft,
-                            end: Alignment.bottomRight,
-                            colors: dark
-                                ? [
-                                    const Color(0xFF121C38).withValues(alpha: 0.96),
-                                    const Color(0xFF0A1022).withValues(alpha: 0.97),
-                                  ]
-                                : [
-                                    const Color(0xFFFFFFFF),
-                                    const Color(0xFFF8FAFF),
-                                  ],
-                          ),
-                          borderRadius: BorderRadius.circular(18),
+                          gradient: AppTheme.liteMode
+                              ? null
+                              : LinearGradient(
+                                  begin: Alignment.topCenter,
+                                  end: Alignment.bottomCenter,
+                                  colors: dark
+                                      ? [
+                                          const Color(0xFF1B2748).withValues(alpha: 0.94),
+                                          const Color(0xFF0A1022).withValues(alpha: 0.96),
+                                        ]
+                                      : [
+                                          const Color(0xFFFFFFFF),
+                                          const Color(0xFFF3F7FF),
+                                        ],
+                                ),
+                          color: AppTheme.liteMode
+                              ? (dark ? const Color(0xFF10182E) : const Color(0xFFFFFFFF))
+                              : null,
+                          borderRadius: BorderRadius.circular(22),
                           border: Border.all(
                             color: accent.withValues(alpha: dark ? 0.55 : 0.45),
                             width: 1.2,
                           ),
-                          boxShadow: [
-                            BoxShadow(
-                              color: accent.withValues(alpha: dark ? 0.22 : 0.14),
-                              blurRadius: 22,
-                              offset: const Offset(0, 8),
-                            ),
-                            BoxShadow(
-                              color: Colors.black.withValues(alpha: dark ? 0.42 : 0.12),
-                              blurRadius: 18,
-                              offset: const Offset(0, 6),
-                            ),
-                          ],
+                          boxShadow: AppTheme.liteMode
+                              ? null
+                              : [
+                                  BoxShadow(
+                                    color: accent.withValues(alpha: dark ? 0.22 : 0.14),
+                                    blurRadius: 22,
+                                    offset: const Offset(0, 8),
+                                  ),
+                                  BoxShadow(
+                                    color: Colors.black.withValues(alpha: dark ? 0.42 : 0.12),
+                                    blurRadius: 18,
+                                    offset: const Offset(0, 6),
+                                  ),
+                                ],
                         ),
                         child: Column(
                           mainAxisSize: MainAxisSize.min,

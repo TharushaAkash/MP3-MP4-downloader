@@ -48,6 +48,7 @@ class AppController extends ChangeNotifier {
   static const _speedLimitKey = 'download_speed_limit_v1';
   static const _accentPresetKey = 'accent_preset_v1';
   static const _themeModeKey = 'app_theme_mode_v1';
+  static const _liteModeKey = 'app_lite_performance_mode_v1';
   static const _languageKey = 'app_language_v1';
   static const _radarDeviceNameKey = 'radar_device_name_v1';
   static const _onboardingCompletedKey = 'onboarding_tour_completed_v1';
@@ -105,6 +106,7 @@ class AppController extends ChangeNotifier {
   String speedLimit = ''; // '' = Unlimited, else '1M', '2M', '5M', '10M', '20M'
   AccentPreset accentPreset = AccentPreset.indigo;
   ThemeMode themeMode = ThemeMode.dark;
+  bool liteMode = false;
   AppLanguage appLanguage = AppLanguage.en;
   bool prefsLoaded = false;
   bool onboardingCompleted = true;
@@ -820,6 +822,8 @@ class AppController extends ChangeNotifier {
       themeMode = savedTheme == 'light'
           ? ThemeMode.light
           : (savedTheme == 'system' ? ThemeMode.system : ThemeMode.dark);
+      liteMode = prefs.getBool(_liteModeKey) ?? false;
+      AppTheme.setLiteMode(liteMode);
       appLanguage = AppLanguage.fromCode(prefs.getString(_languageKey));
       AppStrings.setLanguage(appLanguage);
       radarDeviceName = prefs.getString(_radarDeviceNameKey) ?? '';
@@ -971,6 +975,17 @@ class AppController extends ChangeNotifier {
       final prefs = await SharedPreferences.getInstance();
       final serialized = jsonEncode(downloads.take(80).map((d) => d.toJson()).toList());
       await prefs.setString(_historyKey, serialized);
+    } catch (_) {}
+  }
+
+  Future<void> setLiteMode(bool enabled) async {
+    if (liteMode == enabled) return;
+    liteMode = enabled;
+    AppTheme.setLiteMode(enabled);
+    notifyListeners();
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool(_liteModeKey, enabled);
     } catch (_) {}
   }
 
@@ -1498,6 +1513,10 @@ class AppController extends ChangeNotifier {
     DateTime? scheduledAt,
     String? subtitleLang,
     bool embedSubtitles = false,
+    bool generateAiSubtitles = false,
+    String? aiSubtitleLang,
+    int? trimStartSec,
+    int? trimEndSec,
   }) async {
     final isAudio = isAudioFormat(format);
     final dir = resolveCategorizedOutputDir(
@@ -1535,6 +1554,14 @@ class AppController extends ChangeNotifier {
           ? subtitleLang.trim()
           : null,
       embedSubtitles: !isAudio && embedSubtitles,
+      generateAiSubtitles: !isAudio && generateAiSubtitles,
+      aiSubtitleLang: (!isAudio && generateAiSubtitles) ? (aiSubtitleLang ?? defaultAiSubtitleLang) : null,
+      trimStartSec: (trimStartSec != null && trimEndSec != null && trimEndSec > trimStartSec)
+          ? trimStartSec
+          : null,
+      trimEndSec: (trimStartSec != null && trimEndSec != null && trimEndSec > trimStartSec)
+          ? trimEndSec
+          : null,
       isPrivate: isPrivate,
       scheduledAt: effectiveSchedule,
       status: DownloadStatus.queued,
@@ -1719,6 +1746,8 @@ class AppController extends ChangeNotifier {
         embedMp3Metadata: embedMp3Metadata,
         subtitleLang: task.subtitleLang,
         embedSubtitles: task.embedSubtitles,
+        trimStartSec: task.trimStartSec,
+        trimEndSec: task.trimEndSec,
       );
 
       if (task.status == DownloadStatus.cancelled || task.status == DownloadStatus.paused) {
@@ -1736,6 +1765,13 @@ class AppController extends ChangeNotifier {
       await _recordDataUsage(res.fileSize, isLocalBeam: false, countAsFile: true);
       await _saveHistory();
       unawaited(_computeAndAttachSha256(task));
+
+      // Only generate AI subtitles if the user explicitly requested them on Extract
+      if (task.generateAiSubtitles &&
+          (task.subtitlePath == null || task.subtitlePath!.isEmpty) &&
+          hasAiSubtitlesConfigured) {
+        unawaited(_runRequestedAiSubtitles(task));
+      }
 
       // Trigger both OS-level notification and in-app completion banner
       if (!_completedController.isClosed) {
@@ -1762,6 +1798,23 @@ class AppController extends ChangeNotifier {
       _runningTaskIds.remove(task.id);
       notifyListeners();
       _pumpQueue();
+    }
+  }
+
+  Future<void> _runRequestedAiSubtitles(DownloadTask task) async {
+    try {
+      task.statusLine = 'Generating AI Subtitles...';
+      notifyListeners();
+      await generateAiSubtitlesForTask(
+        task,
+        language: task.aiSubtitleLang ?? defaultAiSubtitleLang,
+      );
+      task.statusLine = 'Completed • AI Subtitles Ready';
+      notifyListeners();
+      await _saveHistory();
+    } catch (_) {
+      task.statusLine = 'Completed (AI Subs failed — retry in card)';
+      notifyListeners();
     }
   }
 

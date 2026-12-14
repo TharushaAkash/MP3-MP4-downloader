@@ -237,6 +237,44 @@ class SettingsView extends StatelessWidget {
                       );
                     }).toList(),
                   ),
+                  Divider(height: 26, color: AppTheme.subtleBorder),
+                  Row(
+                    children: [
+                      Icon(Icons.bolt_rounded, size: 20, color: AppTheme.emerald),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Text(
+                              'Lite Performance Mode',
+                              style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w800),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              'Turns off glass blur, glow & shadows for smoother 60 FPS on low-spec phones',
+                              style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondary),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Switch(
+                        value: controller.liteMode,
+                        onChanged: (v) async {
+                          await controller.setLiteMode(v);
+                          if (!context.mounted) return;
+                          VeloToast.info(
+                            context,
+                            v ? 'Lite Performance Mode ON' : 'Full Visual Effects Restored',
+                            subtitle: v
+                                ? 'Blur & shadow rendering disabled for faster speed'
+                                : 'Liquid Glass & ambient glow enabled',
+                          );
+                        },
+                      ),
+                    ],
+                  ),
                 ],
               ),
             ),

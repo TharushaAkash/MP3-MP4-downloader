@@ -558,6 +558,8 @@ class MainActivity : FlutterActivity() {
                         val embedMp3Metadata = call.argument<Boolean>("embedMp3Metadata") ?: true
                         val subtitleLang = call.argument<String>("subtitleLang") ?: ""
                         val embedSubtitles = call.argument<Boolean>("embedSubtitles") ?: false
+                        val trimStartSec = call.argument<Int>("trimStartSec") ?: -1
+                        val trimEndSec = call.argument<Int>("trimEndSec") ?: -1
 
                         if (url.isBlank()) {
                             result.error("INVALID_URL", "URL is required", null)
@@ -588,6 +590,16 @@ class MainActivity : FlutterActivity() {
                                         addOption("--cookies", getCookiesFile().absolutePath)
                                     }
                                     if (!speedLimit.isNullOrBlank()) addOption("--limit-rate", speedLimit)
+                                    if (trimStartSec >= 0 && trimEndSec > trimStartSec) {
+                                        fun fmtClock(sec: Int): String {
+                                            val h = sec / 3600
+                                            val m = (sec % 3600) / 60
+                                            val s = sec % 60
+                                            return String.format("%02d:%02d:%02d", h, m, s)
+                                        }
+                                        addOption("--download-sections", "*${fmtClock(trimStartSec)}-${fmtClock(trimEndSec)}")
+                                        addOption("--force-keyframes-at-cuts")
+                                    }
                                     if (!referer.isNullOrBlank()) addOption("--referer", referer)
                                     if (!userAgent.isNullOrBlank()) addOption("--user-agent", userAgent)
                                     if (isMp3) {

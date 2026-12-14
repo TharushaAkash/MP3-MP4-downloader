@@ -526,98 +526,136 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
           ));
         }
 
-        // Modern floating frosted glass pill bottom bar for Mobile
+        // Liquid Glass Floating Capsule Bottom Nav Bar for Android Mobile
+        // (automatically switches to a fast zero-blur bar in Lite Performance Mode)
+        final isLite = AppTheme.liteMode;
+        final isDark = AppTheme.isDark;
+        final navItemsRow = Row(
+          children: [
+            Expanded(
+              child: _FloatingNavPill(
+                icon: Icons.auto_awesome_rounded,
+                label: AppStrings.t('nav_extract'),
+                selected: _selectedIndex == 0,
+                onTap: () => _selectTab(0),
+              ),
+            ),
+            Expanded(
+              child: _FloatingNavPill(
+                icon: Icons.download_rounded,
+                label: AppStrings.t('nav_downloads'),
+                badgeCount: activeCount,
+                selected: _selectedIndex == 1,
+                onTap: () => _selectTab(1),
+              ),
+            ),
+            Expanded(
+              child: _FloatingNavPill(
+                icon: Icons.swap_horiz_rounded,
+                label: AppStrings.t('nav_share_short'),
+                badgeCount: shareBadgeCount,
+                selected: _selectedIndex == 2,
+                onTap: () => _selectTab(2),
+              ),
+            ),
+            Expanded(
+              child: _FloatingNavPill(
+                icon: Icons.subscriptions_rounded,
+                label: AppStrings.t('nav_watchlist'),
+                badgeCount: watchlistNewCount,
+                selected: _selectedIndex == 3,
+                onTap: () => _selectTab(3),
+              ),
+            ),
+            Expanded(
+              child: _FloatingNavPill(
+                icon: Icons.tune_rounded,
+                label: AppStrings.t('nav_settings'),
+                selected: _selectedIndex == 4,
+                onTap: () => _selectTab(4),
+              ),
+            ),
+            Expanded(
+              child: _FloatingNavPill(
+                icon: Icons.info_outline_rounded,
+                label: AppStrings.t('nav_about'),
+                badgeCount: hasAppUpdate ? 1 : 0,
+                selected: _selectedIndex == 5,
+                onTap: () => _selectTab(5),
+              ),
+            ),
+          ],
+        );
+
+        final liquidCapsule = Container(
+          height: 66,
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 5),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(999),
+            gradient: isLite
+                ? null
+                : LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: isDark
+                        ? [
+                            Colors.white.withValues(alpha: 0.16),
+                            const Color(0xFF141B2E).withValues(alpha: 0.42),
+                            const Color(0xFF0A0F1D).withValues(alpha: 0.56),
+                          ]
+                        : [
+                            Colors.white.withValues(alpha: 0.78),
+                            const Color(0xFFF1F5FF).withValues(alpha: 0.62),
+                            Colors.white.withValues(alpha: 0.72),
+                          ],
+                    stops: const [0.0, 0.35, 1.0],
+                  ),
+            color: isLite
+                ? (isDark ? const Color(0xFF10172B) : const Color(0xFFFFFFFF))
+                : null,
+            border: Border.all(
+              color: isDark
+                  ? Colors.white.withValues(alpha: isLite ? 0.14 : 0.32)
+                  : Colors.white.withValues(alpha: isLite ? 0.85 : 0.92),
+              width: isLite ? 1.0 : 1.25,
+            ),
+            boxShadow: isLite
+                ? null
+                : [
+                    BoxShadow(
+                      color: Colors.black.withValues(alpha: isDark ? 0.42 : 0.14),
+                      blurRadius: 28,
+                      offset: const Offset(0, 10),
+                    ),
+                    BoxShadow(
+                      color: AppTheme.accentPrimary.withValues(alpha: isDark ? 0.12 : 0.08),
+                      blurRadius: 20,
+                      offset: const Offset(0, 4),
+                    ),
+                  ],
+          ),
+          child: navItemsRow,
+        );
+
         return wrapWithTour(Scaffold(
           extendBody: true,
           body: AmbientBackdrop(
             child: SafeArea(
               bottom: false,
-              child: Padding(
-                padding: const EdgeInsets.only(bottom: 78),
-                child: pageBody,
-              ),
+              child: pageBody,
             ),
           ),
           bottomNavigationBar: SafeArea(
             child: Padding(
-              padding: const EdgeInsets.fromLTRB(10, 0, 10, 12),
+              padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
               child: ClipRRect(
-                borderRadius: BorderRadius.circular(26),
-                child: BackdropFilter(
-                  filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
-                  child: Container(
-                    height: 64,
-                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
-                    decoration: BoxDecoration(
-                      color: AppTheme.surface.withValues(alpha: AppTheme.isDark ? 0.86 : 0.96),
-                      borderRadius: BorderRadius.circular(26),
-                      border: Border.all(color: AppTheme.subtleBorder),
-                      boxShadow: [
-                        BoxShadow(
-                          color: Colors.black.withValues(alpha: AppTheme.isDark ? 0.45 : 0.12),
-                          blurRadius: 24,
-                          offset: const Offset(0, 8),
-                        ),
-                      ],
-                    ),
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: _FloatingNavPill(
-                            icon: Icons.auto_awesome_rounded,
-                            label: AppStrings.t('nav_extract'),
-                            selected: _selectedIndex == 0,
-                            onTap: () => _selectTab(0),
-                          ),
-                        ),
-                        Expanded(
-                          child: _FloatingNavPill(
-                            icon: Icons.download_rounded,
-                            label: AppStrings.t('nav_downloads'),
-                            badgeCount: activeCount,
-                            selected: _selectedIndex == 1,
-                            onTap: () => _selectTab(1),
-                          ),
-                        ),
-                        Expanded(
-                          child: _FloatingNavPill(
-                            icon: Icons.swap_horiz_rounded,
-                            label: AppStrings.t('nav_share_short'),
-                            badgeCount: shareBadgeCount,
-                            selected: _selectedIndex == 2,
-                            onTap: () => _selectTab(2),
-                          ),
-                        ),
-                        Expanded(
-                          child: _FloatingNavPill(
-                            icon: Icons.subscriptions_rounded,
-                            label: AppStrings.t('nav_watchlist'),
-                            badgeCount: watchlistNewCount,
-                            selected: _selectedIndex == 3,
-                            onTap: () => _selectTab(3),
-                          ),
-                        ),
-                        Expanded(
-                          child: _FloatingNavPill(
-                            icon: Icons.tune_rounded,
-                            label: AppStrings.t('nav_settings'),
-                            selected: _selectedIndex == 4,
-                            onTap: () => _selectTab(4),
-                          ),
-                        ),
-                        Expanded(
-                          child: _FloatingNavPill(
-                            icon: Icons.info_outline_rounded,
-                            label: AppStrings.t('nav_about'),
-                            badgeCount: hasAppUpdate ? 1 : 0,
-                            selected: _selectedIndex == 5,
-                            onTap: () => _selectTab(5),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
+                borderRadius: BorderRadius.circular(999),
+                child: isLite
+                    ? liquidCapsule
+                    : BackdropFilter(
+                        filter: ImageFilter.blur(sigmaX: 24, sigmaY: 24),
+                        child: liquidCapsule,
+                      ),
               ),
             ),
           ),
@@ -708,15 +746,46 @@ class _FloatingNavPill extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final isDark = AppTheme.isDark;
+    final isLite = AppTheme.liteMode;
+    final activeFg = isDark ? AppTheme.accentHighlight : AppTheme.accentPrimary;
+    final inactiveFg = isDark ? Colors.white.withValues(alpha: 0.78) : const Color(0xFF475569);
+
     return InkWell(
       onTap: onTap,
-      borderRadius: BorderRadius.circular(20),
+      borderRadius: BorderRadius.circular(999),
       child: AnimatedContainer(
-        duration: const Duration(milliseconds: 200),
+        duration: Duration(milliseconds: isLite ? 80 : 220),
+        curve: Curves.easeOutCubic,
         padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 5),
         decoration: BoxDecoration(
-          gradient: selected ? AppTheme.primaryGradient : null,
-          borderRadius: BorderRadius.circular(20),
+          gradient: selected && !isLite
+              ? LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: isDark
+                      ? [
+                          Colors.white.withValues(alpha: 0.24),
+                          Colors.white.withValues(alpha: 0.10),
+                        ]
+                      : [
+                          Colors.white.withValues(alpha: 0.92),
+                          AppTheme.accentPrimary.withValues(alpha: 0.14),
+                        ],
+                )
+              : null,
+          color: selected && isLite
+              ? AppTheme.accentPrimary.withValues(alpha: isDark ? 0.25 : 0.14)
+              : null,
+          borderRadius: BorderRadius.circular(999),
+          border: selected
+              ? Border.all(
+                  color: isDark
+                      ? Colors.white.withValues(alpha: isLite ? 0.20 : 0.34)
+                      : AppTheme.accentPrimary.withValues(alpha: 0.32),
+                  width: 1.0,
+                )
+              : null,
         ),
         child: Center(
           child: FittedBox(
@@ -728,18 +797,18 @@ class _FloatingNavPill extends StatelessWidget {
                     ? Badge.count(
                         count: badgeCount,
                         backgroundColor: AppTheme.emerald,
-                        child: Icon(icon, size: 20, color: selected ? Colors.white : AppTheme.textSecondary),
+                        child: Icon(icon, size: 20, color: selected ? activeFg : inactiveFg),
                       )
-                    : Icon(icon, size: 20, color: selected ? Colors.white : AppTheme.textSecondary),
+                    : Icon(icon, size: 20, color: selected ? activeFg : inactiveFg),
                 const SizedBox(height: 2),
                 Text(
                   label,
                   maxLines: 1,
                   softWrap: false,
                   style: TextStyle(
-                    fontSize: 11,
+                    fontSize: 10.5,
                     fontWeight: selected ? FontWeight.w800 : FontWeight.w600,
-                    color: selected ? Colors.white : AppTheme.textSecondary,
+                    color: selected ? activeFg : inactiveFg,
                   ),
                 ),
               ],

@@ -306,6 +306,8 @@ class AndroidMediaEngine implements MediaEngine {
     bool embedMp3Metadata = true,
     String? subtitleLang,
     bool embedSubtitles = false,
+    int? trimStartSec,
+    int? trimEndSec,
   }) async {
     final fileName = (customFileName != null && customFileName.trim().isNotEmpty)
         ? customFileName.trim()
@@ -330,6 +332,8 @@ class AndroidMediaEngine implements MediaEngine {
       'embedMp3Metadata': embedMp3Metadata,
       'subtitleLang': subtitleLang ?? '',
       'embedSubtitles': embedSubtitles,
+      'trimStartSec': trimStartSec ?? -1,
+      'trimEndSec': trimEndSec ?? -1,
     });
 
     final subPath = res?['subtitlePath']?.toString();

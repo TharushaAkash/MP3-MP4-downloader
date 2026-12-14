@@ -885,12 +885,27 @@ Network Destination        Netmask          Gateway       Interface  Metric
       ext: 'mp4',
       subtitleLang: 'en',
       embedSubtitles: true,
+      generateAiSubtitles: true,
+      aiSubtitleLang: 'si',
+      trimStartSec: 15,
+      trimEndSec: 95,
       subtitlePath: 'C:/Downloads/Video/Subtitle Demo.en.srt',
     );
+    expect(task.hasTrim, isTrue);
     final restored = DownloadTask.fromJson(task.toJson());
     expect(restored.subtitleLang, 'en');
     expect(restored.embedSubtitles, isTrue);
+    expect(restored.generateAiSubtitles, isTrue);
+    expect(restored.aiSubtitleLang, 'si');
+    expect(restored.trimStartSec, 15);
+    expect(restored.trimEndSec, 95);
+    expect(restored.hasTrim, isTrue);
     expect(restored.subtitlePath, 'C:/Downloads/Video/Subtitle Demo.en.srt');
+
+    AppTheme.setLiteMode(true);
+    expect(AppTheme.liteMode, isTrue);
+    AppTheme.setLiteMode(false);
+    expect(AppTheme.liteMode, isFalse);
 
     expect(SubtitleAiService.formatSrtTimestamp(0), '00:00:00,000');
     expect(SubtitleAiService.formatSrtTimestamp(3661.25), '01:01:01,250');

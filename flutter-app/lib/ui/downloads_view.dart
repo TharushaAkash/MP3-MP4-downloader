@@ -621,217 +621,281 @@ class _DownloadTaskCard extends StatelessWidget {
         : (task.totalSizeText.isNotEmpty ? task.totalSizeText : '');
     final hostLabel = Uri.tryParse(task.url)?.host.replaceFirst(RegExp(r'^www\.'), '') ?? task.platform;
 
-    return GlassCard(
-      padding: const EdgeInsets.all(15),
-      radius: 22,
-      borderColor: task.isActive || task.isPaused
-          ? color.withValues(alpha: 0.32)
-          : Colors.white.withValues(alpha: 0.08),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              // Thumbnail with duration pill
-              ClipRRect(
-                borderRadius: BorderRadius.circular(13),
-                child: SizedBox(
-                  width: isWide ? 142 : 102,
-                  height: isWide ? 82 : 64,
-                  child: Stack(
-                    fit: StackFit.expand,
+    final metaTags = Wrap(
+      spacing: 6,
+      runSpacing: 6,
+      children: [
+        if (sizeDisplay.isNotEmpty) _MetaTag(title: 'Size', value: sizeDisplay),
+        if (task.durationString.isNotEmpty) _MetaTag(title: 'Duration', value: task.durationString),
+        if (task.resolution.isNotEmpty) _MetaTag(title: 'Quality', value: task.resolution),
+        _MetaTag(
+          title: 'Format',
+          value: task.ext.toUpperCase(),
+          valueColor: task.isMp3 ? AppTheme.secondary : AppTheme.cyan,
+        ),
+        if (task.hasTrim)
+          _MetaTag(
+            title: 'Trim',
+            value: '${formatDuration(task.trimStartSec!)}-${formatDuration(task.trimEndSec!)}',
+            valueColor: AppTheme.secondary,
+          ),
+        if (task.status == DownloadStatus.completed &&
+            task.subtitlePath != null &&
+            task.subtitlePath!.isNotEmpty)
+          InkWell(
+            onTap: () => controller.openFile(task.subtitlePath!),
+            borderRadius: BorderRadius.circular(8),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3.5),
+              decoration: BoxDecoration(
+                color: AppTheme.cyan.withValues(alpha: 0.14),
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: AppTheme.cyan.withValues(alpha: 0.42)),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(Icons.subtitles_rounded, size: 12.5, color: AppTheme.cyan),
+                  const SizedBox(width: 4),
+                  Text(
+                    'CC .SRT',
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w800,
+                      color: AppTheme.cyan,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        if (task.status == DownloadStatus.completed && task.isVerified)
+          InkWell(
+            onTap: () => _showSha256Dialog(context, task, controller),
+            borderRadius: BorderRadius.circular(8),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3.5),
+              decoration: BoxDecoration(
+                color: AppTheme.emerald.withValues(alpha: 0.14),
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: AppTheme.emerald.withValues(alpha: 0.42)),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(Icons.verified_rounded, size: 12.5, color: AppTheme.emerald),
+                  const SizedBox(width: 4),
+                  Text(
+                    'Verified',
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w800,
+                      color: AppTheme.emerald,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+      ],
+    );
+
+    final thumbBox = ClipRRect(
+      borderRadius: BorderRadius.circular(14),
+      child: SizedBox(
+        width: isWide ? 148 : 122,
+        height: isWide ? 84 : 72,
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            if (task.thumbnail != null)
+              Image.network(
+                task.thumbnail!,
+                fit: BoxFit.cover,
+                errorBuilder: (_, _, _) => Container(
+                  color: AppTheme.surfaceLight,
+                  child: Icon(Icons.movie_outlined, color: AppTheme.textSecondary),
+                ),
+              )
+            else
+              Container(
+                color: AppTheme.surfaceLight,
+                child: Icon(
+                  task.isMp3 ? Icons.music_note_rounded : Icons.movie_outlined,
+                  color: AppTheme.textSecondary,
+                ),
+              ),
+            Positioned.fill(
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: [
+                      Colors.transparent,
+                      Colors.black.withValues(alpha: 0.55),
+                    ],
+                    stops: const [0.55, 1.0],
+                  ),
+                ),
+              ),
+            ),
+            if (task.durationString.isNotEmpty)
+              Positioned(
+                right: 6,
+                bottom: 5,
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 5.5, vertical: 2),
+                  decoration: BoxDecoration(
+                    color: Colors.black.withValues(alpha: 0.78),
+                    borderRadius: BorderRadius.circular(6),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
                     children: [
-                      if (task.thumbnail != null)
-                        Image.network(
-                          task.thumbnail!,
-                          fit: BoxFit.cover,
-                          errorBuilder: (_, _, _) => Container(
-                            color: AppTheme.surfaceLight,
-                            child: Icon(Icons.movie_outlined, color: AppTheme.textSecondary),
-                          ),
-                        )
-                      else
-                        Container(
-                          color: AppTheme.surfaceLight,
-                          child: Icon(Icons.movie_outlined, color: AppTheme.textSecondary),
+                      const Icon(Icons.play_arrow_rounded, size: 11, color: Colors.white),
+                      const SizedBox(width: 2),
+                      Text(
+                        task.durationString,
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 10,
+                          fontWeight: FontWeight.w800,
                         ),
-                      if (task.durationString.isNotEmpty)
-                        Positioned(
-                          left: 6,
-                          bottom: 6,
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                            decoration: BoxDecoration(
-                              color: Colors.black.withValues(alpha: 0.78),
-                              borderRadius: BorderRadius.circular(6),
-                            ),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                const Icon(Icons.play_arrow_rounded, size: 11, color: Colors.white),
-                                const SizedBox(width: 2),
-                                Text(
-                                  task.durationString,
-                                  style: const TextStyle(
-                                    color: Colors.white,
-                                    fontSize: 10.5,
-                                    fontWeight: FontWeight.w800,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
+                      ),
                     ],
                   ),
                 ),
               ),
-              const SizedBox(width: 14),
+          ],
+        ),
+      ),
+    );
 
-              // Title, source & metadata chips
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Expanded(
-                          child: Text(
-                            task.title,
-                            maxLines: isWide ? 1 : 2,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              fontWeight: FontWeight.w800,
-                              fontSize: 14.5,
-                              height: 1.25,
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        _StatusBadge(
-                          icon: _statusIcon(),
-                          label: _statusLabel(),
-                          color: color,
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 5),
-                    Row(
-                      children: [
-                        Icon(Icons.language_rounded, size: 13, color: AppTheme.textSecondary),
-                        const SizedBox(width: 5),
-                        Flexible(
-                          child: Text(
-                            hostLabel,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(fontSize: 12, color: AppTheme.textSecondary),
-                          ),
-                        ),
-                        const SizedBox(width: 4),
-                        InkWell(
-                          onTap: () {
-                            Clipboard.setData(ClipboardData(text: task.url));
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(
-                                content: Text('Media link copied'),
-                                behavior: SnackBarBehavior.floating,
-                                duration: Duration(seconds: 2),
-                              ),
-                            );
-                          },
-                          borderRadius: BorderRadius.circular(6),
-                          child: Padding(
-                            padding: EdgeInsets.all(3),
-                            child: Icon(Icons.copy_rounded, size: 13, color: AppTheme.textSecondary),
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 8),
-                    Wrap(
-                      spacing: 6,
-                      runSpacing: 5,
-                      children: [
-                        if (sizeDisplay.isNotEmpty)
-                          _MetaTag(title: 'Size', value: sizeDisplay),
-                        if (task.durationString.isNotEmpty)
-                          _MetaTag(title: 'Duration', value: task.durationString),
-                        if (task.resolution.isNotEmpty)
-                          _MetaTag(title: 'Quality', value: task.resolution),
-                        _MetaTag(
-                          title: 'Format',
-                          value: task.ext.toUpperCase(),
-                          valueColor: task.isMp3 ? AppTheme.secondary : AppTheme.cyan,
-                        ),
-                        if (task.status == DownloadStatus.completed &&
-                            task.subtitlePath != null &&
-                            task.subtitlePath!.isNotEmpty)
-                          InkWell(
-                            onTap: () => controller.openFile(task.subtitlePath!),
-                            borderRadius: BorderRadius.circular(8),
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3.5),
-                              decoration: BoxDecoration(
-                                color: AppTheme.cyan.withValues(alpha: 0.14),
-                                borderRadius: BorderRadius.circular(8),
-                                border: Border.all(color: AppTheme.cyan.withValues(alpha: 0.42)),
-                              ),
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Icon(Icons.subtitles_rounded, size: 12.5, color: AppTheme.cyan),
-                                  const SizedBox(width: 4),
-                                  Text(
-                                    'CC .SRT',
-                                    style: TextStyle(
-                                      fontSize: 11,
-                                      fontWeight: FontWeight.w800,
-                                      color: AppTheme.cyan,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ),
-                        if (task.status == DownloadStatus.completed && task.isVerified)
-                          InkWell(
-                            onTap: () => _showSha256Dialog(context, task, controller),
-                            borderRadius: BorderRadius.circular(8),
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3.5),
-                              decoration: BoxDecoration(
-                                color: AppTheme.emerald.withValues(alpha: 0.14),
-                                borderRadius: BorderRadius.circular(8),
-                                border: Border.all(color: AppTheme.emerald.withValues(alpha: 0.42)),
-                              ),
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Icon(Icons.verified_rounded, size: 12.5, color: AppTheme.emerald),
-                                  SizedBox(width: 4),
-                                  Text(
-                                    'Verified',
-                                    style: TextStyle(
-                                      fontSize: 11,
-                                      fontWeight: FontWeight.w800,
-                                      color: AppTheme.emerald,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ),
-                      ],
-                    ),
-                  ],
-                ),
-              ),
-            ],
+    final hostRow = Row(
+      children: [
+        Icon(Icons.language_rounded, size: 13, color: AppTheme.textSecondary),
+        const SizedBox(width: 5),
+        Flexible(
+          child: Text(
+            hostLabel,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(fontSize: 12, color: AppTheme.textSecondary),
           ),
-          const SizedBox(height: 13),
+        ),
+        const SizedBox(width: 4),
+        InkWell(
+          onTap: () {
+            Clipboard.setData(ClipboardData(text: task.url));
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(
+                content: Text('Media link copied'),
+                behavior: SnackBarBehavior.floating,
+                duration: Duration(seconds: 2),
+              ),
+            );
+          },
+          borderRadius: BorderRadius.circular(6),
+          child: Padding(
+            padding: const EdgeInsets.all(3),
+            child: Icon(Icons.copy_rounded, size: 13, color: AppTheme.textSecondary),
+          ),
+        ),
+      ],
+    );
+
+    return GlassCard(
+      padding: EdgeInsets.all(isWide ? 15 : 14),
+      radius: 22,
+      borderColor: task.isActive || task.isPaused
+          ? color.withValues(alpha: 0.34)
+          : AppTheme.subtleBorder,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (isWide)
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                thumbBox,
+                const SizedBox(width: 14),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Expanded(
+                            child: Text(
+                              task.title,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontWeight: FontWeight.w800,
+                                fontSize: 14.5,
+                                height: 1.25,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          _StatusBadge(
+                            icon: _statusIcon(),
+                            label: _statusLabel(),
+                            color: color,
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 5),
+                      hostRow,
+                      const SizedBox(height: 8),
+                      metaTags,
+                    ],
+                  ),
+                ),
+              ],
+            )
+          else ...[
+            // Mobile-first clean aligned header: crisp 16:9 thumbnail + full-width title/host/status
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                thumbBox,
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        task.title,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontWeight: FontWeight.w800,
+                          fontSize: 13.8,
+                          height: 1.25,
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      hostRow,
+                      const SizedBox(height: 6),
+                      _StatusBadge(
+                        icon: _statusIcon(),
+                        label: _statusLabel(),
+                        color: color,
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 11),
+            // Full-width metadata details strip (zero squeezing, all details cleanly aligned)
+            metaTags,
+          ],
+          const SizedBox(height: 12),
 
           // Progress Bar + Percentage
           Row(

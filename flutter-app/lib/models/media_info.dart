@@ -272,6 +272,10 @@ class DownloadTask {
   final String? userAgent;
   final String? subtitleLang;
   final bool embedSubtitles;
+  final bool generateAiSubtitles;
+  final String? aiSubtitleLang;
+  final int? trimStartSec;
+  final int? trimEndSec;
 
   bool isPrivate;
   DateTime? scheduledAt;
@@ -310,6 +314,10 @@ class DownloadTask {
     this.userAgent,
     this.subtitleLang,
     this.embedSubtitles = false,
+    this.generateAiSubtitles = false,
+    this.aiSubtitleLang,
+    this.trimStartSec,
+    this.trimEndSec,
     this.isPrivate = false,
     this.scheduledAt,
     this.status = DownloadStatus.downloading,
@@ -328,6 +336,9 @@ class DownloadTask {
   }) : createdAt = createdAt ?? DateTime.now();
 
   bool get isVerified => sha256 != null && sha256!.length == 64;
+
+  bool get hasTrim =>
+      trimStartSec != null && trimEndSec != null && trimEndSec! > trimStartSec!;
 
   bool get isScheduled =>
       status == DownloadStatus.queued &&
@@ -373,6 +384,10 @@ class DownloadTask {
         'userAgent': userAgent,
         'subtitleLang': subtitleLang,
         'embedSubtitles': embedSubtitles,
+        'generateAiSubtitles': generateAiSubtitles,
+        'aiSubtitleLang': aiSubtitleLang,
+        'trimStartSec': trimStartSec,
+        'trimEndSec': trimEndSec,
         'isPrivate': isPrivate,
         'scheduledAt': scheduledAt?.toIso8601String(),
         'status': status.name,
@@ -427,6 +442,10 @@ class DownloadTask {
       userAgent: json['userAgent'] as String?,
       subtitleLang: json['subtitleLang'] as String?,
       embedSubtitles: json['embedSubtitles'] == true,
+      generateAiSubtitles: json['generateAiSubtitles'] == true,
+      aiSubtitleLang: json['aiSubtitleLang'] as String?,
+      trimStartSec: (json['trimStartSec'] as num?)?.toInt(),
+      trimEndSec: (json['trimEndSec'] as num?)?.toInt(),
       isPrivate: json['isPrivate'] == true,
       scheduledAt: isFutureScheduled ? parsedScheduledAt : null,
       status: restoredStatus,

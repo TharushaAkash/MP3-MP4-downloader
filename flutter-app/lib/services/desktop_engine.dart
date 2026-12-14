@@ -394,6 +394,8 @@ class DesktopMediaEngine implements MediaEngine {
     bool embedMp3Metadata = true,
     String? subtitleLang,
     bool embedSubtitles = false,
+    int? trimStartSec,
+    int? trimEndSec,
   }) async {
     _ytDlpPath ??= await _findExecutable('yt-dlp');
     _ffmpegPath ??= await _findExecutable('ffmpeg');
@@ -437,6 +439,11 @@ class DesktopMediaEngine implements MediaEngine {
       if (speedLimit != null && speedLimit.trim().isNotEmpty) ...[
         '--limit-rate',
         speedLimit.trim(),
+      ],
+      if (trimStartSec != null && trimEndSec != null && trimEndSec > trimStartSec) ...[
+        '--download-sections',
+        '*${_formatTrimClock(trimStartSec)}-${_formatTrimClock(trimEndSec)}',
+        '--force-keyframes-at-cuts',
       ],
     ];
 
@@ -597,6 +604,15 @@ class DesktopMediaEngine implements MediaEngine {
 
     final size = finalPath.isNotEmpty && File(finalPath).existsSync() ? File(finalPath).lengthSync() : 0;
     return DownloadResult(filePath: finalPath, fileSize: size, subtitlePath: subtitlePath);
+  }
+
+  static String _formatTrimClock(int totalSec) {
+    final safe = totalSec < 0 ? 0 : totalSec;
+    final h = safe ~/ 3600;
+    final m = (safe % 3600) ~/ 60;
+    final s = safe % 60;
+    String p2(int v) => v.toString().padLeft(2, '0');
+    return '${p2(h)}:${p2(m)}:${p2(s)}';
   }
 
   @override

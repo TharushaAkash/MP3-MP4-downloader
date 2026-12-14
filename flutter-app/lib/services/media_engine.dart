@@ -35,6 +35,8 @@ abstract class MediaEngine {
     bool embedMp3Metadata = true,
     String? subtitleLang,
     bool embedSubtitles = false,
+    int? trimStartSec,
+    int? trimEndSec,
   });
 
   Future<void> cancelDownload(String processId);

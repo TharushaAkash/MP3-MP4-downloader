@@ -7,6 +7,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../l10n/app_strings.dart';
 import '../models/media_info.dart';
 import '../services/format_parser.dart';
+import '../services/subtitle_ai_service.dart';
 import '../services/velo_share_server.dart';
 import '../state/app_controller.dart';
 import 'app_theme.dart';
@@ -46,6 +47,11 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
   bool _downloadSubtitles = false;
   String _selectedSubtitleLang = 'en';
   bool _embedSubtitles = false;
+  bool _requestAiSubtitles = false;
+  String _selectedAiSubtitleLang = 'auto';
+  bool _enableTrim = false;
+  int _trimStartSec = 0;
+  int _trimEndSec = 0;
 
   static const List<MediaFormat> _playlistPresets = [
     MediaFormat(
@@ -298,6 +304,10 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
       _customVideoSaveDir = null;
       _scheduledAt = null;
       _downloadSubtitles = false;
+      _requestAiSubtitles = false;
+      _enableTrim = false;
+      _trimStartSec = 0;
+      _trimEndSec = 0;
       _saveToPrivateVault = autoPrivate;
     });
     await widget.controller.extract(
@@ -312,6 +322,9 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
       setState(() {
         _activeTab = media.videoFormats.isNotEmpty ? 'Video' : 'Audio';
         _selectedSubtitleLang = media.subtitles.isNotEmpty ? media.subtitles.first.code : 'en';
+        _selectedAiSubtitleLang = widget.controller.defaultAiSubtitleLang;
+        _trimStartSec = 0;
+        _trimEndSec = media.duration > 0 ? media.duration : 60;
       });
     }
   }
@@ -646,7 +659,11 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
   }
 
   Future<void> _startDownload(MediaInfo media, MediaFormat format) async {
-    final withSubs = _downloadSubtitles && format.type == 'Video';
+    final isVideo = format.type == 'Video';
+    final hasOriginalSubs = media.subtitles.isNotEmpty;
+    final withSubs = _downloadSubtitles && isVideo && hasOriginalSubs;
+    final withAiSubs = _requestAiSubtitles && isVideo && !hasOriginalSubs;
+    final validTrim = _enableTrim && _trimEndSec > _trimStartSec;
     widget.controller.startDownload(
       media,
       format,
@@ -655,6 +672,10 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
       scheduledAt: _scheduledAt,
       subtitleLang: withSubs ? _selectedSubtitleLang : null,
       embedSubtitles: withSubs && _embedSubtitles,
+      generateAiSubtitles: withAiSubs,
+      aiSubtitleLang: withAiSubs ? _selectedAiSubtitleLang : null,
+      trimStartSec: validTrim ? _trimStartSec : null,
+      trimEndSec: validTrim ? _trimEndSec : null,
     );
     if (!mounted) return;
     final schedNote = _scheduledAt != null ? ' for ${_formatScheduleLabel(_scheduledAt!)}' : '';
@@ -2392,24 +2413,25 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
     );
   }
 
-  Widget _buildSubtitleStrip(MediaInfo media) {
-    final tracks = media.subtitles;
-    final hasTracks = tracks.isNotEmpty;
-    final effectiveLang = hasTracks
-        ? (tracks.any((t) => t.code == _selectedSubtitleLang) ? _selectedSubtitleLang : tracks.first.code)
-        : _selectedSubtitleLang;
+  Widget _buildTrimStrip(MediaInfo media) {
+    final totalSec = media.duration > 0 ? media.duration : 0;
+    final canSlide = totalSec >= 2;
+    final maxSlider = canSlide ? totalSec.toDouble() : 60.0;
+    final safeStart = _trimStartSec.clamp(0, canSlide ? totalSec - 1 : 59);
+    final safeEnd = _trimEndSec.clamp(safeStart + 1, canSlide ? totalSec : 60);
+    final clipLen = (safeEnd - safeStart).clamp(1, 86400);
 
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
       decoration: BoxDecoration(
-        color: _downloadSubtitles
-            ? AppTheme.cyan.withValues(alpha: 0.08)
+        color: _enableTrim
+            ? AppTheme.secondary.withValues(alpha: 0.09)
             : AppTheme.surface.withValues(alpha: 0.45),
         border: Border(
           bottom: BorderSide(
-            color: _downloadSubtitles
-                ? AppTheme.cyan.withValues(alpha: 0.30)
+            color: _enableTrim
+                ? AppTheme.secondary.withValues(alpha: 0.35)
                 : Colors.white.withValues(alpha: 0.06),
           ),
         ),
@@ -2420,9 +2442,9 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
           Row(
             children: [
               Icon(
-                Icons.subtitles_rounded,
+                Icons.content_cut_rounded,
                 size: 18,
-                color: _downloadSubtitles ? AppTheme.cyan : AppTheme.textSecondary,
+                color: _enableTrim ? AppTheme.secondary : AppTheme.textSecondary,
               ),
               const SizedBox(width: 9),
               Expanded(
@@ -2430,30 +2452,147 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     const Text(
-                      'Download Subtitles (.srt)',
+                      'Trim Video / Clip Range',
                       style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800),
                     ),
                     Text(
-                      hasTracks
-                          ? '${tracks.length} caption language${tracks.length == 1 ? '' : 's'} detected — optional'
-                          : 'No built-in captions detected (you can generate AI Subtitles after download)',
+                      _enableTrim
+                          ? 'Clip: ${formatDuration(safeStart)} → ${formatDuration(safeEnd)} (${formatDuration(clipLen)} selected)'
+                          : (canSlide
+                              ? 'Download only a specific part of this ${formatDuration(totalSec)} video'
+                              : 'Trim unavailable (video duration unknown)'),
                       style: TextStyle(fontSize: 11, color: AppTheme.textSecondary),
                     ),
                   ],
                 ),
               ),
               Switch(
-                value: _downloadSubtitles,
-                onChanged: hasTracks
+                value: _enableTrim,
+                onChanged: canSlide
                     ? (val) => setState(() {
-                          _downloadSubtitles = val;
-                          if (val && hasTracks) _selectedSubtitleLang = effectiveLang;
+                          _enableTrim = val;
+                          if (val && (_trimEndSec <= _trimStartSec || _trimEndSec > totalSec)) {
+                            _trimStartSec = 0;
+                            _trimEndSec = totalSec;
+                          }
                         })
                     : null,
               ),
             ],
           ),
-          if (_downloadSubtitles && hasTracks) ...[
+          if (_enableTrim && canSlide) ...[
+            const SizedBox(height: 6),
+            SliderTheme(
+              data: SliderTheme.of(context).copyWith(
+                activeTrackColor: AppTheme.secondary,
+                inactiveTrackColor: AppTheme.secondary.withValues(alpha: 0.22),
+                thumbColor: AppTheme.secondary,
+                overlayColor: AppTheme.secondary.withValues(alpha: 0.16),
+                trackHeight: 4,
+              ),
+              child: RangeSlider(
+                values: RangeValues(safeStart.toDouble(), safeEnd.toDouble()),
+                min: 0,
+                max: maxSlider,
+                onChanged: (vals) {
+                  final s = vals.start.round().clamp(0, totalSec - 1);
+                  final e = vals.end.round().clamp(s + 1, totalSec);
+                  setState(() {
+                    _trimStartSec = s;
+                    _trimEndSec = e;
+                  });
+                },
+              ),
+            ),
+            Row(
+              children: [
+                _TrimTimePill(
+                  label: 'Start',
+                  time: formatDuration(safeStart),
+                  onMinus: () => setState(() => _trimStartSec = (safeStart - 5).clamp(0, safeEnd - 1)),
+                  onPlus: () => setState(() => _trimStartSec = (safeStart + 5).clamp(0, safeEnd - 1)),
+                ),
+                const Spacer(),
+                _TrimTimePill(
+                  label: 'End',
+                  time: formatDuration(safeEnd),
+                  onMinus: () => setState(() => _trimEndSec = (safeEnd - 5).clamp(safeStart + 1, totalSec)),
+                  onPlus: () => setState(() => _trimEndSec = (safeEnd + 5).clamp(safeStart + 1, totalSec)),
+                ),
+              ],
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildSubtitleStrip(MediaInfo media) {
+    final tracks = media.subtitles;
+    final hasTracks = tracks.isNotEmpty;
+    final effectiveLang = hasTracks
+        ? (tracks.any((t) => t.code == _selectedSubtitleLang) ? _selectedSubtitleLang : tracks.first.code)
+        : _selectedSubtitleLang;
+    final active = hasTracks ? _downloadSubtitles : _requestAiSubtitles;
+    final accent = hasTracks ? AppTheme.cyan : AppTheme.amber;
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      decoration: BoxDecoration(
+        color: active
+            ? accent.withValues(alpha: 0.08)
+            : AppTheme.surface.withValues(alpha: 0.45),
+        border: Border(
+          bottom: BorderSide(
+            color: active
+                ? accent.withValues(alpha: 0.30)
+                : Colors.white.withValues(alpha: 0.06),
+          ),
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(
+                hasTracks ? Icons.subtitles_rounded : Icons.auto_awesome_rounded,
+                size: 18,
+                color: active ? accent : AppTheme.textSecondary,
+              ),
+              const SizedBox(width: 9),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      hasTracks ? 'Download Subtitles (.srt)' : 'Generate AI Subtitles (.srt)',
+                      style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800),
+                    ),
+                    Text(
+                      hasTracks
+                          ? '${tracks.length} caption language${tracks.length == 1 ? '' : 's'} detected — optional'
+                          : 'No original captions found — turn ON only if you want AI subtitles generated',
+                      style: TextStyle(fontSize: 11, color: AppTheme.textSecondary),
+                    ),
+                  ],
+                ),
+              ),
+              Switch(
+                value: active,
+                onChanged: (val) => setState(() {
+                  if (hasTracks) {
+                    _downloadSubtitles = val;
+                    if (val) _selectedSubtitleLang = effectiveLang;
+                  } else {
+                    _requestAiSubtitles = val;
+                  }
+                }),
+              ),
+            ],
+          ),
+          if (hasTracks && _downloadSubtitles) ...[
             const SizedBox(height: 8),
             Wrap(
               spacing: 10,
@@ -2505,6 +2644,28 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
                 ),
               ],
             ),
+          ] else if (!hasTracks && _requestAiSubtitles) ...[
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 7,
+              runSpacing: 7,
+              children: SubtitleAiService.supportedLanguages.take(6).map((opt) {
+                final selected = _selectedAiSubtitleLang == opt.$1;
+                return ChoiceChip(
+                  label: Text(
+                    opt.$2,
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: selected ? FontWeight.w800 : FontWeight.w600,
+                      color: selected ? Colors.black : AppTheme.textPrimary,
+                    ),
+                  ),
+                  selected: selected,
+                  selectedColor: AppTheme.amber,
+                  onSelected: (_) => setState(() => _selectedAiSubtitleLang = opt.$1),
+                );
+              }).toList(),
+            ),
           ],
         ],
       ),
@@ -2553,6 +2714,7 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
           _buildSaveLocationStrip(isPlaylist: false),
           _buildPrivateVaultStrip(isPlaylist: false),
           _buildScheduleStrip(isPlaylist: false),
+          _buildTrimStrip(media),
           if (_activeTab == 'Video') _buildSubtitleStrip(media),
           if (looksGenericLowRes)
             Container(
@@ -2970,6 +3132,68 @@ class _MetaChip extends StatelessWidget {
           Icon(icon, size: 13, color: fg),
           const SizedBox(width: 5),
           Text(label, style: TextStyle(fontSize: 11.5, color: fg, fontWeight: FontWeight.w600)),
+        ],
+      ),
+    );
+  }
+}
+
+class _TrimTimePill extends StatelessWidget {
+  final String label;
+  final String time;
+  final VoidCallback onMinus;
+  final VoidCallback onPlus;
+
+  const _TrimTimePill({
+    required this.label,
+    required this.time,
+    required this.onMinus,
+    required this.onPlus,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+      decoration: BoxDecoration(
+        color: AppTheme.inputFill.withValues(alpha: 0.85),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: AppTheme.secondary.withValues(alpha: 0.35)),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          InkWell(
+            onTap: onMinus,
+            borderRadius: BorderRadius.circular(6),
+            child: Padding(
+              padding: const EdgeInsets.all(3),
+              child: Icon(Icons.remove_rounded, size: 15, color: AppTheme.textSecondary),
+            ),
+          ),
+          const SizedBox(width: 4),
+          Text(
+            '$label: ',
+            style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: AppTheme.textSecondary),
+          ),
+          Text(
+            time,
+            style: TextStyle(
+              fontSize: 11.5,
+              fontFamily: 'monospace',
+              fontWeight: FontWeight.w800,
+              color: AppTheme.textPrimary,
+            ),
+          ),
+          const SizedBox(width: 4),
+          InkWell(
+            onTap: onPlus,
+            borderRadius: BorderRadius.circular(6),
+            child: Padding(
+              padding: const EdgeInsets.all(3),
+              child: Icon(Icons.add_rounded, size: 15, color: AppTheme.textSecondary),
+            ),
+          ),
         ],
       ),
     );

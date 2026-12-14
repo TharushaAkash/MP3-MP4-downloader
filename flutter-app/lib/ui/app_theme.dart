@@ -70,6 +70,14 @@ class AppTheme {
     _isDark = brightness == Brightness.dark;
   }
 
+  /// Lite Performance Mode: disables heavy blur filters, drop shadows, and
+  /// ambient gradient orbs for butter-smooth 60 FPS on low-spec phones.
+  static bool _liteMode = false;
+  static bool get liteMode => _liteMode;
+  static void setLiteMode(bool enabled) {
+    _liteMode = enabled;
+  }
+
   // Dynamic Light/Dark palette with careful WCAG AA+ contrast in both modes
   static Color get bg => _isDark ? const Color(0xFF050814) : const Color(0xFFF3F6FC);
   static Color get surface => _isDark ? const Color(0xFF0C1224) : const Color(0xFFFFFFFF);
@@ -271,6 +279,7 @@ class GlassCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final dark = Theme.of(context).brightness == Brightness.dark;
+    final lite = AppTheme.liteMode;
     final defaultBorder = dark
         ? Colors.white.withValues(alpha: 0.09)
         : const Color(0xFF0F172A).withValues(alpha: 0.09);
@@ -280,7 +289,7 @@ class GlassCard extends StatelessWidget {
       child: Container(
         padding: padding,
         decoration: BoxDecoration(
-          gradient: tintColor != null
+          gradient: (tintColor != null || lite)
               ? null
               : LinearGradient(
                   begin: Alignment.topLeft,
@@ -295,21 +304,23 @@ class GlassCard extends StatelessWidget {
                           const Color(0xFFF8FAFF),
                         ],
                 ),
-          color: tintColor,
+          color: tintColor ?? (lite ? (dark ? const Color(0xFF0F162B) : const Color(0xFFFFFFFF)) : null),
           borderRadius: BorderRadius.circular(radius),
           border: Border.all(
             color: borderColor ?? defaultBorder,
             width: 1,
           ),
-          boxShadow: [
-            BoxShadow(
-              color: dark
-                  ? Colors.black.withValues(alpha: 0.26)
-                  : const Color(0xFF0F172A).withValues(alpha: 0.06),
-              blurRadius: dark ? 20 : 18,
-              offset: Offset(0, dark ? 8 : 6),
-            ),
-          ],
+          boxShadow: lite
+              ? null
+              : [
+                  BoxShadow(
+                    color: dark
+                        ? Colors.black.withValues(alpha: 0.26)
+                        : const Color(0xFF0F172A).withValues(alpha: 0.06),
+                    blurRadius: dark ? 20 : 18,
+                    offset: Offset(0, dark ? 8 : 6),
+                  ),
+                ],
         ),
         child: child,
       ),
@@ -326,10 +337,14 @@ class AmbientBackdrop extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final dark = Theme.of(context).brightness == Brightness.dark;
+    final bgColor = dark ? const Color(0xFF050814) : const Color(0xFFF3F6FC);
+    if (AppTheme.liteMode) {
+      return ColoredBox(color: bgColor, child: child);
+    }
     return Stack(
       fit: StackFit.expand,
       children: [
-        ColoredBox(color: dark ? const Color(0xFF050814) : const Color(0xFFF3F6FC)),
+        ColoredBox(color: bgColor),
         Positioned(
           top: -120,
           left: -90,
