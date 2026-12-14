@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
@@ -8,6 +9,7 @@ import 'package:path_provider/path_provider.dart';
 /// video/audio file using either the built-in free Cloudflare Worker or direct
 /// Groq Whisper Large v3 + Llama 3.3 70B translation.
 class SubtitleAiService {
+  static const MethodChannel _androidChannel = MethodChannel('com.tharusha.mediadownloader/ytdlp');
   static const int maxUploadBytes = 24 * 1024 * 1024; // 24 MB (Groq limit is 25 MB)
   static const String groqEndpoint = 'https://api.groq.com/openai/v1/audio/transcriptions';
   static const String groqChatEndpoint = 'https://api.groq.com/openai/v1/chat/completions';
@@ -198,40 +200,43 @@ class SubtitleAiService {
           ? 'You are a professional subtitle editor. Fix broken Unicode characters, spelling, and punctuation in these $targetName subtitle lines while keeping the exact meaning and concise subtitle length. Return ONLY a JSON object with the exact same numeric string keys ("0", "1", ...).'
           : 'You are a professional movie subtitle translator. Translate every subtitle line naturally and accurately into $targetName. Keep each line concise for on-screen subtitles. NEVER merge or skip keys. Return ONLY a JSON object mapping the exact same numeric string keys ("0", "1", ...) to translated strings.';
 
-      try {
-        final res = await http
-            .post(
-              Uri.parse(groqChatEndpoint),
-              headers: {
-                'Authorization': 'Bearer $apiKey',
-                'Content-Type': 'application/json',
-              },
-              body: jsonEncode({
-                'model': 'llama-3.3-70b-versatile',
-                'temperature': 0.15,
-                'response_format': {'type': 'json_object'},
-                'messages': [
-                  {'role': 'system', 'content': systemPrompt},
-                  {'role': 'user', 'content': jsonEncode(payload)},
-                ],
-              }),
-            )
-            .timeout(const Duration(seconds: 60));
+      for (final model in const ['openai/gpt-oss-120b', 'qwen/qwen3.8-27b', 'openai/gpt-oss-20b']) {
+        try {
+          final res = await http
+              .post(
+                Uri.parse(groqChatEndpoint),
+                headers: {
+                  'Authorization': 'Bearer $apiKey',
+                  'Content-Type': 'application/json',
+                },
+                body: jsonEncode({
+                  'model': model,
+                  'temperature': 0.15,
+                  'response_format': {'type': 'json_object'},
+                  'messages': [
+                    {'role': 'system', 'content': systemPrompt},
+                    {'role': 'user', 'content': 'Return valid JSON with exact same keys:\n${jsonEncode(payload)}'},
+                  ],
+                }),
+              )
+              .timeout(const Duration(seconds: 60));
 
-        if (res.statusCode < 200 || res.statusCode >= 300) continue;
-        final decoded = jsonDecode(utf8.decode(res.bodyBytes));
-        final content = decoded['choices']?[0]?['message']?['content']?.toString();
-        if (content == null || content.isEmpty) continue;
-        final mapped = jsonDecode(content);
-        if (mapped is Map) {
-          for (int i = offset; i < end; i++) {
-            final v = mapped['${i - offset}'];
-            if (v is String && v.trim().isNotEmpty) {
-              out[i]['text'] = v.trim();
+          if (res.statusCode < 200 || res.statusCode >= 300) continue;
+          final decoded = jsonDecode(utf8.decode(res.bodyBytes));
+          final content = decoded['choices']?[0]?['message']?['content']?.toString();
+          if (content == null || content.isEmpty) continue;
+          final mapped = jsonDecode(content);
+          if (mapped is Map) {
+            for (int i = offset; i < end; i++) {
+              final v = mapped['${i - offset}'];
+              if (v is String && v.trim().isNotEmpty) {
+                out[i]['text'] = v.trim();
+              }
             }
+            break;
           }
-        }
-      } catch (_) {}
+        } catch (_) {}
+      }
     }
 
     return out;
@@ -292,31 +297,50 @@ class SubtitleAiService {
       final ext = p.extension(mediaPath).toLowerCase();
       final isAudioOnly = ext == '.mp3' || ext == '.m4a' || ext == '.ogg' || ext == '.wav' || ext == '.flac';
 
-      // On Desktop, extract a compact 16kHz mono 32kbps speech MP3 so even long 4K videos fit easily under 25 MB.
-      if (!Platform.isAndroid && !Platform.isIOS && (!isAudioOnly || sourceSize > maxUploadBytes)) {
-        final ffmpeg = await _findDesktopFfmpeg();
-        if (ffmpeg != null) {
+      // Compress large/video files into a compact 16kHz mono 32kbps speech MP3 on BOTH Desktop & Android
+      // so even 500 MB 1080p videos fit easily under Groq's 25 MB upload limit!
+      if (!isAudioOnly || sourceSize > maxUploadBytes) {
+        final tmpDir = await getTemporaryDirectory();
+        final candidateTmp = File(p.join(
+          tmpDir.path,
+          'velograb_sub_${DateTime.now().millisecondsSinceEpoch}.mp3',
+        ));
+        if (Platform.isAndroid) {
           onStatus?.call('Extracting compact speech audio...');
-          final tmpDir = await getTemporaryDirectory();
-          tempAudioFile = File(p.join(
-            tmpDir.path,
-            'velograb_sub_${DateTime.now().millisecondsSinceEpoch}.mp3',
-          ));
-          final res = await Process.run(ffmpeg, [
-            '-y',
-            '-i',
-            mediaPath,
-            '-vn',
-            '-ac',
-            '1',
-            '-ar',
-            '16000',
-            '-b:a',
-            '32k',
-            tempAudioFile.path,
-          ]);
-          if (res.exitCode == 0 && await tempAudioFile.exists() && await tempAudioFile.length() > 0) {
-            uploadFile = tempAudioFile;
+          try {
+            final extracted = await _androidChannel.invokeMethod<String>('extractCompactAudio', {
+              'inputPath': mediaPath,
+              'outputPath': candidateTmp.path,
+            });
+            if (extracted != null &&
+                extracted.isNotEmpty &&
+                await candidateTmp.exists() &&
+                await candidateTmp.length() > 0) {
+              tempAudioFile = candidateTmp;
+              uploadFile = candidateTmp;
+            }
+          } catch (_) {}
+        } else if (!Platform.isIOS) {
+          final ffmpeg = await _findDesktopFfmpeg();
+          if (ffmpeg != null) {
+            onStatus?.call('Extracting compact speech audio...');
+            final res = await Process.run(ffmpeg, [
+              '-y',
+              '-i',
+              mediaPath,
+              '-vn',
+              '-ac',
+              '1',
+              '-ar',
+              '16000',
+              '-b:a',
+              '32k',
+              candidateTmp.path,
+            ]);
+            if (res.exitCode == 0 && await candidateTmp.exists() && await candidateTmp.length() > 0) {
+              tempAudioFile = candidateTmp;
+              uploadFile = candidateTmp;
+            }
           }
         }
       }

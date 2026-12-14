@@ -1766,11 +1766,18 @@ class AppController extends ChangeNotifier {
       await _saveHistory();
       unawaited(_computeAndAttachSha256(task));
 
-      // Only generate AI subtitles if the user explicitly requested them on Extract
-      if (task.generateAiSubtitles &&
+      // Generate AI subtitles if:
+      // 1) User explicitly requested AI subtitles on Extract, OR
+      // 2) User requested native subtitles (e.g. Sinhala/English) but yt-dlp could not download any .srt -> automatic AI fallback!
+      final needsAiSubs = task.generateAiSubtitles ||
+          (task.subtitleLang != null && task.subtitleLang!.isNotEmpty);
+      if (needsAiSubs &&
           (task.subtitlePath == null || task.subtitlePath!.isEmpty) &&
           hasAiSubtitlesConfigured) {
-        unawaited(_runRequestedAiSubtitles(task));
+        final targetLang = task.generateAiSubtitles
+            ? (task.aiSubtitleLang ?? defaultAiSubtitleLang)
+            : SubtitleAiService.normalizeLangCode(task.subtitleLang!);
+        unawaited(_runRequestedAiSubtitles(task, languageOverride: targetLang));
       }
 
       // Trigger both OS-level notification and in-app completion banner
@@ -1801,19 +1808,20 @@ class AppController extends ChangeNotifier {
     }
   }
 
-  Future<void> _runRequestedAiSubtitles(DownloadTask task) async {
+  Future<void> _runRequestedAiSubtitles(DownloadTask task, {String? languageOverride}) async {
     try {
       task.statusLine = 'Generating AI Subtitles...';
       notifyListeners();
       await generateAiSubtitlesForTask(
         task,
-        language: task.aiSubtitleLang ?? defaultAiSubtitleLang,
+        language: languageOverride ?? task.aiSubtitleLang ?? defaultAiSubtitleLang,
       );
       task.statusLine = 'Completed • AI Subtitles Ready';
       notifyListeners();
       await _saveHistory();
-    } catch (_) {
-      task.statusLine = 'Completed (AI Subs failed — retry in card)';
+    } catch (e) {
+      final msg = e.toString().replaceFirst('Exception: ', '');
+      task.statusLine = 'Completed (AI Subs: ${msg.length > 55 ? '${msg.substring(0, 55)}…' : msg})';
       notifyListeners();
     }
   }

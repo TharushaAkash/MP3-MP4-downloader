@@ -775,6 +775,48 @@ class MainActivity : FlutterActivity() {
                         launchBiometricAuth(reason, result)
                     }
 
+                    "extractCompactAudio" -> {
+                        val inputPath = call.argument<String>("inputPath") ?: ""
+                        val outputPath = call.argument<String>("outputPath") ?: ""
+                        if (inputPath.isBlank() || outputPath.isBlank()) {
+                            result.success("")
+                            return@setMethodCallHandler
+                        }
+                        scope.launch {
+                            try {
+                                ensureInitialized()
+                                val nativeDir = applicationInfo.nativeLibraryDir
+                                val ffmpegBin = File(nativeDir, "libffmpeg.so")
+                                if (!ffmpegBin.exists()) {
+                                    withContext(Dispatchers.Main) { result.success("") }
+                                    return@launch
+                                }
+                                val pb = ProcessBuilder(
+                                    ffmpegBin.absolutePath,
+                                    "-y",
+                                    "-i", inputPath,
+                                    "-vn",
+                                    "-ac", "1",
+                                    "-ar", "16000",
+                                    "-b:a", "32k",
+                                    outputPath,
+                                )
+                                pb.environment()["LD_LIBRARY_PATH"] = nativeDir
+                                pb.redirectErrorStream(true)
+                                val proc = pb.start()
+                                proc.inputStream.bufferedReader().use { it.readText() }
+                                val code = proc.waitFor()
+                                val outFile = File(outputPath)
+                                val ok = code == 0 && outFile.exists() && outFile.length() > 0L
+                                withContext(Dispatchers.Main) {
+                                    result.success(if (ok) outputPath else "")
+                                }
+                            } catch (_: Throwable) {
+                                withContext(Dispatchers.Main) { result.success("") }
+                            }
+                        }
+                    }
+
                     else -> result.notImplemented()
                 }
             }
