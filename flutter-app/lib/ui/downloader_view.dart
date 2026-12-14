@@ -2761,6 +2761,296 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
     );
   }
 
+  Future<void> _startSubtitleOnly(
+    MediaInfo media, {
+    required String langCode,
+    required String langLabel,
+    required bool useAi,
+  }) async {
+    widget.controller.startSubtitleOnlyDownload(
+      media,
+      langCode: langCode,
+      langLabel: langLabel,
+      useAi: useAi,
+      overrideOutputDir: _customVideoSaveDir,
+      isPrivate: _saveToPrivateVault,
+    );
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          useAi
+              ? 'Generating AI .SRT ($langLabel) — check Downloads'
+              : 'Downloading .SRT subtitle ($langLabel)',
+        ),
+        behavior: SnackBarBehavior.floating,
+        action: SnackBarAction(
+          label: 'Downloads',
+          onPressed: widget.onNavigateToDownloads,
+        ),
+      ),
+    );
+  }
+
+  Widget _buildSubtitlesOnlyList(MediaInfo media) {
+    final estBytes = (media.duration > 0 ? media.duration * 28 : 12000).clamp(2048, 256000);
+    final estSize = formatFileSize(estBytes, estimated: true);
+    final detectedLangName = SubtitleAiService.friendlyLanguageName(media.language);
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        // Section 1: Built-In Video Captions (instant SRT-only download)
+        if (media.subtitles.isNotEmpty) ...[
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 14, 16, 6),
+            child: Row(
+              children: [
+                Icon(Icons.subtitles_rounded, size: 16, color: AppTheme.cyan),
+                const SizedBox(width: 7),
+                Text(
+                  'Built-In Captions (${media.subtitles.length}) • SRT Only',
+                  style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800, color: AppTheme.cyan),
+                ),
+              ],
+            ),
+          ),
+          ListView.separated(
+            shrinkWrap: true,
+            physics: const NeverScrollableScrollPhysics(),
+            itemCount: media.subtitles.length,
+            separatorBuilder: (_, _) => Divider(height: 1, color: Colors.white.withValues(alpha: 0.06)),
+            itemBuilder: (context, index) {
+              final track = media.subtitles[index];
+              return Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                child: Row(
+                  children: [
+                    Container(
+                      width: 42,
+                      height: 42,
+                      decoration: BoxDecoration(
+                        color: AppTheme.cyan.withValues(alpha: 0.14),
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: AppTheme.cyan.withValues(alpha: 0.30)),
+                      ),
+                      child: Icon(Icons.closed_caption_rounded, color: AppTheme.cyan, size: 21),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Wrap(
+                            spacing: 7,
+                            runSpacing: 5,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            children: [
+                              Text(
+                                track.name,
+                                style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14.5),
+                              ),
+                              Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                                decoration: BoxDecoration(
+                                  color: (track.isAuto ? AppTheme.amber : AppTheme.emerald)
+                                      .withValues(alpha: 0.16),
+                                  borderRadius: BorderRadius.circular(7),
+                                  border: Border.all(
+                                    color: (track.isAuto ? AppTheme.amber : AppTheme.emerald)
+                                        .withValues(alpha: 0.42),
+                                  ),
+                                ),
+                                child: Text(
+                                  track.isAuto ? 'Auto Caption' : 'Original',
+                                  style: TextStyle(
+                                    fontSize: 10.5,
+                                    fontWeight: FontWeight.w800,
+                                    color: track.isAuto ? AppTheme.amber : AppTheme.emerald,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            'SRT • UTF-8 BOM • Code: ${track.code}${media.durationString.isNotEmpty ? ' • ${media.durationString}' : ''}',
+                            style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondary),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.end,
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFF070C1A),
+                            borderRadius: BorderRadius.circular(8),
+                            border: Border.all(color: Colors.white.withValues(alpha: 0.10)),
+                          ),
+                          child: Text(
+                            estSize,
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              fontFamily: 'monospace',
+                              fontWeight: FontWeight.w700,
+                              color: AppTheme.textPrimary,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 7),
+                        FilledButton.icon(
+                          onPressed: () => _startSubtitleOnly(
+                            media,
+                            langCode: track.code,
+                            langLabel: track.name,
+                            useAi: false,
+                          ),
+                          style: FilledButton.styleFrom(
+                            backgroundColor: AppTheme.cyan,
+                            foregroundColor: Colors.black,
+                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                          ),
+                          icon: const Icon(Icons.download_rounded, size: 16),
+                          label: const Text('SRT', style: TextStyle(fontWeight: FontWeight.w900, fontSize: 12)),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              );
+            },
+          ),
+          Divider(height: 1, color: Colors.white.withValues(alpha: 0.08)),
+        ],
+
+        // Section 2: Gemini AI Generate & Translate SRT Only (works for ANY video, zero video saved!)
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 14, 16, 6),
+          child: Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(Icons.auto_awesome_rounded, size: 16, color: AppTheme.amber),
+                  const SizedBox(width: 7),
+                  Text(
+                    'AI Generate & Translate (.SRT Only)',
+                    style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800, color: AppTheme.amber),
+                  ),
+                ],
+              ),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                decoration: BoxDecoration(
+                  color: AppTheme.amber.withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: AppTheme.amber.withValues(alpha: 0.35)),
+                ),
+                child: Text(
+                  'Audio: $detectedLangName',
+                  style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: AppTheme.amber),
+                ),
+              ),
+            ],
+          ),
+        ),
+        ListView.separated(
+          shrinkWrap: true,
+          physics: const NeverScrollableScrollPhysics(),
+          itemCount: SubtitleAiService.supportedLanguages.take(6).length,
+          separatorBuilder: (_, _) => Divider(height: 1, color: Colors.white.withValues(alpha: 0.06)),
+          itemBuilder: (context, index) {
+            final opt = SubtitleAiService.supportedLanguages[index];
+            return Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+              child: Row(
+                children: [
+                  Container(
+                    width: 42,
+                    height: 42,
+                    decoration: BoxDecoration(
+                      color: AppTheme.amber.withValues(alpha: 0.14),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: AppTheme.amber.withValues(alpha: 0.32)),
+                    ),
+                    child: Icon(Icons.translate_rounded, color: AppTheme.amber, size: 20),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          '${opt.$2} (.SRT)',
+                          style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14.5),
+                        ),
+                        const SizedBox(height: 3),
+                        Text(
+                          opt.$1 == 'auto'
+                              ? 'Gemini AI • Original spoken language • UTF-8 BOM'
+                              : 'Gemini AI • $detectedLangName → ${opt.$2} • UTF-8 BOM',
+                          style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondary),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFF070C1A),
+                          borderRadius: BorderRadius.circular(8),
+                          border: Border.all(color: Colors.white.withValues(alpha: 0.10)),
+                        ),
+                        child: Text(
+                          estSize,
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            fontFamily: 'monospace',
+                            fontWeight: FontWeight.w700,
+                            color: AppTheme.textPrimary,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 7),
+                      FilledButton.icon(
+                        onPressed: () => _startSubtitleOnly(
+                          media,
+                          langCode: opt.$1,
+                          langLabel: opt.$2,
+                          useAi: true,
+                        ),
+                        style: FilledButton.styleFrom(
+                          backgroundColor: AppTheme.amber,
+                          foregroundColor: Colors.black,
+                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                        ),
+                        icon: const Icon(Icons.auto_awesome_rounded, size: 15),
+                        label: const Text('Get SRT', style: TextStyle(fontWeight: FontWeight.w900, fontSize: 12)),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            );
+          },
+        ),
+      ],
+    );
+  }
+
   Widget _buildFormatsCard(MediaInfo media) {
     final formats = _activeTab == 'Video' ? media.videoFormats : media.audioFormats;
     final looksGenericLowRes = _activeTab == 'Video' &&
@@ -2797,14 +3087,28 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
                     onTap: () => setState(() => _activeTab = 'Audio'),
                   ),
                 ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: _TabButton(
+                    selected: _activeTab == 'Subtitles',
+                    icon: Icons.subtitles_rounded,
+                    label: 'SRT',
+                    count: media.subtitles.length,
+                    gradient: LinearGradient(colors: [AppTheme.cyan, AppTheme.emerald]),
+                    onTap: () => setState(() => _activeTab = 'Subtitles'),
+                  ),
+                ),
               ],
             ),
           ),
           _buildSaveLocationStrip(isPlaylist: false),
           _buildPrivateVaultStrip(isPlaylist: false),
-          _buildScheduleStrip(isPlaylist: false),
-          _buildTrimStrip(media),
+          if (_activeTab != 'Subtitles') _buildScheduleStrip(isPlaylist: false),
+          if (_activeTab != 'Subtitles') _buildTrimStrip(media),
           if (_activeTab == 'Video') _buildSubtitleStrip(media),
+          if (_activeTab == 'Subtitles')
+            _buildSubtitlesOnlyList(media)
+          else ...[
           if (looksGenericLowRes)
             Container(
               width: double.infinity,
@@ -3012,6 +3316,7 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
                 );
               },
             ),
+          ],
         ],
       ),
     );

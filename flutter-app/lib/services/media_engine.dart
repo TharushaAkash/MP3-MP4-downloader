@@ -39,6 +39,14 @@ abstract class MediaEngine {
     int? trimEndSec,
   });
 
+  Future<DownloadResult> downloadSubtitleOnly({
+    required String processId,
+    required MediaInfo media,
+    required String subtitleLang,
+    required String outputDir,
+    String? customFileName,
+  });
+
   Future<void> cancelDownload(String processId);
 
   Future<void> cleanupPartialFiles(String outputDir, String fileName);

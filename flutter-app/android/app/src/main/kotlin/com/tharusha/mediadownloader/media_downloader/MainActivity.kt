@@ -780,6 +780,72 @@ class MainActivity : FlutterActivity() {
                         launchBiometricAuth(reason, result)
                     }
 
+                    "downloadSubtitleOnly" -> {
+                        val processId = call.argument<String>("processId") ?: "sub_${System.currentTimeMillis()}"
+                        val url = call.argument<String>("url") ?: ""
+                        val outputDir = call.argument<String>("outputDir")
+                        val fileName = call.argument<String>("fileName") ?: "subtitle_${System.currentTimeMillis()}"
+                        val subtitleLang = call.argument<String>("subtitleLang") ?: "en"
+                        val referer = call.argument<String>("referer")
+                        val userAgent = call.argument<String>("userAgent")
+
+                        if (url.isBlank()) {
+                            result.error("INVALID_URL", "URL is required", null)
+                            return@setMethodCallHandler
+                        }
+                        scope.launch {
+                            try {
+                                ensureInitialized()
+                                val dir = resolveDownloadDir(outputDir)
+                                val outputTemplate = File(dir, "$fileName.%(ext)s").absolutePath
+                                val request = YoutubeDLRequest(url).apply {
+                                    addOption("--no-playlist")
+                                    addOption("--skip-download")
+                                    addOption("--write-subs")
+                                    addOption("--write-auto-subs")
+                                    addOption("--sub-langs", subtitleLang.trim())
+                                    addOption("--convert-subs", "srt")
+                                    if (hasSavedCookies() && shouldAttachCookies(url)) {
+                                        addOption("--cookies", getCookiesFile().absolutePath)
+                                    }
+                                    if (!referer.isNullOrBlank()) addOption("--referer", referer)
+                                    if (!userAgent.isNullOrBlank()) addOption("--user-agent", userAgent)
+                                    addOption("-o", outputTemplate)
+                                }
+                                YoutubeDL.getInstance().execute(request, processId, null)
+                                val subFile = dir.listFiles()
+                                    ?.filter {
+                                        val lower = it.name.lowercase()
+                                        it.isFile &&
+                                            it.name.startsWith(fileName) &&
+                                            (lower.endsWith(".srt") || lower.endsWith(".vtt"))
+                                    }
+                                    ?.maxByOrNull { it.lastModified() }
+
+                                if (subFile != null && subFile.exists()) {
+                                    try {
+                                        val content = subFile.readText(Charsets.UTF_8)
+                                        if (!content.startsWith("\uFEFF")) {
+                                            subFile.writeText("\uFEFF$content", Charsets.UTF_8)
+                                        }
+                                    } catch (_: Throwable) {}
+                                }
+                                withContext(Dispatchers.Main) {
+                                    result.success(
+                                        mapOf(
+                                            "filePath" to (subFile?.absolutePath ?: ""),
+                                            "fileSize" to (subFile?.length() ?: 0L),
+                                        )
+                                    )
+                                }
+                            } catch (e: Throwable) {
+                                withContext(Dispatchers.Main) {
+                                    result.error("SUBTITLE_FAILED", e.message ?: e.toString(), null)
+                                }
+                            }
+                        }
+                    }
+
                     "extractCompactAudio" -> {
                         val inputPath = call.argument<String>("inputPath") ?: ""
                         val outputPath = call.argument<String>("outputPath") ?: ""

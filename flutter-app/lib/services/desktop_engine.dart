@@ -616,6 +616,96 @@ class DesktopMediaEngine implements MediaEngine {
   }
 
   @override
+  Future<DownloadResult> downloadSubtitleOnly({
+    required String processId,
+    required MediaInfo media,
+    required String subtitleLang,
+    required String outputDir,
+    String? customFileName,
+  }) async {
+    _ytDlpPath ??= await _findExecutable('yt-dlp');
+    _ffmpegPath ??= await _findExecutable('ffmpeg');
+    if (_ytDlpPath == null) {
+      throw Exception('yt-dlp is not installed. Click "Auto-Install Tools" first.');
+    }
+
+    final targetDir = Directory(outputDir);
+    if (!await targetDir.exists()) {
+      await targetDir.create(recursive: true);
+    }
+
+    final safeName = (customFileName != null && customFileName.trim().isNotEmpty)
+        ? customFileName.trim()
+        : sanitizeFileName(media.title);
+    final outputTemplate = p.join(outputDir, '$safeName.%(ext)s');
+
+    final args = <String>[
+      ..._commonArgs(
+        referer: media.referer,
+        userAgent: media.userAgent,
+        forDownload: true,
+        targetUrl: media.url,
+      ),
+      '--skip-download',
+      '--write-subs',
+      '--write-auto-subs',
+      '--sub-langs',
+      subtitleLang.trim(),
+      '--convert-subs',
+      'srt',
+      '-o',
+      outputTemplate,
+      media.url,
+    ];
+
+    final process = await Process.start(_ytDlpPath!, args);
+    _activeProcesses[processId] = process;
+    final stderrLines = <String>[];
+    final subOut = process.stdout.transform(const Utf8Decoder(allowMalformed: true)).listen((_) {});
+    final subErr = process.stderr
+        .transform(const Utf8Decoder(allowMalformed: true))
+        .transform(const LineSplitter())
+        .listen((line) => stderrLines.add(line));
+
+    final exitCode = await process.exitCode;
+    await subOut.cancel();
+    await subErr.cancel();
+    _activeProcesses.remove(processId);
+
+    if (exitCode != 0) {
+      final err = stderrLines.join('\n').trim();
+      throw Exception(err.isNotEmpty ? err : 'Subtitle download failed (exit $exitCode)');
+    }
+
+    final subs = targetDir
+        .listSync()
+        .whereType<File>()
+        .where((f) {
+          final base = p.basename(f.path).toLowerCase();
+          return base.startsWith(safeName.toLowerCase()) &&
+              (base.endsWith('.srt') || base.endsWith('.vtt'));
+        })
+        .toList()
+      ..sort((a, b) => b.lastModifiedSync().compareTo(a.lastModifiedSync()));
+
+    if (subs.isEmpty) {
+      return const DownloadResult(filePath: '', fileSize: 0);
+    }
+
+    final subFile = subs.first;
+    // Ensure UTF-8 BOM so Sinhala/Tamil subtitles render cleanly in VLC/WMP/Notepad
+    try {
+      final raw = await subFile.readAsString(encoding: utf8);
+      if (!raw.startsWith('\uFEFF')) {
+        await subFile.writeAsString('\uFEFF$raw', encoding: utf8);
+      }
+    } catch (_) {}
+
+    final size = await subFile.length();
+    return DownloadResult(filePath: subFile.path, fileSize: size, subtitlePath: subFile.path);
+  }
+
+  @override
   Future<void> cancelDownload(String processId) async {
     final proc = _activeProcesses.remove(processId);
     proc?.kill(ProcessSignal.sigterm);

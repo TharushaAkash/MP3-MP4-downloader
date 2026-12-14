@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../l10n/app_strings.dart';
 import '../models/media_info.dart';
@@ -1575,6 +1576,194 @@ class AppController extends ChangeNotifier {
     notifyListeners();
     unawaited(_saveHistory());
     _pumpQueue();
+  }
+
+  /// Downloads ONLY the `.srt` subtitle file (no video) — either from built-in
+  /// captions via `yt-dlp --skip-download` (with automatic Gemini AI fallback if
+  /// YouTube blocks the caption track) or directly via Gemini AI Audio translation.
+  Future<void> startSubtitleOnlyDownload(
+    MediaInfo media, {
+    required String langCode,
+    required String langLabel,
+    bool useAi = false,
+    String? overrideOutputDir,
+    bool isPrivate = false,
+  }) async {
+    final baseDir = (overrideOutputDir != null && overrideOutputDir.trim().isNotEmpty)
+        ? overrideOutputDir.trim()
+        : effectiveDownloadDir;
+    final subDir = baseDir.isEmpty ? '' : p.join(baseDir, 'Subtitles');
+    final processId = 'srt_${DateTime.now().millisecondsSinceEpoch}_${langCode.replaceAll(RegExp(r'[^a-zA-Z0-9]'), '')}';
+    final safeName = sanitizeFileName(media.title);
+
+    final task = DownloadTask(
+      id: processId,
+      url: media.url,
+      title: media.title,
+      thumbnail: media.thumbnail,
+      platform: media.platform,
+      formatLabel: useAi ? 'AI Subtitle SRT ($langLabel)' : 'Subtitle SRT ($langLabel)',
+      ext: 'srt',
+      durationString: media.durationString,
+      resolution: langLabel,
+      outputDir: subDir,
+      fileName: safeName,
+      formatSelector: 'bestaudio/best',
+      referer: media.referer,
+      userAgent: media.userAgent,
+      subtitleLang: langCode,
+      generateAiSubtitles: useAi,
+      aiSubtitleLang: useAi ? langCode : null,
+      sourceLanguage: media.language,
+      isPrivate: isPrivate,
+      status: DownloadStatus.downloading,
+      progress: 10,
+      statusLine: useAi ? 'Preparing AI subtitle generation...' : 'Downloading .SRT subtitle...',
+    );
+
+    downloads.insert(0, task);
+    notifyListeners();
+    unawaited(_saveHistory());
+
+    unawaited(_executeSubtitleOnlyTask(task, media, langCode: langCode, useAi: useAi));
+  }
+
+  Future<void> _executeSubtitleOnlyTask(
+    DownloadTask task,
+    MediaInfo media, {
+    required String langCode,
+    required bool useAi,
+  }) async {
+    try {
+      if (task.outputDir.isNotEmpty) {
+        final dir = Directory(task.outputDir);
+        if (!await dir.exists()) await dir.create(recursive: true);
+      }
+
+      String finalSrtPath = '';
+      int finalSize = 0;
+
+      if (!useAi) {
+        task.progress = 35;
+        task.statusLine = 'Fetching caption track ($langCode)...';
+        notifyListeners();
+        try {
+          final res = await _engine.downloadSubtitleOnly(
+            processId: task.id,
+            media: media,
+            subtitleLang: langCode,
+            outputDir: task.outputDir,
+            customFileName: task.fileName,
+          );
+          if (res.filePath.isNotEmpty && File(res.filePath).existsSync()) {
+            finalSrtPath = res.filePath;
+            finalSize = res.fileSize;
+          }
+        } catch (_) {}
+      }
+
+      // If AI mode was chosen OR native yt-dlp captions returned nothing, generate via Gemini AI!
+      if (finalSrtPath.isEmpty) {
+        if (!hasAiSubtitlesConfigured) {
+          throw Exception('No built-in caption track could be downloaded for "$langCode".');
+        }
+        final tmpDir = await getTemporaryDirectory();
+        final tmpAudioName = 'velograb_srtonly_${DateTime.now().millisecondsSinceEpoch}';
+        task.progress = 25;
+        task.statusLine = 'Fetching audio track for Gemini AI...';
+        notifyListeners();
+
+        const audioFmt = MediaFormat(
+          formatId: 'srt_tmp_audio',
+          formatSelector: 'bestaudio[ext=m4a]/bestaudio/best',
+          quality: 'Audio',
+          label: 'Temp Audio',
+          badge: '',
+          resolution: '',
+          height: 0,
+          fps: null,
+          bitrate: 64,
+          ext: 'm4a',
+          type: 'Audio',
+          vcodec: '',
+          acodec: 'AAC',
+          filesize: null,
+          filesizeEstimated: true,
+          needsMerge: false,
+          isHls: false,
+          isMp3: false,
+        );
+
+        final audioRes = await _engine.download(
+          processId: '${task.id}_aud',
+          media: media,
+          format: audioFmt,
+          outputDir: tmpDir.path,
+          customFileName: tmpAudioName,
+          embedMp3Metadata: false,
+        );
+        final tmpAudioFile = File(audioRes.filePath);
+        try {
+          task.progress = 65;
+          task.status = DownloadStatus.processing;
+          task.statusLine = 'Generating & translating .SRT via Gemini AI...';
+          notifyListeners();
+
+          final generatedTmpSrt = await SubtitleAiService.generateSubtitlesForFile(
+            mediaPath: audioRes.filePath,
+            groqApiKey: groqApiKey,
+            cloudflareWorkerUrl: subtitleWorkerUrl,
+            language: SubtitleAiService.normalizeLangCode(langCode),
+            sourceLanguage: media.language ?? 'auto',
+            onStatus: (s) {
+              task.statusLine = s;
+              notifyListeners();
+            },
+          );
+
+          final normLang = SubtitleAiService.normalizeLangCode(langCode);
+          final suffix = normLang != 'auto' ? '.$normLang' : '.ai';
+          final destPath = p.join(task.outputDir, '${task.fileName}$suffix.srt');
+          await File(generatedTmpSrt).copy(destPath);
+          try {
+            await File(generatedTmpSrt).delete();
+          } catch (_) {}
+
+          finalSrtPath = destPath;
+          finalSize = await File(destPath).length();
+        } finally {
+          try {
+            if (await tmpAudioFile.exists()) await tmpAudioFile.delete();
+          } catch (_) {}
+        }
+      }
+
+      task.status = DownloadStatus.completed;
+      task.progress = 100.0;
+      task.statusLine = 'Completed (.SRT Saved)';
+      task.filePath = finalSrtPath;
+      task.subtitlePath = finalSrtPath;
+      task.fileSize = finalSize;
+      await _recordDataUsage(finalSize, isLocalBeam: false, countAsFile: true);
+      await _saveHistory();
+      unawaited(_computeAndAttachSha256(task));
+
+      if (!_completedController.isClosed) {
+        _completedController.add(task);
+      }
+      final sizeLabel = finalSize > 0 ? ' • ${formatFileSize(finalSize)}' : '';
+      unawaited(_engine.showCompletionNotification(
+        title: 'Subtitle Saved — VeloGrab',
+        body: '${task.title} (SRT$sizeLabel)',
+      ));
+    } catch (e) {
+      task.status = DownloadStatus.failed;
+      task.error = e.toString().replaceFirst('Exception: ', '');
+      task.statusLine = 'Subtitle failed';
+      await _saveHistory();
+    } finally {
+      notifyListeners();
+    }
   }
 
   /// Queues all currently selected playlist entries with the chosen quality preset.

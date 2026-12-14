@@ -345,6 +345,34 @@ class AndroidMediaEngine implements MediaEngine {
   }
 
   @override
+  Future<DownloadResult> downloadSubtitleOnly({
+    required String processId,
+    required MediaInfo media,
+    required String subtitleLang,
+    required String outputDir,
+    String? customFileName,
+  }) async {
+    final fileName = (customFileName != null && customFileName.trim().isNotEmpty)
+        ? customFileName.trim()
+        : sanitizeFileName(media.title);
+    final res = await _methodChannel.invokeMapMethod<String, dynamic>('downloadSubtitleOnly', {
+      'processId': processId,
+      'url': media.url,
+      'outputDir': outputDir,
+      'fileName': fileName,
+      'subtitleLang': subtitleLang.trim(),
+      'referer': media.referer ?? '',
+      'userAgent': media.userAgent ?? '',
+    });
+    final filePath = res?['filePath']?.toString() ?? '';
+    return DownloadResult(
+      filePath: filePath,
+      fileSize: (res?['fileSize'] as num?)?.toInt() ?? 0,
+      subtitlePath: filePath.isNotEmpty ? filePath : null,
+    );
+  }
+
+  @override
   Future<void> cancelDownload(String processId) async {
     await _methodChannel.invokeMethod('cancel', {'processId': processId});
   }
