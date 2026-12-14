@@ -1224,7 +1224,7 @@ Future<void> _showAiSubtitleDialog(
                     )
                   else ...[
                     Text(
-                      'Spoken Language',
+                      'Subtitle Output Language (Auto-Translates any audio!)',
                       style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: AppTheme.textSecondary),
                     ),
                     const SizedBox(height: 8),

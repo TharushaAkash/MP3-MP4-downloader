@@ -916,5 +916,19 @@ Network Destination        Netmask          Gateway       Interface  Metric
     expect(srt, contains('00:00:00,500 --> 00:00:03,200'));
     expect(srt, contains('Hello VeloGrab!'));
     expect(srt, contains('2\n00:00:03,500 --> 00:00:06,000'));
+
+    final wordCues = SubtitleAiService.buildTimedCues({
+      'words': [
+        {'word': 'Hola', 'start': 1.0, 'end': 1.4},
+        {'word': 'amigos.', 'start': 1.45, 'end': 2.0},
+        {'word': 'Bienvenidos', 'start': 3.5, 'end': 4.1},
+      ],
+    });
+    expect(wordCues.length, 2);
+    expect(wordCues.first['text'], 'Hola amigos.');
+    expect(wordCues.first['start'], 1.0);
+    expect(wordCues.last['start'], 3.5);
+    expect(SubtitleAiService.normalizeLangCode('Sinhala'), 'si');
+    expect(SubtitleAiService.normalizeLangCode('English'), 'en');
   });
 }

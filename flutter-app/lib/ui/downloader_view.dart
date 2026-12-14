@@ -2573,7 +2573,7 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
                     Text(
                       hasTracks
                           ? '${tracks.length} caption language${tracks.length == 1 ? '' : 's'} detected — optional'
-                          : 'No original captions found — turn ON only if you want AI subtitles generated',
+                          : 'No captions found — turn ON to generate & auto-translate AI subtitles',
                       style: TextStyle(fontSize: 11, color: AppTheme.textSecondary),
                     ),
                   ],

@@ -1404,7 +1404,7 @@ class _AiSubtitlesCardState extends State<_AiSubtitlesCard> {
           ),
           const SizedBox(height: 12),
           Text(
-            'Default AI Subtitle Language',
+            'Default AI Subtitle Output Language (Auto-Translates)',
             style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: AppTheme.textSecondary),
           ),
           const SizedBox(height: 8),
