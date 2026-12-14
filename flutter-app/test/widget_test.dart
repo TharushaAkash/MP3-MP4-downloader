@@ -930,5 +930,28 @@ Network Destination        Netmask          Gateway       Interface  Metric
     expect(wordCues.last['start'], 3.5);
     expect(SubtitleAiService.normalizeLangCode('Sinhala'), 'si');
     expect(SubtitleAiService.normalizeLangCode('English'), 'en');
+
+    final sensitiveInfo = MediaInfo(
+      url: 'https://www.pornhub.com/view_video.php?viewkey=demo',
+      webpageUrl: 'https://www.pornhub.com/view_video.php?viewkey=demo',
+      id: 'demo',
+      title: 'Private Demo Sample Title',
+      thumbnail: null,
+      duration: 120,
+      durationString: '2:00',
+      uploader: 'Creator',
+      channelUrl: '',
+      viewCount: null,
+      likeCount: null,
+      commentCount: null,
+      uploadDate: null,
+      description: null,
+      maxResolution: '1080p',
+      platform: 'PornHub',
+      videoFormats: const [],
+      audioFormats: const [],
+    );
+    expect(AppController.isSensitiveMedia(sensitiveInfo), isTrue);
+    expect(AppController.maskSensitiveTitle(sensitiveInfo.title), '*** *** *** ***');
   });
 }

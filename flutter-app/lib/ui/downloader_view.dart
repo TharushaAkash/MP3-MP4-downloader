@@ -1,4 +1,5 @@
 ﻿import 'dart:io';
+import 'dart:ui';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -52,6 +53,8 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
   bool _enableTrim = false;
   int _trimStartSec = 0;
   int _trimEndSec = 0;
+  bool _revealSensitivePreview = false;
+  bool _useDiscreetFileName = false;
 
   static const List<MediaFormat> _playlistPresets = [
     MediaFormat(
@@ -212,6 +215,13 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
       _checkClipboardForUrl();
+    } else if (state == AppLifecycleState.inactive ||
+        state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden) {
+      // Automatically re-blur sensitive preview before app switcher snapshot!
+      if (_revealSensitivePreview && mounted) {
+        setState(() => _revealSensitivePreview = false);
+      }
     }
   }
 
@@ -308,6 +318,8 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
       _enableTrim = false;
       _trimStartSec = 0;
       _trimEndSec = 0;
+      _revealSensitivePreview = false;
+      _useDiscreetFileName = false;
       _saveToPrivateVault = autoPrivate;
     });
     await widget.controller.extract(
@@ -319,12 +331,15 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
     );
     final media = widget.controller.currentMedia;
     if (media != null && mounted) {
+      final isSensitive = AppController.isSensitiveMedia(media);
       setState(() {
         _activeTab = media.videoFormats.isNotEmpty ? 'Video' : 'Audio';
         _selectedSubtitleLang = media.subtitles.isNotEmpty ? media.subtitles.first.code : 'en';
         _selectedAiSubtitleLang = widget.controller.defaultAiSubtitleLang;
         _trimStartSec = 0;
         _trimEndSec = media.duration > 0 ? media.duration : 60;
+        _revealSensitivePreview = false;
+        _useDiscreetFileName = isSensitive;
       });
     }
   }
@@ -676,6 +691,7 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
       aiSubtitleLang: useAiSubs ? _selectedAiSubtitleLang : null,
       trimStartSec: validTrim ? _trimStartSec : null,
       trimEndSec: validTrim ? _trimEndSec : null,
+      discreetFileName: _useDiscreetFileName,
     );
     if (!mounted) return;
     final schedNote = _scheduledAt != null ? ' for ${_formatScheduleLabel(_scheduledAt!)}' : '';
@@ -1866,6 +1882,10 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
     final likes = formatCompactCount(media.likeCount, 'likes');
     final comments = formatCompactCount(media.commentCount, 'comments');
     final uploadDate = formatUploadDate(media.uploadDate);
+    final isSensitive = AppController.isSensitiveMedia(media);
+    final shieldActive = isSensitive && !_revealSensitivePreview;
+    final displayTitle = shieldActive ? AppController.maskSensitiveTitle(media.title) : media.title;
+    final displayUploader = shieldActive ? '***' : media.uploader;
 
     return GlassCard(
       padding: const EdgeInsets.all(16),
@@ -1875,55 +1895,111 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
           LayoutBuilder(
             builder: (context, constraints) {
               final wide = constraints.maxWidth >= 560;
-              final thumb = ClipRRect(
-                borderRadius: BorderRadius.circular(16),
-                child: AspectRatio(
-                  aspectRatio: 16 / 9,
-                  child: Stack(
-                    fit: StackFit.expand,
-                    children: [
-                      Container(color: AppTheme.surfaceLight),
-                      if (media.thumbnail != null)
-                        Image.network(
-                          media.thumbnail!,
-                          fit: BoxFit.cover,
-                          errorBuilder: (_, _, _) => Center(
-                            child: Icon(Icons.movie_outlined, size: 42, color: AppTheme.textSecondary),
-                          ),
-                        )
-                      else
-                        Center(
-                          child: Icon(Icons.movie_outlined, size: 42, color: AppTheme.textSecondary),
+              Widget rawThumbImage = media.thumbnail != null
+                  ? Image.network(
+                      media.thumbnail!,
+                      fit: BoxFit.cover,
+                      errorBuilder: (_, _, _) => Center(
+                        child: Icon(Icons.movie_outlined, size: 42, color: AppTheme.textSecondary),
+                      ),
+                    )
+                  : Center(
+                      child: Icon(Icons.movie_outlined, size: 42, color: AppTheme.textSecondary),
+                    );
+
+              if (shieldActive) {
+                rawThumbImage = AppTheme.liteMode
+                    ? Container(
+                        color: const Color(0xFF0E1428),
+                        child: Center(
+                          child: Icon(Icons.shield_rounded, size: 42, color: AppTheme.textSecondary),
                         ),
-                      // Subtle bottom vignette for readable overlay pills
-                      Positioned.fill(
-                        child: DecoratedBox(
-                          decoration: BoxDecoration(
-                            gradient: LinearGradient(
-                              begin: Alignment.topCenter,
-                              end: Alignment.bottomCenter,
-                              colors: [
-                                Colors.black.withValues(alpha: 0.2),
-                                Colors.transparent,
-                                Colors.black.withValues(alpha: 0.55),
-                              ],
+                      )
+                    : ImageFiltered(
+                        imageFilter: ImageFilter.blur(sigmaX: 24, sigmaY: 24),
+                        child: rawThumbImage,
+                      );
+              }
+
+              final thumb = GestureDetector(
+                onTap: isSensitive
+                    ? () => setState(() => _revealSensitivePreview = !_revealSensitivePreview)
+                    : null,
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(16),
+                  child: AspectRatio(
+                    aspectRatio: 16 / 9,
+                    child: Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        Container(color: AppTheme.surfaceLight),
+                        rawThumbImage,
+                        // Subtle bottom vignette (or stronger privacy veil when shielded)
+                        Positioned.fill(
+                          child: DecoratedBox(
+                            decoration: BoxDecoration(
+                              gradient: LinearGradient(
+                                begin: Alignment.topCenter,
+                                end: Alignment.bottomCenter,
+                                colors: shieldActive
+                                    ? [
+                                        Colors.black.withValues(alpha: 0.42),
+                                        Colors.black.withValues(alpha: 0.36),
+                                        Colors.black.withValues(alpha: 0.62),
+                                      ]
+                                    : [
+                                        Colors.black.withValues(alpha: 0.2),
+                                        Colors.transparent,
+                                        Colors.black.withValues(alpha: 0.55),
+                                      ],
+                              ),
                             ),
                           ),
                         ),
-                      ),
-                      Positioned(top: 9, left: 9, child: _OverlayPill(text: media.platform)),
-                      if (media.maxResolution != null)
+                        if (shieldActive)
+                          Center(
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+                              decoration: BoxDecoration(
+                                color: Colors.black.withValues(alpha: 0.72),
+                                borderRadius: BorderRadius.circular(99),
+                                border: Border.all(color: Colors.white.withValues(alpha: 0.24)),
+                              ),
+                              child: const Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(Icons.visibility_off_rounded, size: 15, color: Colors.white),
+                                  SizedBox(width: 6),
+                                  Text(
+                                    'Protected Preview • Tap to Peek',
+                                    style: TextStyle(
+                                      color: Colors.white,
+                                      fontSize: 11.5,
+                                      fontWeight: FontWeight.w800,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
                         Positioned(
                           top: 9,
-                          right: 9,
-                          child: _OverlayPill(
-                            text: media.maxResolution!,
-                            color: AppTheme.primary.withValues(alpha: 0.92),
-                          ),
+                          left: 9,
+                          child: _OverlayPill(text: shieldActive ? 'Protected' : media.platform),
                         ),
-                      if (media.durationString.isNotEmpty)
-                        Positioned(bottom: 9, right: 9, child: _OverlayPill(text: media.durationString)),
-                    ],
+                        if (media.maxResolution != null)
+                          Positioned(
+                            top: 9,
+                            right: 9,
+                            child: _OverlayPill(
+                              text: media.maxResolution!,
+                              color: AppTheme.primary.withValues(alpha: 0.92),
+                            ),
+                          ),
+                        if (media.durationString.isNotEmpty)
+                          Positioned(bottom: 9, right: 9, child: _OverlayPill(text: media.durationString)),
+                      ],
+                    ),
                   ),
                 ),
               );
@@ -1932,7 +2008,7 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    media.title,
+                    displayTitle,
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
@@ -1942,7 +2018,7 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
                       height: 1.3,
                     ),
                   ),
-                  if (media.uploader.isNotEmpty) ...[
+                  if (displayUploader.isNotEmpty) ...[
                     const SizedBox(height: 6),
                     Row(
                       children: [
@@ -1950,7 +2026,7 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
                         const SizedBox(width: 6),
                         Expanded(
                           child: Text(
-                            media.uploader,
+                            displayUploader,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: const TextStyle(
@@ -1981,6 +2057,43 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
                     spacing: 8,
                     runSpacing: 8,
                     children: [
+                      if (isSensitive) ...[
+                        OutlinedButton.icon(
+                          onPressed: () => setState(() => _revealSensitivePreview = !_revealSensitivePreview),
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: shieldActive ? AppTheme.amber : AppTheme.cyan,
+                            side: BorderSide(
+                              color: (shieldActive ? AppTheme.amber : AppTheme.cyan).withValues(alpha: 0.45),
+                            ),
+                          ),
+                          icon: Icon(
+                            shieldActive ? Icons.visibility_outlined : Icons.visibility_off_outlined,
+                            size: 16,
+                          ),
+                          label: Text(
+                            shieldActive ? 'Peek' : 'Hide',
+                            style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                          ),
+                        ),
+                        FilterChip(
+                          selected: _useDiscreetFileName,
+                          onSelected: (v) => setState(() => _useDiscreetFileName = v),
+                          avatar: Icon(
+                            Icons.drive_file_rename_outline_rounded,
+                            size: 15,
+                            color: _useDiscreetFileName ? Colors.white : const Color(0xFFA855F7),
+                          ),
+                          label: Text(
+                            'Discreet Filename',
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w700,
+                              color: _useDiscreetFileName ? Colors.white : AppTheme.textPrimary,
+                            ),
+                          ),
+                          selectedColor: const Color(0xFFA855F7),
+                        ),
+                      ],
                       if (media.cached)
                         _MetaChip(
                           icon: Icons.bolt_rounded,
@@ -2046,12 +2159,12 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
                         onPressed: () => showQrLinkDialog(
                           context,
                           url: media.webpageUrl,
-                          title: media.title,
+                          title: displayTitle,
                         ),
                         icon: Icon(Icons.qr_code_2_rounded, size: 16, color: AppTheme.accentHighlight),
                         label: const Text('QR to Phone', style: TextStyle(fontSize: 12)),
                       ),
-                      if (media.description != null)
+                      if (media.description != null && !shieldActive)
                         OutlinedButton(
                           onPressed: () => setState(() => _showDescription = !_showDescription),
                           child: Text(

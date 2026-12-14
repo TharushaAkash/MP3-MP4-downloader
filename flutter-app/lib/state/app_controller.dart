@@ -1239,8 +1239,43 @@ class AppController extends ChangeNotifier {
       'drtuber',
       'txxx',
       'hclips',
+      'ahcdn',
+      'naughtyamerica',
+      'bangbros',
+      'xnxx',
+      'porntrex',
+      'hqporner',
+      'youjizz',
+      'motherless',
+      'javhd',
+      'missav',
     ];
     return markers.any((m) => host.contains(m));
+  }
+
+  static final RegExp _sensitiveKeywordPattern = RegExp(
+    r'\b(porn|xxx|nsfw|hentai|milf|blowjob|handjob|creampie|gangbang|stepmom|stepsis|stepmother|stepson|orgy|squirting|anal|pussy|cock|dick|boobs|tits|nude|naked|sex\s*tape|hardcore|threesome|bdsm|onlyfans)\b',
+    caseSensitive: false,
+  );
+
+  /// Returns true when the extracted media comes from a private/adult domain
+  /// or contains explicit keywords so the Extract UI automatically shields it.
+  static bool isSensitiveMedia(MediaInfo media) {
+    if (isLikelyPrivateSite(media.url) ||
+        isLikelyPrivateSite(media.webpageUrl) ||
+        isLikelyPrivateSite(media.referer ?? '')) {
+      return true;
+    }
+    return _sensitiveKeywordPattern.hasMatch(media.title) ||
+        _sensitiveKeywordPattern.hasMatch(media.url);
+  }
+
+  /// Replaces sensitive words in a title with `***` for shoulder-surfing privacy.
+  static String maskSensitiveTitle(String rawTitle) {
+    final words = rawTitle.trim().split(RegExp(r'\s+')).where((w) => w.isNotEmpty).toList();
+    if (words.isEmpty) return '*** *** ***';
+    final count = words.length.clamp(3, 6);
+    return List.filled(count, '***').join(' ');
   }
 
   Future<void> setVaultPin(String pin) async {
@@ -1519,14 +1554,18 @@ class AppController extends ChangeNotifier {
     String? aiSubtitleLang,
     int? trimStartSec,
     int? trimEndSec,
+    bool discreetFileName = false,
   }) async {
     final isAudio = isAudioFormat(format);
     final dir = resolveCategorizedOutputDir(
       isAudio: isAudio,
       overrideOutputDir: overrideOutputDir,
     );
-    final processId = 'dl_${DateTime.now().millisecondsSinceEpoch}_${format.formatId}';
-    final safeName = sanitizeFileName(media.title);
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    final processId = 'dl_${nowMs}_${format.formatId}';
+    final safeName = discreetFileName
+        ? 'Media_${nowMs.toString().substring(nowMs.toString().length - 7)}'
+        : sanitizeFileName(media.title);
     final downloadUrl = (format.directUrl != null && format.directUrl!.isNotEmpty)
         ? format.directUrl!
         : media.url;
