@@ -11,6 +11,7 @@ import 'package:media_downloader/services/format_parser.dart';
 import 'package:media_downloader/services/lan_beam_server.dart';
 import 'package:media_downloader/services/quick_radar_service.dart';
 import 'package:media_downloader/services/sha256_hasher.dart';
+import 'package:media_downloader/services/subtitle_ai_service.dart';
 import 'package:media_downloader/services/smart_web_extractor.dart';
 import 'package:media_downloader/services/update_checker.dart';
 import 'package:media_downloader/services/velo_share_server.dart';
@@ -829,5 +830,76 @@ Network Destination        Netmask          Gateway       Interface  Metric
       expect(desktopSteps.first.title.isNotEmpty, isTrue);
     }
     AppStrings.setLanguage(AppLanguage.en);
+  });
+
+  test('Subtitle parsing, DownloadTask subtitle roundtrip, and SRT formatting work cleanly', () {
+    final sampleJson = jsonEncode({
+      'id': 'sub123',
+      'title': 'Subtitle Demo',
+      'duration': 60,
+      'extractor_key': 'Youtube',
+      'subtitles': {
+        'en': [
+          {'ext': 'vtt', 'name': 'English'}
+        ],
+        'live_chat': [
+          {'ext': 'json'}
+        ],
+      },
+      'automatic_captions': {
+        'en': [
+          {'ext': 'vtt', 'name': 'English (auto)'}
+        ],
+        'si': [
+          {'ext': 'vtt', 'name': 'Sinhala'}
+        ],
+        'ta': [
+          {'ext': 'vtt', 'name': 'Tamil'}
+        ],
+      },
+      'formats': [
+        {
+          'format_id': '22',
+          'ext': 'mp4',
+          'height': 720,
+          'vcodec': 'avc1',
+          'acodec': 'mp4a',
+        }
+      ],
+    });
+
+    final info = parseYtDlpJson(sampleJson, 'https://youtu.be/sub123');
+    expect(info.subtitles.length, 3);
+    expect(info.subtitles.first.code, 'en');
+    expect(info.subtitles.first.isAuto, isFalse);
+    expect(info.subtitles.any((s) => s.code == 'si' && s.isAuto), isTrue);
+    expect(info.subtitles.any((s) => s.code == 'live_chat'), isFalse);
+
+    final task = DownloadTask(
+      id: 'sub_task',
+      url: 'https://youtu.be/sub123',
+      title: 'Subtitle Demo',
+      thumbnail: null,
+      platform: 'YouTube',
+      formatLabel: '720p MP4',
+      ext: 'mp4',
+      subtitleLang: 'en',
+      embedSubtitles: true,
+      subtitlePath: 'C:/Downloads/Video/Subtitle Demo.en.srt',
+    );
+    final restored = DownloadTask.fromJson(task.toJson());
+    expect(restored.subtitleLang, 'en');
+    expect(restored.embedSubtitles, isTrue);
+    expect(restored.subtitlePath, 'C:/Downloads/Video/Subtitle Demo.en.srt');
+
+    expect(SubtitleAiService.formatSrtTimestamp(0), '00:00:00,000');
+    expect(SubtitleAiService.formatSrtTimestamp(3661.25), '01:01:01,250');
+    final srt = SubtitleAiService.segmentsToSrt([
+      {'start': 0.5, 'end': 3.2, 'text': 'Hello VeloGrab!'},
+      {'start': 3.5, 'end': 6.0, 'text': 'Subtitles ready.'},
+    ]);
+    expect(srt, contains('00:00:00,500 --> 00:00:03,200'));
+    expect(srt, contains('Hello VeloGrab!'));
+    expect(srt, contains('2\n00:00:03,500 --> 00:00:06,000'));
   });
 }

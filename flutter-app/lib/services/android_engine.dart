@@ -304,6 +304,8 @@ class AndroidMediaEngine implements MediaEngine {
     String? customFileName,
     String? speedLimit,
     bool embedMp3Metadata = true,
+    String? subtitleLang,
+    bool embedSubtitles = false,
   }) async {
     final fileName = (customFileName != null && customFileName.trim().isNotEmpty)
         ? customFileName.trim()
@@ -326,11 +328,15 @@ class AndroidMediaEngine implements MediaEngine {
       'userAgent': media.userAgent ?? '',
       'speedLimit': speedLimit ?? '',
       'embedMp3Metadata': embedMp3Metadata,
+      'subtitleLang': subtitleLang ?? '',
+      'embedSubtitles': embedSubtitles,
     });
 
+    final subPath = res?['subtitlePath']?.toString();
     return DownloadResult(
       filePath: res?['filePath']?.toString() ?? '',
       fileSize: (res?['fileSize'] as num?)?.toInt() ?? 0,
+      subtitlePath: (subPath != null && subPath.isNotEmpty) ? subPath : null,
     );
   }
 

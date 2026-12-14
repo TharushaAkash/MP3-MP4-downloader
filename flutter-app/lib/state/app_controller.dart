@@ -16,6 +16,7 @@ import '../services/lan_beam_server.dart';
 import '../services/media_engine.dart';
 import '../services/quick_radar_service.dart';
 import '../services/sha256_hasher.dart';
+import '../services/subtitle_ai_service.dart';
 import '../services/update_checker.dart';
 import '../services/velo_share_server.dart';
 import '../ui/app_theme.dart';
@@ -66,6 +67,9 @@ class AppController extends ChangeNotifier {
   static const _radarDeviceIdKey = 'velograb_radar_device_id_v1';
   static const _trustedRadarDevicesKey = 'trusted_radar_devices_v1';
   static const _radarAutoAcceptKey = 'radar_auto_accept_trusted_v1';
+  static const _groqApiKeyPref = 'ai_subtitle_groq_key_v1';
+  static const _subtitleWorkerUrlPref = 'ai_subtitle_worker_url_v1';
+  static const _aiSubtitleLangPref = 'ai_subtitle_default_lang_v1';
 
   final MediaEngine _engine = createMediaEngine();
   final _completedController = StreamController<DownloadTask>.broadcast();
@@ -109,6 +113,12 @@ class AppController extends ChangeNotifier {
   String customCookiesFile = '';
   bool androidCookiesConnected = false;
   String desktopBridgeToken = '';
+  String groqApiKey = '';
+  String subtitleWorkerUrl = '';
+  String defaultAiSubtitleLang = 'auto';
+
+  bool get hasAiSubtitlesConfigured =>
+      groqApiKey.trim().isNotEmpty || subtitleWorkerUrl.trim().isNotEmpty;
 
   // Private Vault state (hides private items from normal Download Center; no .nomedia)
   String _vaultPinHash = '';
@@ -818,6 +828,9 @@ class AppController extends ChangeNotifier {
       biometricVaultEnabled = prefs.getBool(_biometricVaultKey) ?? true;
       vaultAutoLockMode = prefs.getString(_vaultAutoLockKey) ?? 'leave';
       radarAutoAcceptTrusted = prefs.getBool(_radarAutoAcceptKey) ?? false;
+      groqApiKey = prefs.getString(_groqApiKeyPref) ?? '';
+      subtitleWorkerUrl = prefs.getString(_subtitleWorkerUrlPref) ?? '';
+      defaultAiSubtitleLang = prefs.getString(_aiSubtitleLangPref) ?? 'auto';
       localRadarDeviceId = prefs.getString(_radarDeviceIdKey) ?? '';
       if (localRadarDeviceId.isEmpty) {
         localRadarDeviceId = QuickRadarLanService.generateDeviceId();
@@ -954,6 +967,63 @@ class AppController extends ChangeNotifier {
       final serialized = jsonEncode(downloads.take(80).map((d) => d.toJson()).toList());
       await prefs.setString(_historyKey, serialized);
     } catch (_) {}
+  }
+
+  Future<void> setGroqApiKey(String key) async {
+    groqApiKey = key.trim();
+    notifyListeners();
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      if (groqApiKey.isEmpty) {
+        await prefs.remove(_groqApiKeyPref);
+      } else {
+        await prefs.setString(_groqApiKeyPref, groqApiKey);
+      }
+    } catch (_) {}
+  }
+
+  Future<void> setSubtitleWorkerUrl(String url) async {
+    subtitleWorkerUrl = url.trim();
+    notifyListeners();
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      if (subtitleWorkerUrl.isEmpty) {
+        await prefs.remove(_subtitleWorkerUrlPref);
+      } else {
+        await prefs.setString(_subtitleWorkerUrlPref, subtitleWorkerUrl);
+      }
+    } catch (_) {}
+  }
+
+  Future<void> setDefaultAiSubtitleLang(String lang) async {
+    defaultAiSubtitleLang = lang.trim().isEmpty ? 'auto' : lang.trim();
+    notifyListeners();
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_aiSubtitleLangPref, defaultAiSubtitleLang);
+    } catch (_) {}
+  }
+
+  Future<String> generateAiSubtitlesForTask(
+    DownloadTask task, {
+    String? language,
+    void Function(String status)? onStatus,
+  }) async {
+    final mediaPath = task.filePath;
+    if (mediaPath == null || mediaPath.isEmpty) {
+      throw Exception('Downloaded media file path is missing.');
+    }
+    final srtPath = await SubtitleAiService.generateSubtitlesForFile(
+      mediaPath: mediaPath,
+      groqApiKey: groqApiKey,
+      cloudflareWorkerUrl: subtitleWorkerUrl,
+      language: language ?? defaultAiSubtitleLang,
+      onStatus: onStatus,
+    );
+    task.subtitlePath = srtPath;
+    notifyListeners();
+    await _saveHistory();
+    return srtPath;
   }
 
   Future<void> setDownloadDir(String dir) async {
@@ -1421,6 +1491,8 @@ class AppController extends ChangeNotifier {
     String? overrideOutputDir,
     bool isPrivate = false,
     DateTime? scheduledAt,
+    String? subtitleLang,
+    bool embedSubtitles = false,
   }) async {
     final isAudio = isAudioFormat(format);
     final dir = resolveCategorizedOutputDir(
@@ -1454,6 +1526,10 @@ class AppController extends ChangeNotifier {
       isHls: format.isHls,
       referer: media.referer,
       userAgent: media.userAgent,
+      subtitleLang: (!isAudio && subtitleLang != null && subtitleLang.trim().isNotEmpty)
+          ? subtitleLang.trim()
+          : null,
+      embedSubtitles: !isAudio && embedSubtitles,
       isPrivate: isPrivate,
       scheduledAt: effectiveSchedule,
       status: DownloadStatus.queued,
@@ -1636,6 +1712,8 @@ class AppController extends ChangeNotifier {
         customFileName: task.fileName.isNotEmpty ? task.fileName : sanitizeFileName(task.title),
         speedLimit: speedLimit.isNotEmpty ? speedLimit : null,
         embedMp3Metadata: embedMp3Metadata,
+        subtitleLang: task.subtitleLang,
+        embedSubtitles: task.embedSubtitles,
       );
 
       if (task.status == DownloadStatus.cancelled || task.status == DownloadStatus.paused) {
@@ -1648,6 +1726,7 @@ class AppController extends ChangeNotifier {
       task.eta = '';
       task.statusLine = 'Completed';
       task.filePath = res.filePath;
+      task.subtitlePath = res.subtitlePath ?? task.subtitlePath;
       task.fileSize = res.fileSize;
       await _recordDataUsage(res.fileSize, isLocalBeam: false, countAsFile: true);
       await _saveHistory();

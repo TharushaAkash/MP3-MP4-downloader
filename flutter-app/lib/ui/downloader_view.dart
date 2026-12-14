@@ -43,6 +43,9 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
   DateTime? _scheduledAt;
   String? _dismissedClipboardUrl;
   bool _savingThumbnail = false;
+  bool _downloadSubtitles = false;
+  String _selectedSubtitleLang = 'en';
+  bool _embedSubtitles = false;
 
   static const List<MediaFormat> _playlistPresets = [
     MediaFormat(
@@ -294,6 +297,7 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
       _showDescription = false;
       _customVideoSaveDir = null;
       _scheduledAt = null;
+      _downloadSubtitles = false;
       _saveToPrivateVault = autoPrivate;
     });
     await widget.controller.extract(
@@ -307,6 +311,7 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
     if (media != null && mounted) {
       setState(() {
         _activeTab = media.videoFormats.isNotEmpty ? 'Video' : 'Audio';
+        _selectedSubtitleLang = media.subtitles.isNotEmpty ? media.subtitles.first.code : 'en';
       });
     }
   }
@@ -641,12 +646,15 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
   }
 
   Future<void> _startDownload(MediaInfo media, MediaFormat format) async {
+    final withSubs = _downloadSubtitles && format.type == 'Video';
     widget.controller.startDownload(
       media,
       format,
       overrideOutputDir: _customVideoSaveDir,
       isPrivate: _saveToPrivateVault,
       scheduledAt: _scheduledAt,
+      subtitleLang: withSubs ? _selectedSubtitleLang : null,
+      embedSubtitles: withSubs && _embedSubtitles,
     );
     if (!mounted) return;
     final schedNote = _scheduledAt != null ? ' for ${_formatScheduleLabel(_scheduledAt!)}' : '';
@@ -2384,6 +2392,125 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
     );
   }
 
+  Widget _buildSubtitleStrip(MediaInfo media) {
+    final tracks = media.subtitles;
+    final hasTracks = tracks.isNotEmpty;
+    final effectiveLang = hasTracks
+        ? (tracks.any((t) => t.code == _selectedSubtitleLang) ? _selectedSubtitleLang : tracks.first.code)
+        : _selectedSubtitleLang;
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      decoration: BoxDecoration(
+        color: _downloadSubtitles
+            ? AppTheme.cyan.withValues(alpha: 0.08)
+            : AppTheme.surface.withValues(alpha: 0.45),
+        border: Border(
+          bottom: BorderSide(
+            color: _downloadSubtitles
+                ? AppTheme.cyan.withValues(alpha: 0.30)
+                : Colors.white.withValues(alpha: 0.06),
+          ),
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(
+                Icons.subtitles_rounded,
+                size: 18,
+                color: _downloadSubtitles ? AppTheme.cyan : AppTheme.textSecondary,
+              ),
+              const SizedBox(width: 9),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      'Download Subtitles (.srt)',
+                      style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800),
+                    ),
+                    Text(
+                      hasTracks
+                          ? '${tracks.length} caption language${tracks.length == 1 ? '' : 's'} detected — optional'
+                          : 'No built-in captions detected (you can generate AI Subtitles after download)',
+                      style: TextStyle(fontSize: 11, color: AppTheme.textSecondary),
+                    ),
+                  ],
+                ),
+              ),
+              Switch(
+                value: _downloadSubtitles,
+                onChanged: hasTracks
+                    ? (val) => setState(() {
+                          _downloadSubtitles = val;
+                          if (val && hasTracks) _selectedSubtitleLang = effectiveLang;
+                        })
+                    : null,
+              ),
+            ],
+          ),
+          if (_downloadSubtitles && hasTracks) ...[
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 10,
+              runSpacing: 8,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
+                  decoration: BoxDecoration(
+                    color: AppTheme.inputFill.withValues(alpha: 0.85),
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: AppTheme.cyan.withValues(alpha: 0.35)),
+                  ),
+                  child: DropdownButtonHideUnderline(
+                    child: DropdownButton<String>(
+                      value: effectiveLang,
+                      isDense: true,
+                      dropdownColor: AppTheme.surface,
+                      style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: AppTheme.textPrimary),
+                      items: tracks
+                          .map((t) => DropdownMenuItem<String>(
+                                value: t.code,
+                                child: Text(t.displayLabel),
+                              ))
+                          .toList(),
+                      onChanged: (val) {
+                        if (val != null) setState(() => _selectedSubtitleLang = val);
+                      },
+                    ),
+                  ),
+                ),
+                FilterChip(
+                  selected: _embedSubtitles,
+                  onSelected: (v) => setState(() => _embedSubtitles = v),
+                  avatar: Icon(
+                    Icons.closed_caption_rounded,
+                    size: 15,
+                    color: _embedSubtitles ? Colors.white : AppTheme.cyan,
+                  ),
+                  label: Text(
+                    'Embed inside MP4',
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w700,
+                      color: _embedSubtitles ? Colors.white : AppTheme.textPrimary,
+                    ),
+                  ),
+                  selectedColor: AppTheme.primary,
+                ),
+              ],
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
   Widget _buildFormatsCard(MediaInfo media) {
     final formats = _activeTab == 'Video' ? media.videoFormats : media.audioFormats;
     final looksGenericLowRes = _activeTab == 'Video' &&
@@ -2426,6 +2553,7 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
           _buildSaveLocationStrip(isPlaylist: false),
           _buildPrivateVaultStrip(isPlaylist: false),
           _buildScheduleStrip(isPlaylist: false),
+          if (_activeTab == 'Video') _buildSubtitleStrip(media),
           if (looksGenericLowRes)
             Container(
               width: double.infinity,

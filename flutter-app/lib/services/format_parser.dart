@@ -662,7 +662,75 @@ MediaInfo parseYtDlpJson(String rawJson, String originalUrl) {
     platform: _normalizePlatform(data['extractor_key'] as String? ?? data['extractor'] as String?, originalUrl),
     videoFormats: videoFormats,
     audioFormats: audioFormats,
+    subtitles: _parseSubtitles(data),
   );
+}
+
+const Map<String, String> _subtitleLanguageNames = {
+  'en': 'English',
+  'si': 'Sinhala',
+  'ta': 'Tamil',
+  'hi': 'Hindi',
+  'es': 'Spanish',
+  'fr': 'French',
+  'de': 'German',
+  'ja': 'Japanese',
+  'ko': 'Korean',
+  'ar': 'Arabic',
+  'pt': 'Portuguese',
+  'ru': 'Russian',
+  'zh': 'Chinese',
+  'it': 'Italian',
+  'tr': 'Turkish',
+  'id': 'Indonesian',
+  'ur': 'Urdu',
+};
+
+const List<String> _prioritySubLangs = [
+  'en', 'si', 'ta', 'hi', 'es', 'fr', 'de', 'ja', 'ko', 'ar', 'pt', 'ru', 'zh', 'it', 'tr', 'id', 'ur',
+];
+
+List<SubtitleTrack> _parseSubtitles(Map<String, dynamic> data) {
+  final found = <String, SubtitleTrack>{};
+
+  void ingest(dynamic rawMap, {required bool isAuto}) {
+    if (rawMap is! Map) return;
+    for (final entry in rawMap.entries) {
+      final code = entry.key.toString().trim();
+      if (code.isEmpty || code == 'live_chat') continue;
+      final base = code.split(RegExp(r'[-_]')).first.toLowerCase();
+      if (found.containsKey(base) && !found[base]!.isAuto) continue;
+      if (found.containsKey(base) && isAuto) continue;
+
+      String name = _subtitleLanguageNames[base] ?? code.toUpperCase();
+      final val = entry.value;
+      if (val is List && val.isNotEmpty && val.first is Map) {
+        final rawName = (val.first as Map)['name']?.toString().trim() ?? '';
+        if (rawName.isNotEmpty && rawName.length <= 28) {
+          name = rawName.replaceAll(RegExp(r'\s*\(.*?\)'), '').trim();
+        }
+      }
+      found[base] = SubtitleTrack(code: code, name: name.isEmpty ? code : name, isAuto: isAuto);
+    }
+  }
+
+  ingest(data['subtitles'], isAuto: false);
+  ingest(data['automatic_captions'], isAuto: true);
+
+  final list = found.values.toList();
+  list.sort((a, b) {
+    final baseA = a.code.split(RegExp(r'[-_]')).first.toLowerCase();
+    final baseB = b.code.split(RegExp(r'[-_]')).first.toLowerCase();
+    final idxA = _prioritySubLangs.indexOf(baseA);
+    final idxB = _prioritySubLangs.indexOf(baseB);
+    final rankA = idxA == -1 ? 999 : idxA;
+    final rankB = idxB == -1 ? 999 : idxB;
+    if (rankA != rankB) return rankA.compareTo(rankB);
+    if (a.isAuto != b.isAuto) return a.isAuto ? 1 : -1;
+    return a.name.compareTo(b.name);
+  });
+
+  return list.length > 18 ? list.sublist(0, 18) : list;
 }
 
 PlaylistInfo parsePlaylistJson(String rawJson, String originalUrl) {

@@ -392,6 +392,8 @@ class DesktopMediaEngine implements MediaEngine {
     String? customFileName,
     String? speedLimit,
     bool embedMp3Metadata = true,
+    String? subtitleLang,
+    bool embedSubtitles = false,
   }) async {
     _ytDlpPath ??= await _findExecutable('yt-dlp');
     _ffmpegPath ??= await _findExecutable('ffmpeg');
@@ -465,6 +467,17 @@ class DesktopMediaEngine implements MediaEngine {
         ]);
       } else if (format.isHls) {
         args.addAll(['--remux-video', 'mp4']);
+      }
+      if (subtitleLang != null && subtitleLang.trim().isNotEmpty) {
+        args.addAll([
+          '--write-subs',
+          '--write-auto-subs',
+          '--sub-langs',
+          subtitleLang.trim(),
+          '--convert-subs',
+          'srt',
+          if (embedSubtitles && _ffmpegPath != null) '--embed-subs',
+        ]);
       }
     }
 
@@ -553,14 +566,37 @@ class DesktopMediaEngine implements MediaEngine {
       final files = targetDir
           .listSync()
           .whereType<File>()
-          .where((f) => p.basename(f.path).startsWith(safeName))
+          .where((f) {
+            final base = p.basename(f.path).toLowerCase();
+            return base.startsWith(safeName.toLowerCase()) &&
+                !base.endsWith('.srt') &&
+                !base.endsWith('.vtt') &&
+                !base.endsWith('.ass') &&
+                !base.endsWith('.part') &&
+                !base.endsWith('.ytdl');
+          })
           .toList()
         ..sort((a, b) => b.lastModifiedSync().compareTo(a.lastModifiedSync()));
       if (files.isNotEmpty) finalPath = files.first.path;
     }
 
+    String? subtitlePath;
+    if (subtitleLang != null && subtitleLang.trim().isNotEmpty) {
+      final subs = targetDir
+          .listSync()
+          .whereType<File>()
+          .where((f) {
+            final base = p.basename(f.path).toLowerCase();
+            return base.startsWith(safeName.toLowerCase()) &&
+                (base.endsWith('.srt') || base.endsWith('.vtt'));
+          })
+          .toList()
+        ..sort((a, b) => b.lastModifiedSync().compareTo(a.lastModifiedSync()));
+      if (subs.isNotEmpty) subtitlePath = subs.first.path;
+    }
+
     final size = finalPath.isNotEmpty && File(finalPath).existsSync() ? File(finalPath).lengthSync() : 0;
-    return DownloadResult(filePath: finalPath, fileSize: size);
+    return DownloadResult(filePath: finalPath, fileSize: size, subtitlePath: subtitlePath);
   }
 
   @override

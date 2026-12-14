@@ -99,6 +99,20 @@ class MediaFormat {
   bool get instant => !needsMerge && !isHls;
 }
 
+class SubtitleTrack {
+  final String code;
+  final String name;
+  final bool isAuto;
+
+  const SubtitleTrack({
+    required this.code,
+    required this.name,
+    this.isAuto = false,
+  });
+
+  String get displayLabel => isAuto ? '$name (Auto)' : name;
+}
+
 class MediaInfo {
   final String url;
   final String webpageUrl;
@@ -118,6 +132,7 @@ class MediaInfo {
   final String platform;
   final List<MediaFormat> videoFormats;
   final List<MediaFormat> audioFormats;
+  final List<SubtitleTrack> subtitles;
   final bool cached;
   final String? referer;
   final String? userAgent;
@@ -141,6 +156,7 @@ class MediaInfo {
     required this.platform,
     required this.videoFormats,
     required this.audioFormats,
+    this.subtitles = const [],
     this.cached = false,
     this.referer,
     this.userAgent,
@@ -171,6 +187,7 @@ class MediaInfo {
         platform: platform,
         videoFormats: videoFormats,
         audioFormats: audioFormats,
+        subtitles: subtitles,
         cached: cached ?? this.cached,
         referer: referer ?? this.referer,
         userAgent: userAgent ?? this.userAgent,
@@ -253,6 +270,8 @@ class DownloadTask {
   final bool isHls;
   final String? referer;
   final String? userAgent;
+  final String? subtitleLang;
+  final bool embedSubtitles;
 
   bool isPrivate;
   DateTime? scheduledAt;
@@ -264,6 +283,7 @@ class DownloadTask {
   String totalSizeText;
   String statusLine;
   String? filePath;
+  String? subtitlePath;
   int fileSize;
   String? sha256;
   String? error;
@@ -288,6 +308,8 @@ class DownloadTask {
     this.isHls = false,
     this.referer,
     this.userAgent,
+    this.subtitleLang,
+    this.embedSubtitles = false,
     this.isPrivate = false,
     this.scheduledAt,
     this.status = DownloadStatus.downloading,
@@ -298,6 +320,7 @@ class DownloadTask {
     this.totalSizeText = '',
     this.statusLine = 'Starting...',
     this.filePath,
+    this.subtitlePath,
     this.fileSize = 0,
     this.sha256,
     this.error,
@@ -348,6 +371,8 @@ class DownloadTask {
         'isHls': isHls,
         'referer': referer,
         'userAgent': userAgent,
+        'subtitleLang': subtitleLang,
+        'embedSubtitles': embedSubtitles,
         'isPrivate': isPrivate,
         'scheduledAt': scheduledAt?.toIso8601String(),
         'status': status.name,
@@ -355,6 +380,7 @@ class DownloadTask {
         'downloadedText': downloadedText,
         'totalSizeText': totalSizeText,
         'filePath': filePath,
+        'subtitlePath': subtitlePath,
         'fileSize': fileSize,
         'sha256': sha256,
         'error': error,
@@ -399,6 +425,8 @@ class DownloadTask {
       isHls: json['isHls'] == true,
       referer: json['referer'] as String?,
       userAgent: json['userAgent'] as String?,
+      subtitleLang: json['subtitleLang'] as String?,
+      embedSubtitles: json['embedSubtitles'] == true,
       isPrivate: json['isPrivate'] == true,
       scheduledAt: isFutureScheduled ? parsedScheduledAt : null,
       status: restoredStatus,
@@ -407,6 +435,7 @@ class DownloadTask {
       downloadedText: json['downloadedText'] as String? ?? '',
       totalSizeText: json['totalSizeText'] as String? ?? '',
       filePath: json['filePath'] as String?,
+      subtitlePath: json['subtitlePath'] as String?,
       fileSize: (json['fileSize'] as num?)?.toInt() ?? 0,
       sha256: json['sha256'] as String?,
       error: json['error'] as String?,
@@ -438,6 +467,11 @@ class DownloadProgressEvent {
 class DownloadResult {
   final String filePath;
   final int fileSize;
+  final String? subtitlePath;
 
-  const DownloadResult({required this.filePath, required this.fileSize});
+  const DownloadResult({
+    required this.filePath,
+    required this.fileSize,
+    this.subtitlePath,
+  });
 }

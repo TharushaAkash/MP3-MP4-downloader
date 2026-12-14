@@ -7,6 +7,7 @@ import '../l10n/app_strings.dart';
 import '../models/media_info.dart';
 import '../services/error_formatter.dart';
 import '../services/format_parser.dart';
+import '../services/subtitle_ai_service.dart';
 import '../state/app_controller.dart';
 import 'app_theme.dart';
 import 'error_prompt.dart';
@@ -765,6 +766,36 @@ class _DownloadTaskCard extends StatelessWidget {
                           value: task.ext.toUpperCase(),
                           valueColor: task.isMp3 ? AppTheme.secondary : AppTheme.cyan,
                         ),
+                        if (task.status == DownloadStatus.completed &&
+                            task.subtitlePath != null &&
+                            task.subtitlePath!.isNotEmpty)
+                          InkWell(
+                            onTap: () => controller.openFile(task.subtitlePath!),
+                            borderRadius: BorderRadius.circular(8),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3.5),
+                              decoration: BoxDecoration(
+                                color: AppTheme.cyan.withValues(alpha: 0.14),
+                                borderRadius: BorderRadius.circular(8),
+                                border: Border.all(color: AppTheme.cyan.withValues(alpha: 0.42)),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(Icons.subtitles_rounded, size: 12.5, color: AppTheme.cyan),
+                                  const SizedBox(width: 4),
+                                  Text(
+                                    'CC .SRT',
+                                    style: TextStyle(
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w800,
+                                      color: AppTheme.cyan,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
                         if (task.status == DownloadStatus.completed && task.isVerified)
                           InkWell(
                             onTap: () => _showSha256Dialog(context, task, controller),
@@ -943,6 +974,17 @@ class _DownloadTaskCard extends StatelessWidget {
                     ],
                     if (task.filePath != null && task.filePath!.isNotEmpty) ...[
                       _ActionChipButton(
+                        icon: Icons.subtitles_rounded,
+                        label: (task.subtitlePath != null && task.subtitlePath!.isNotEmpty)
+                            ? 'AI Subs ✓'
+                            : 'AI Subs',
+                        accent: AppTheme.amber,
+                        onTap: () => _showAiSubtitleDialog(context, task, controller),
+                      ),
+                      const SizedBox(width: 7),
+                    ],
+                    if (task.filePath != null && task.filePath!.isNotEmpty) ...[
+                      _ActionChipButton(
                         icon: Icons.wifi_tethering_rounded,
                         label: 'Beam',
                         accent: AppTheme.cyan,
@@ -1026,6 +1068,240 @@ class _DownloadTaskCard extends StatelessWidget {
       ),
     );
   }
+}
+
+Future<void> _showAiSubtitleDialog(
+  BuildContext context,
+  DownloadTask task,
+  AppController controller,
+) async {
+  String selectedLang = controller.defaultAiSubtitleLang;
+  bool generating = false;
+  String statusText = '';
+  String? errorMsg;
+  String? savedSrtPath = task.subtitlePath;
+
+  await showDialog<void>(
+    context: context,
+    barrierDismissible: !generating,
+    builder: (ctx) => StatefulBuilder(
+      builder: (ctx, setState) {
+        final configured = controller.hasAiSubtitlesConfigured;
+        return Dialog(
+          backgroundColor: Colors.transparent,
+          insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 440),
+            child: GlassCard(
+              padding: const EdgeInsets.all(20),
+              radius: 24,
+              borderColor: AppTheme.amber.withValues(alpha: 0.45),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Container(
+                        width: 36,
+                        height: 36,
+                        decoration: BoxDecoration(
+                          color: AppTheme.amber.withValues(alpha: 0.16),
+                          borderRadius: BorderRadius.circular(11),
+                          border: Border.all(color: AppTheme.amber.withValues(alpha: 0.45)),
+                        ),
+                        child: Icon(Icons.subtitles_rounded, size: 20, color: AppTheme.amber),
+                      ),
+                      const SizedBox(width: 11),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Text(
+                              'AI Subtitle Generator',
+                              style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
+                            ),
+                            Text(
+                              'Powered by Groq Whisper / Cloudflare AI',
+                              style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondary),
+                            ),
+                          ],
+                        ),
+                      ),
+                      if (!generating)
+                        IconButton(
+                          onPressed: () => Navigator.of(ctx).pop(),
+                          icon: Icon(Icons.close_rounded, color: AppTheme.textSecondary),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  Text(
+                    task.title,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
+                  ),
+                  const SizedBox(height: 12),
+                  if (!configured)
+                    Container(
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: AppTheme.amber.withValues(alpha: 0.12),
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: AppTheme.amber.withValues(alpha: 0.35)),
+                      ),
+                      child: Text(
+                        'To generate AI subtitles for videos without captions, open Settings → AI Subtitle Generator and paste either a free Groq API Key (console.groq.com) or your free Cloudflare Worker URL.',
+                        style: TextStyle(fontSize: 12, height: 1.4, color: AppTheme.textPrimary),
+                      ),
+                    )
+                  else ...[
+                    Text(
+                      'Spoken Language',
+                      style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: AppTheme.textSecondary),
+                    ),
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 7,
+                      runSpacing: 7,
+                      children: SubtitleAiService.supportedLanguages.take(6).map((opt) {
+                        final active = selectedLang == opt.$1;
+                        return ChoiceChip(
+                          label: Text(
+                            opt.$2,
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: active ? FontWeight.w800 : FontWeight.w600,
+                              color: active ? Colors.black : AppTheme.textPrimary,
+                            ),
+                          ),
+                          selected: active,
+                          selectedColor: AppTheme.amber,
+                          onSelected: generating ? null : (_) => setState(() => selectedLang = opt.$1),
+                        );
+                      }).toList(),
+                    ),
+                  ],
+                  if (generating) ...[
+                    const SizedBox(height: 14),
+                    Row(
+                      children: [
+                        SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(strokeWidth: 2, color: AppTheme.amber),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Text(
+                            statusText.isEmpty ? 'Transcribing audio...' : statusText,
+                            style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: AppTheme.amber),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                  if (errorMsg != null) ...[
+                    const SizedBox(height: 12),
+                    Text(
+                      errorMsg!,
+                      style: TextStyle(fontSize: 12, color: AppTheme.rose),
+                    ),
+                  ],
+                  if (savedSrtPath != null && savedSrtPath!.isNotEmpty && !generating) ...[
+                    const SizedBox(height: 12),
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(10),
+                      decoration: BoxDecoration(
+                        color: AppTheme.emerald.withValues(alpha: 0.12),
+                        borderRadius: BorderRadius.circular(11),
+                        border: Border.all(color: AppTheme.emerald.withValues(alpha: 0.35)),
+                      ),
+                      child: Row(
+                        children: [
+                          Icon(Icons.check_circle_rounded, size: 17, color: AppTheme.emerald),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              'Saved: ${p.basename(savedSrtPath!)}',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: AppTheme.emerald),
+                            ),
+                          ),
+                          TextButton(
+                            onPressed: () => controller.openFile(savedSrtPath!),
+                            child: const Text('Open'),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: 16),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.end,
+                    children: [
+                      if (!generating)
+                        TextButton(
+                          onPressed: () => Navigator.of(ctx).pop(),
+                          child: const Text('Close'),
+                        ),
+                      const SizedBox(width: 8),
+                      if (configured)
+                        FilledButton.icon(
+                          style: FilledButton.styleFrom(
+                            backgroundColor: AppTheme.amber,
+                            foregroundColor: Colors.black,
+                          ),
+                          onPressed: generating
+                              ? null
+                              : () async {
+                                  setState(() {
+                                    generating = true;
+                                    errorMsg = null;
+                                    statusText = 'Preparing media...';
+                                  });
+                                  try {
+                                    final out = await controller.generateAiSubtitlesForTask(
+                                      task,
+                                      language: selectedLang,
+                                      onStatus: (s) {
+                                        if (ctx.mounted) setState(() => statusText = s);
+                                      },
+                                    );
+                                    if (ctx.mounted) {
+                                      setState(() {
+                                        generating = false;
+                                        savedSrtPath = out;
+                                      });
+                                    }
+                                  } catch (e) {
+                                    if (ctx.mounted) {
+                                      setState(() {
+                                        generating = false;
+                                        errorMsg = e.toString().replaceFirst('Exception: ', '');
+                                      });
+                                    }
+                                  }
+                                },
+                          icon: const Icon(Icons.auto_awesome_rounded, size: 16),
+                          label: Text(
+                            generating ? 'Generating...' : 'Generate .SRT',
+                            style: const TextStyle(fontWeight: FontWeight.w800),
+                          ),
+                        ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
+    ),
+  );
 }
 
 Future<void> _showSha256Dialog(

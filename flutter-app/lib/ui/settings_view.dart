@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import '../l10n/app_strings.dart';
 import '../services/desktop_bridge.dart';
 import '../services/format_parser.dart';
+import '../services/subtitle_ai_service.dart';
 import '../state/app_controller.dart';
 import 'app_theme.dart';
 import 'onboarding_tour.dart';
@@ -1088,6 +1089,10 @@ class SettingsView extends StatelessWidget {
             ),
             const SizedBox(height: 14),
 
+            // AI Subtitle Generator (Groq Whisper / Cloudflare Worker) Card
+            _AiSubtitlesCard(controller: controller),
+            const SizedBox(height: 14),
+
             // Engine & Updates Card
             GlassCard(
               key: tourAnchors?.settingsEngineYtDlpKey,
@@ -1255,6 +1260,176 @@ class SettingsView extends StatelessWidget {
           ],
         ),
         ),
+      ),
+    );
+  }
+}
+
+class _AiSubtitlesCard extends StatefulWidget {
+  final AppController controller;
+
+  const _AiSubtitlesCard({required this.controller});
+
+  @override
+  State<_AiSubtitlesCard> createState() => _AiSubtitlesCardState();
+}
+
+class _AiSubtitlesCardState extends State<_AiSubtitlesCard> {
+  late final TextEditingController _groqCtrl;
+  late final TextEditingController _workerCtrl;
+  bool _obscureKey = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _groqCtrl = TextEditingController(text: widget.controller.groqApiKey);
+    _workerCtrl = TextEditingController(text: widget.controller.subtitleWorkerUrl);
+  }
+
+  @override
+  void dispose() {
+    _groqCtrl.dispose();
+    _workerCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = widget.controller;
+    final configured = c.hasAiSubtitlesConfigured;
+
+    return GlassCard(
+      padding: const EdgeInsets.all(18),
+      radius: 22,
+      borderColor: AppTheme.amber.withValues(alpha: 0.30),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.subtitles_rounded, size: 19, color: AppTheme.amber),
+              const SizedBox(width: 9),
+              const Expanded(
+                child: Text(
+                  'AI Subtitle Generator (Whisper)',
+                  style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w800),
+                ),
+              ),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3.5),
+                decoration: BoxDecoration(
+                  color: (configured ? AppTheme.emerald : AppTheme.textSecondary).withValues(alpha: 0.14),
+                  borderRadius: BorderRadius.circular(99),
+                  border: Border.all(
+                    color: (configured ? AppTheme.emerald : AppTheme.textSecondary).withValues(alpha: 0.38),
+                  ),
+                ),
+                child: Text(
+                  configured ? 'Ready' : 'Optional',
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w800,
+                    color: configured ? AppTheme.emerald : AppTheme.textSecondary,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Text(
+            'Auto-generate synced .srt subtitles when a video has no captions. Use a free Groq API Key (console.groq.com) or your free Cloudflare Worker URL.',
+            style: TextStyle(fontSize: 12, color: AppTheme.textSecondary, height: 1.4),
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: _groqCtrl,
+            obscureText: _obscureKey,
+            decoration: InputDecoration(
+              labelText: 'Groq API Key (Free at console.groq.com)',
+              hintText: 'gsk_...',
+              prefixIcon: const Icon(Icons.vpn_key_rounded, size: 18),
+              suffixIcon: IconButton(
+                onPressed: () => setState(() => _obscureKey = !_obscureKey),
+                icon: Icon(_obscureKey ? Icons.visibility_outlined : Icons.visibility_off_outlined, size: 18),
+              ),
+            ),
+          ),
+          const SizedBox(height: 10),
+          TextField(
+            controller: _workerCtrl,
+            decoration: const InputDecoration(
+              labelText: 'Cloudflare Worker URL (Optional)',
+              hintText: 'https://velograb-ai-subtitles.yourname.workers.dev',
+              prefixIcon: Icon(Icons.cloud_outlined, size: 18),
+            ),
+          ),
+          const SizedBox(height: 12),
+          Text(
+            'Default AI Subtitle Language',
+            style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: AppTheme.textSecondary),
+          ),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 7,
+            runSpacing: 7,
+            children: SubtitleAiService.supportedLanguages.take(6).map((opt) {
+              final active = c.defaultAiSubtitleLang == opt.$1;
+              return ChoiceChip(
+                label: Text(
+                  opt.$2,
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: active ? FontWeight.w800 : FontWeight.w600,
+                    color: active ? Colors.black : AppTheme.textPrimary,
+                  ),
+                ),
+                selected: active,
+                selectedColor: AppTheme.amber,
+                onSelected: (_) => c.setDefaultAiSubtitleLang(opt.$1),
+              );
+            }).toList(),
+          ),
+          const SizedBox(height: 12),
+          Wrap(
+            spacing: 10,
+            runSpacing: 8,
+            children: [
+              FilledButton.icon(
+                style: FilledButton.styleFrom(
+                  backgroundColor: AppTheme.amber,
+                  foregroundColor: Colors.black,
+                ),
+                onPressed: () async {
+                  await c.setGroqApiKey(_groqCtrl.text);
+                  await c.setSubtitleWorkerUrl(_workerCtrl.text);
+                  if (!context.mounted) return;
+                  VeloToast.success(
+                    context,
+                    'AI Subtitle Settings Saved',
+                    subtitle: c.hasAiSubtitlesConfigured
+                        ? 'Tap "AI Subs" on any completed video in Download Center'
+                        : 'Cleared AI subtitle credentials',
+                  );
+                },
+                icon: const Icon(Icons.save_rounded, size: 16),
+                label: const Text('Save AI Subtitle Config', style: TextStyle(fontWeight: FontWeight.w800)),
+              ),
+              if (configured)
+                OutlinedButton.icon(
+                  onPressed: () async {
+                    _groqCtrl.clear();
+                    _workerCtrl.clear();
+                    await c.setGroqApiKey('');
+                    await c.setSubtitleWorkerUrl('');
+                    if (!context.mounted) return;
+                    VeloToast.success(context, 'AI Subtitle Credentials Cleared');
+                  },
+                  icon: Icon(Icons.delete_outline_rounded, size: 16, color: AppTheme.rose),
+                  label: const Text('Clear'),
+                ),
+            ],
+          ),
+        ],
       ),
     );
   }

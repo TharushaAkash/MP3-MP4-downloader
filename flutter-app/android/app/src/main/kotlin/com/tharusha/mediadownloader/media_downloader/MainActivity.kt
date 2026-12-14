@@ -556,6 +556,8 @@ class MainActivity : FlutterActivity() {
                         val userAgent = call.argument<String>("userAgent")
                         val speedLimit = call.argument<String>("speedLimit")
                         val embedMp3Metadata = call.argument<Boolean>("embedMp3Metadata") ?: true
+                        val subtitleLang = call.argument<String>("subtitleLang") ?: ""
+                        val embedSubtitles = call.argument<Boolean>("embedSubtitles") ?: false
 
                         if (url.isBlank()) {
                             result.error("INVALID_URL", "URL is required", null)
@@ -605,6 +607,15 @@ class MainActivity : FlutterActivity() {
                                         } else if (remuxMp4) {
                                             addOption("--remux-video", "mp4")
                                         }
+                                        if (subtitleLang.isNotBlank()) {
+                                            addOption("--write-subs")
+                                            addOption("--write-auto-subs")
+                                            addOption("--sub-langs", subtitleLang.trim())
+                                            addOption("--convert-subs", "srt")
+                                            if (embedSubtitles) {
+                                                addOption("--embed-subs")
+                                            }
+                                        }
                                     }
                                     addOption("-o", outputTemplate)
                                 }
@@ -649,15 +660,33 @@ class MainActivity : FlutterActivity() {
 
                                 val finalPath = dir.listFiles()
                                     ?.filter {
+                                        val lower = it.name.lowercase()
                                         it.isFile &&
                                             it.name.startsWith(fileName) &&
-                                            !it.name.endsWith(".part") &&
-                                            !it.name.endsWith(".ytdl") &&
-                                            !it.name.contains(".part-")
+                                            !lower.endsWith(".srt") &&
+                                            !lower.endsWith(".vtt") &&
+                                            !lower.endsWith(".ass") &&
+                                            !lower.endsWith(".part") &&
+                                            !lower.endsWith(".ytdl") &&
+                                            !lower.contains(".part-")
                                     }
                                     ?.maxByOrNull { it.lastModified() }
                                     ?.absolutePath
                                     ?: outputTemplate
+
+                                val subtitlePath = if (subtitleLang.isNotBlank()) {
+                                    dir.listFiles()
+                                        ?.filter {
+                                            val lower = it.name.lowercase()
+                                            it.isFile &&
+                                                it.name.startsWith(fileName) &&
+                                                (lower.endsWith(".srt") || lower.endsWith(".vtt"))
+                                        }
+                                        ?.maxByOrNull { it.lastModified() }
+                                        ?.absolutePath ?: ""
+                                } else {
+                                    ""
+                                }
 
                                 if (File(finalPath).exists()) {
                                     MediaScannerConnection.scanFile(
@@ -673,6 +702,7 @@ class MainActivity : FlutterActivity() {
                                         mapOf(
                                             "filePath" to finalPath,
                                             "fileSize" to (if (File(finalPath).exists()) File(finalPath).length() else 0L),
+                                            "subtitlePath" to subtitlePath,
                                         )
                                     )
                                 }
