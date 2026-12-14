@@ -1212,28 +1212,30 @@ class AppController extends ChangeNotifier {
     return '${h1.toRadixString(16).padLeft(8, '0')}${h2.toRadixString(16).padLeft(8, '0')}';
   }
 
-  /// Detects common adult domains when optional Auto-Vault is enabled in Settings.
+  /// Detects common adult domains & TLDs (works across hundreds of sites & mirrors).
   static bool isLikelyPrivateSite(String rawUrl) {
     final host = (Uri.tryParse(rawUrl.trim())?.host ?? '').toLowerCase();
     if (host.isEmpty) return false;
+    if (host.endsWith('.xxx') || host.endsWith('.porn') || host.endsWith('.sex') || host.endsWith('.adult')) {
+      return true;
+    }
     const markers = [
-      'pornhub',
+      'porn',
+      'xxx',
       'xhamster',
       'xhaccess',
       'xvideos',
+      'xv-videos',
       'xnxx',
       'redtube',
-      'youporn',
       'spankbang',
       'eporner',
       'tube8',
       'teenxy',
-      'xv-videos',
       'brazzers',
       'onlyfans',
       'chaturbate',
       'stripchat',
-      'hqporner',
       'beeg',
       'tnaflix',
       'drtuber',
@@ -1242,32 +1244,68 @@ class AppController extends ChangeNotifier {
       'ahcdn',
       'naughtyamerica',
       'bangbros',
-      'xnxx',
-      'porntrex',
-      'hqporner',
       'youjizz',
       'motherless',
       'javhd',
       'missav',
+      'supjav',
+      'jable',
+      'thisvid',
+      'daftsex',
+      'sxyprn',
+      'sunporno',
+      'nuvid',
+      'faphouse',
+      'hentai',
+      'hanime',
+      'rule34',
+      'e621',
+      'bongacams',
+      'cam4',
+      'myfreecams',
+      'erothots',
+      'erome',
+      'coomer',
+      'kemono',
+      '4tube',
+      'fuq',
+      'zbporn',
+      'thumbzilla',
+      'gotporn',
+      'xtapes',
+      'yespornplease',
+      'fullxcinema',
     ];
     return markers.any((m) => host.contains(m));
   }
 
   static final RegExp _sensitiveKeywordPattern = RegExp(
-    r'\b(porn|xxx|nsfw|hentai|milf|blowjob|handjob|creampie|gangbang|stepmom|stepsis|stepmother|stepson|orgy|squirting|anal|pussy|cock|dick|boobs|tits|nude|naked|sex\s*tape|hardcore|threesome|bdsm|onlyfans)\b',
+    r'\b(porn|xxx|nsfw|hentai|milf|blowjob|handjob|creampie|gangbang|stepmom|stepsis|stepmother|stepson|orgy|squirting|squirt|anal|pussy|cock|dick|boobs|tits|nude|naked|sex\s*tape|hardcore|threesome|bdsm|onlyfans|fuck|fucking|fucked|cumshot|deepthroat|doggystyle|cowgirl|masturbat\w*|erotic|fetish|bukkake|paizuri|jav|uncensored|18\+|adult\s*video)\b',
     caseSensitive: false,
   );
 
-  /// Returns true when the extracted media comes from a private/adult domain
-  /// or contains explicit keywords so the Extract UI automatically shields it.
+  /// 4-layer universal detector:
+  /// 1) yt-dlp native `age_limit >= 18` (covers hundreds of sites automatically!)
+  /// 2) Domain & TLD heuristics (`.xxx`, `.porn`, `porn`, `xxx`, mirrors, CDNs)
+  /// 3) Explicit keywords in title, URL, webpageUrl, or description
+  /// 4) Explicit tags & categories reported by yt-dlp
   static bool isSensitiveMedia(MediaInfo media) {
+    if (media.ageLimit >= 18) return true;
     if (isLikelyPrivateSite(media.url) ||
         isLikelyPrivateSite(media.webpageUrl) ||
         isLikelyPrivateSite(media.referer ?? '')) {
       return true;
     }
-    return _sensitiveKeywordPattern.hasMatch(media.title) ||
-        _sensitiveKeywordPattern.hasMatch(media.url);
+    if (_sensitiveKeywordPattern.hasMatch(media.title) ||
+        _sensitiveKeywordPattern.hasMatch(media.url) ||
+        _sensitiveKeywordPattern.hasMatch(media.webpageUrl) ||
+        _sensitiveKeywordPattern.hasMatch(media.description ?? '')) {
+      return true;
+    }
+    if (media.tags.any((t) => _sensitiveKeywordPattern.hasMatch(t))) {
+      return true;
+    }
+    return false;
   }
 
   /// Replaces sensitive words in a title with `***` for shoulder-surfing privacy.

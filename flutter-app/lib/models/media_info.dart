@@ -134,6 +134,8 @@ class MediaInfo {
   final List<MediaFormat> audioFormats;
   final List<SubtitleTrack> subtitles;
   final String? language;
+  final int ageLimit;
+  final List<String> tags;
   final bool cached;
   final String? referer;
   final String? userAgent;
@@ -159,6 +161,8 @@ class MediaInfo {
     required this.audioFormats,
     this.subtitles = const [],
     this.language,
+    this.ageLimit = 0,
+    this.tags = const [],
     this.cached = false,
     this.referer,
     this.userAgent,
@@ -191,6 +195,8 @@ class MediaInfo {
         audioFormats: audioFormats,
         subtitles: subtitles,
         language: language,
+        ageLimit: ageLimit,
+        tags: tags,
         cached: cached ?? this.cached,
         referer: referer ?? this.referer,
         userAgent: userAgent ?? this.userAgent,

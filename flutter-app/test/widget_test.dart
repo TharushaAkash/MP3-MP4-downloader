@@ -953,5 +953,28 @@ Network Destination        Netmask          Gateway       Interface  Metric
     );
     expect(AppController.isSensitiveMedia(sensitiveInfo), isTrue);
     expect(AppController.maskSensitiveTitle(sensitiveInfo.title), '*** *** *** ***');
+
+    final ageRestrictedInfo = MediaInfo(
+      url: 'https://obscure-unknown-site.example/v/999',
+      webpageUrl: 'https://obscure-unknown-site.example/v/999',
+      id: '999',
+      title: 'Untagged Clip',
+      thumbnail: null,
+      duration: 60,
+      durationString: '1:00',
+      uploader: 'User',
+      channelUrl: '',
+      viewCount: null,
+      likeCount: null,
+      commentCount: null,
+      uploadDate: null,
+      description: null,
+      maxResolution: '720p',
+      platform: 'Web',
+      videoFormats: const [],
+      audioFormats: const [],
+      ageLimit: 18,
+    );
+    expect(AppController.isSensitiveMedia(ageRestrictedInfo), isTrue);
   });
 }

@@ -664,7 +664,24 @@ MediaInfo parseYtDlpJson(String rawJson, String originalUrl) {
     audioFormats: audioFormats,
     subtitles: _parseSubtitles(data),
     language: _detectVideoLanguage(data),
+    ageLimit: (data['age_limit'] as num?)?.toInt() ?? 0,
+    tags: _extractMediaTags(data),
   );
+}
+
+List<String> _extractMediaTags(Map<String, dynamic> data) {
+  final out = <String>[];
+  for (final key in const ['tags', 'categories']) {
+    final raw = data[key];
+    if (raw is List) {
+      for (final item in raw) {
+        final s = item?.toString().trim() ?? '';
+        if (s.isNotEmpty) out.add(s);
+        if (out.length >= 40) return out;
+      }
+    }
+  }
+  return out;
 }
 
 String? _detectVideoLanguage(Map<String, dynamic> data) {

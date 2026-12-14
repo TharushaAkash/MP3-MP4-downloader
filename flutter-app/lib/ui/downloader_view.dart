@@ -54,6 +54,7 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
   int _trimStartSec = 0;
   int _trimEndSec = 0;
   bool _revealSensitivePreview = false;
+  bool _manualShieldPreview = false;
   bool _useDiscreetFileName = false;
 
   static const List<MediaFormat> _playlistPresets = [
@@ -319,6 +320,7 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
       _trimStartSec = 0;
       _trimEndSec = 0;
       _revealSensitivePreview = false;
+      _manualShieldPreview = false;
       _useDiscreetFileName = false;
       _saveToPrivateVault = autoPrivate;
     });
@@ -339,6 +341,7 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
         _trimStartSec = 0;
         _trimEndSec = media.duration > 0 ? media.duration : 60;
         _revealSensitivePreview = false;
+        _manualShieldPreview = false;
         _useDiscreetFileName = isSensitive;
       });
     }
@@ -1882,7 +1885,7 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
     final likes = formatCompactCount(media.likeCount, 'likes');
     final comments = formatCompactCount(media.commentCount, 'comments');
     final uploadDate = formatUploadDate(media.uploadDate);
-    final isSensitive = AppController.isSensitiveMedia(media);
+    final isSensitive = AppController.isSensitiveMedia(media) || _manualShieldPreview;
     final shieldActive = isSensitive && !_revealSensitivePreview;
     final displayTitle = shieldActive ? AppController.maskSensitiveTitle(media.title) : media.title;
     final displayUploader = shieldActive ? '***' : media.uploader;
@@ -2094,6 +2097,16 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
                           selectedColor: const Color(0xFFA855F7),
                         ),
                       ],
+                      if (!isSensitive)
+                        OutlinedButton.icon(
+                          onPressed: () => setState(() {
+                            _manualShieldPreview = true;
+                            _revealSensitivePreview = false;
+                            _useDiscreetFileName = true;
+                          }),
+                          icon: const Icon(Icons.shield_outlined, size: 16),
+                          label: const Text('Shield', style: TextStyle(fontSize: 12)),
+                        ),
                       if (media.cached)
                         _MetaChip(
                           icon: Icons.bolt_rounded,
