@@ -7,13 +7,23 @@ import '../services/desktop_bridge.dart';
 import '../services/format_parser.dart';
 import '../state/app_controller.dart';
 import 'app_theme.dart';
+import 'onboarding_tour.dart';
 import 'vault_pin_dialog.dart';
 import 'velo_toast.dart';
 
 class SettingsView extends StatelessWidget {
   final AppController controller;
+  final TourAnchors? tourAnchors;
+  final VoidCallback? onReplayFullGuide;
+  final VoidCallback? onReplayPageGuide;
 
-  const SettingsView({super.key, required this.controller});
+  const SettingsView({
+    super.key,
+    required this.controller,
+    this.tourAnchors,
+    this.onReplayFullGuide,
+    this.onReplayPageGuide,
+  });
 
   static const _speedOptions = <(String, String)>[
     ('', 'Unlimited'),
@@ -61,30 +71,73 @@ class SettingsView extends StatelessWidget {
       alignment: Alignment.topCenter,
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 940),
-        child: ListView(
+        child: SingleChildScrollView(
           padding: const EdgeInsets.fromLTRB(18, 22, 18, 108),
-          children: [
-            ShaderMask(
-              shaderCallback: (bounds) => AppTheme.brandTextGradient.createShader(bounds),
-              child: Text(
-                AppStrings.t('settings_title'),
-                style: const TextStyle(
-                  fontSize: 26,
-                  fontWeight: FontWeight.w900,
-                  letterSpacing: -0.6,
-                  color: Colors.white,
-                ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Wrap(
+                spacing: 10,
+                runSpacing: 10,
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      ShaderMask(
+                        shaderCallback: (bounds) => AppTheme.brandTextGradient.createShader(bounds),
+                        child: Text(
+                          AppStrings.t('settings_title'),
+                          style: const TextStyle(
+                            fontSize: 26,
+                            fontWeight: FontWeight.w900,
+                            letterSpacing: -0.6,
+                            color: Colors.white,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        AppStrings.t('settings_subtitle'),
+                        style: TextStyle(fontSize: 13, color: AppTheme.textSecondary),
+                      ),
+                    ],
+                  ),
+                  if (onReplayPageGuide != null || onReplayFullGuide != null)
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        if (onReplayPageGuide != null)
+                          OutlinedButton.icon(
+                            onPressed: onReplayPageGuide,
+                            style: OutlinedButton.styleFrom(
+                              foregroundColor: AppTheme.cyan,
+                              side: BorderSide(color: AppTheme.cyan.withValues(alpha: 0.45)),
+                              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+                            ),
+                            icon: const Icon(Icons.help_outline_rounded, size: 16),
+                            label: const Text('Settings Guide', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 12.5)),
+                          ),
+                        if (onReplayFullGuide != null)
+                          FilledButton.tonalIcon(
+                            onPressed: onReplayFullGuide,
+                            style: FilledButton.styleFrom(
+                              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+                            ),
+                            icon: const Icon(Icons.auto_awesome_rounded, size: 16),
+                            label: const Text('Full Guide', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 12.5)),
+                          ),
+                      ],
+                    ),
+                ],
               ),
-            ),
-            const SizedBox(height: 4),
-            Text(
-              AppStrings.t('settings_subtitle'),
-              style: TextStyle(fontSize: 13, color: AppTheme.textSecondary),
-            ),
-            const SizedBox(height: 18),
+              const SizedBox(height: 18),
 
             // Appearance (Dark / Light / System) + Language (EN / SI / TA) Card
             GlassCard(
+              key: tourAnchors?.settingsAppearanceKey,
               padding: const EdgeInsets.all(18),
               radius: 22,
               child: Column(
@@ -329,6 +382,7 @@ class SettingsView extends StatelessWidget {
 
             // Download Performance (Concurrency & Speed Limit) Card
             GlassCard(
+              key: tourAnchors?.settingsPerformanceKey,
               padding: const EdgeInsets.all(18),
               radius: 22,
               child: Column(
@@ -555,6 +609,7 @@ class SettingsView extends StatelessWidget {
 
             // Private Vault Privacy Card
             GlassCard(
+              key: tourAnchors?.settingsVaultKey,
               padding: const EdgeInsets.all(18),
               radius: 22,
               borderColor: const Color(0xFFA855F7).withValues(alpha: 0.30),
@@ -771,10 +826,14 @@ class SettingsView extends StatelessWidget {
 
             // Instagram & Social Login Cookies Card
             if (!Platform.isAndroid && !Platform.isIOS) ...[
-              _BridgeSecurityCard(controller: controller),
+              _BridgeSecurityCard(
+                key: tourAnchors?.settingsBridgeTokenKey,
+                controller: controller,
+              ),
               const SizedBox(height: 14),
             ],
             GlassCard(
+              key: tourAnchors?.settingsCookiesKey,
               padding: const EdgeInsets.all(18),
               radius: 22,
               child: Column(
@@ -966,6 +1025,7 @@ class SettingsView extends StatelessWidget {
 
             // Save Location Card
             GlassCard(
+              key: tourAnchors?.settingsFolderKey,
               padding: const EdgeInsets.all(18),
               radius: 22,
               child: Column(
@@ -1030,6 +1090,7 @@ class SettingsView extends StatelessWidget {
 
             // Engine & Updates Card
             GlassCard(
+              key: tourAnchors?.settingsEngineYtDlpKey,
               padding: const EdgeInsets.all(18),
               radius: 22,
               child: Column(
@@ -1193,6 +1254,7 @@ class SettingsView extends StatelessWidget {
             ),
           ],
         ),
+        ),
       ),
     );
   }
@@ -1201,7 +1263,7 @@ class SettingsView extends StatelessWidget {
 class _BridgeSecurityCard extends StatefulWidget {
   final AppController controller;
 
-  const _BridgeSecurityCard({required this.controller});
+  const _BridgeSecurityCard({super.key, required this.controller});
 
   @override
   State<_BridgeSecurityCard> createState() => _BridgeSecurityCardState();

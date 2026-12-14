@@ -13,6 +13,7 @@ import '../services/velo_share_server.dart';
 import '../state/app_controller.dart';
 import 'app_theme.dart';
 import 'error_prompt.dart';
+import 'onboarding_tour.dart';
 import 'quick_radar_widget.dart';
 import 'velo_toast.dart';
 
@@ -22,8 +23,9 @@ enum _TransferMethod { qrShare, quickRadar }
 
 class ShareView extends StatefulWidget {
   final AppController controller;
+  final TourAnchors? tourAnchors;
 
-  const ShareView({super.key, required this.controller});
+  const ShareView({super.key, required this.controller, this.tourAnchors});
 
   @override
   State<ShareView> createState() => _ShareViewState();
@@ -808,6 +810,7 @@ class _ShareViewState extends State<ShareView> {
 
             // Mode Switcher Pills (Send | Receive | History)
             Container(
+              key: widget.tourAnchors?.shareModeTabsKey,
               padding: const EdgeInsets.all(5),
               decoration: BoxDecoration(
                 color: AppTheme.surface.withValues(alpha: 0.92),
@@ -847,6 +850,7 @@ class _ShareViewState extends State<ShareView> {
             if (_tab != _ShareTab.history) ...[
               const SizedBox(height: 10),
               GlassCard(
+                key: widget.tourAnchors?.shareMethodCardKey,
                 padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
                 radius: 16,
                 child: Wrap(

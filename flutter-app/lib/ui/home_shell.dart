@@ -37,12 +37,9 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   bool _onboardingAutoChecked = false;
   StreamSubscription<DownloadTask>? _completedSub;
 
-  // Spotlight Tour target anchors (shared cleanly across Desktop & Mobile layouts)
-  final GlobalKey _tourExtractKey = GlobalKey();
-  final GlobalKey _tourNavDownloadsKey = GlobalKey();
-  final GlobalKey _tourNavShareKey = GlobalKey();
-  final GlobalKey _tourNavWatchlistKey = GlobalKey();
-  final GlobalKey _tourNavSettingsKey = GlobalKey();
+  // Spotlight Tour target anchors inside every page
+  final TourAnchors _tourAnchors = TourAnchors();
+  List<TourStepItem> _activeTourSteps = const [];
 
   @override
   void initState() {
@@ -67,21 +64,35 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
     if (!widget.controller.onboardingCompleted) {
       Future<void>.delayed(const Duration(milliseconds: 550), () {
         if (mounted && !widget.controller.onboardingCompleted) {
-          setState(() => _showOnboardingTour = true);
+          _startFullGuide();
         }
       });
     }
   }
 
-  void _replayGuide() {
+  void _startFullGuide() {
+    final steps = VeloSpotlightTour.buildFullSteps(_tourAnchors);
     setState(() {
-      _selectedIndex = 0;
+      _selectedIndex = steps.first.targetTab;
+      _activeTourSteps = steps;
+      _showOnboardingTour = true;
+    });
+  }
+
+  void _startPageGuide(int tabIndex) {
+    final steps = VeloSpotlightTour.buildPageSteps(_tourAnchors, tabIndex);
+    setState(() {
+      _selectedIndex = steps.first.targetTab;
+      _activeTourSteps = steps;
       _showOnboardingTour = true;
     });
   }
 
   void _finishGuide() {
-    setState(() => _showOnboardingTour = false);
+    setState(() {
+      _showOnboardingTour = false;
+      _activeTourSteps = const [];
+    });
     unawaited(widget.controller.markOnboardingCompleted());
   }
 
@@ -229,15 +240,27 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
           DownloaderView(
             controller: widget.controller,
             onNavigateToDownloads: () => _selectTab(1),
-            extractDockKey: _tourExtractKey,
+            extractDockKey: _tourAnchors.extractDockKey,
           ),
-          DownloadsView(controller: widget.controller),
-          ShareView(controller: widget.controller),
+          DownloadsView(
+            controller: widget.controller,
+            tourAnchors: _tourAnchors,
+          ),
+          ShareView(
+            controller: widget.controller,
+            tourAnchors: _tourAnchors,
+          ),
           WatchlistView(
             controller: widget.controller,
             onNavigateToDownloads: () => _selectTab(1),
+            tourAnchors: _tourAnchors,
           ),
-          SettingsView(controller: widget.controller),
+          SettingsView(
+            controller: widget.controller,
+            tourAnchors: _tourAnchors,
+            onReplayPageGuide: () => _startPageGuide(4),
+            onReplayFullGuide: _startFullGuide,
+          ),
           AboutView(controller: widget.controller),
         ];
 
@@ -247,19 +270,13 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
         );
 
         Widget wrapWithTour(Widget scaffold) {
-          if (!_showOnboardingTour) return scaffold;
+          if (!_showOnboardingTour || _activeTourSteps.isEmpty) return scaffold;
           return Stack(
             fit: StackFit.expand,
             children: [
               scaffold,
               VeloSpotlightTour(
-                steps: VeloSpotlightTour.buildDefaultSteps(
-                  extractDockKey: _tourExtractKey,
-                  navDownloadsKey: _tourNavDownloadsKey,
-                  navShareKey: _tourNavShareKey,
-                  navWatchlistKey: _tourNavWatchlistKey,
-                  navSettingsKey: _tourNavSettingsKey,
-                ),
+                steps: _activeTourSteps,
                 onSwitchTab: _selectTab,
                 onFinish: _finishGuide,
               ),
@@ -342,7 +359,6 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                             ),
                             const SizedBox(height: 6),
                             _SidebarNavItem(
-                              key: _tourNavDownloadsKey,
                               icon: Icons.download_rounded,
                               label: AppStrings.t('nav_downloads'),
                               badgeCount: activeCount,
@@ -351,7 +367,6 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                             ),
                             const SizedBox(height: 6),
                             _SidebarNavItem(
-                              key: _tourNavShareKey,
                               icon: Icons.swap_horiz_rounded,
                               label: AppStrings.t('nav_share'),
                               badgeCount: shareBadgeCount,
@@ -360,7 +375,6 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                             ),
                             const SizedBox(height: 6),
                             _SidebarNavItem(
-                              key: _tourNavWatchlistKey,
                               icon: Icons.subscriptions_rounded,
                               label: AppStrings.t('nav_watchlist'),
                               badgeCount: watchlistNewCount,
@@ -369,7 +383,6 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                             ),
                             const SizedBox(height: 6),
                             _SidebarNavItem(
-                              key: _tourNavSettingsKey,
                               icon: Icons.tune_rounded,
                               label: AppStrings.t('nav_settings'),
                               selected: _selectedIndex == 4,
@@ -419,23 +432,60 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                                   ),
                                 ),
                                 const SizedBox(width: 6),
-                                Tooltip(
-                                  message: 'Interactive App Guide',
-                                  child: InkWell(
-                                    onTap: _replayGuide,
-                                    borderRadius: BorderRadius.circular(14),
-                                    child: Container(
-                                      padding: const EdgeInsets.all(10),
-                                      decoration: BoxDecoration(
-                                        color: AppTheme.surfaceLight.withValues(alpha: 0.7),
-                                        borderRadius: BorderRadius.circular(14),
-                                        border: Border.all(color: AppTheme.subtleBorder),
+                                PopupMenuButton<String>(
+                                  tooltip: 'Interactive App Guide',
+                                  onSelected: (choice) {
+                                    if (choice == 'page') {
+                                      _startPageGuide(_selectedIndex);
+                                    } else if (choice == 'settings') {
+                                      _startPageGuide(4);
+                                    } else {
+                                      _startFullGuide();
+                                    }
+                                  },
+                                  itemBuilder: (_) => const [
+                                    PopupMenuItem(
+                                      value: 'page',
+                                      child: Row(
+                                        children: [
+                                          Icon(Icons.center_focus_strong_rounded, size: 17),
+                                          SizedBox(width: 9),
+                                          Text('Guide for This Page'),
+                                        ],
                                       ),
-                                      child: Icon(
-                                        Icons.help_outline_rounded,
-                                        size: 17,
-                                        color: AppTheme.cyan,
+                                    ),
+                                    PopupMenuItem(
+                                      value: 'settings',
+                                      child: Row(
+                                        children: [
+                                          Icon(Icons.tune_rounded, size: 17),
+                                          SizedBox(width: 9),
+                                          Text('Settings Guide (yt-dlp & Token)'),
+                                        ],
                                       ),
+                                    ),
+                                    PopupMenuItem(
+                                      value: 'full',
+                                      child: Row(
+                                        children: [
+                                          Icon(Icons.auto_awesome_rounded, size: 17),
+                                          SizedBox(width: 9),
+                                          Text('Full App Walkthrough'),
+                                        ],
+                                      ),
+                                    ),
+                                  ],
+                                  child: Container(
+                                    padding: const EdgeInsets.all(10),
+                                    decoration: BoxDecoration(
+                                      color: AppTheme.surfaceLight.withValues(alpha: 0.7),
+                                      borderRadius: BorderRadius.circular(14),
+                                      border: Border.all(color: AppTheme.subtleBorder),
+                                    ),
+                                    child: Icon(
+                                      Icons.help_outline_rounded,
+                                      size: 17,
+                                      color: AppTheme.cyan,
                                     ),
                                   ),
                                 ),
@@ -522,7 +572,6 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                         ),
                         Expanded(
                           child: _FloatingNavPill(
-                            key: _tourNavDownloadsKey,
                             icon: Icons.download_rounded,
                             label: AppStrings.t('nav_downloads'),
                             badgeCount: activeCount,
@@ -532,7 +581,6 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                         ),
                         Expanded(
                           child: _FloatingNavPill(
-                            key: _tourNavShareKey,
                             icon: Icons.swap_horiz_rounded,
                             label: AppStrings.t('nav_share_short'),
                             badgeCount: shareBadgeCount,
@@ -542,7 +590,6 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                         ),
                         Expanded(
                           child: _FloatingNavPill(
-                            key: _tourNavWatchlistKey,
                             icon: Icons.subscriptions_rounded,
                             label: AppStrings.t('nav_watchlist'),
                             badgeCount: watchlistNewCount,
@@ -552,7 +599,6 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                         ),
                         Expanded(
                           child: _FloatingNavPill(
-                            key: _tourNavSettingsKey,
                             icon: Icons.tune_rounded,
                             label: AppStrings.t('nav_settings'),
                             selected: _selectedIndex == 4,
@@ -589,7 +635,6 @@ class _SidebarNavItem extends StatelessWidget {
   final VoidCallback onTap;
 
   const _SidebarNavItem({
-    super.key,
     required this.icon,
     required this.label,
     this.badgeCount = 0,
@@ -654,7 +699,6 @@ class _FloatingNavPill extends StatelessWidget {
   final VoidCallback onTap;
 
   const _FloatingNavPill({
-    super.key,
     required this.icon,
     required this.label,
     this.badgeCount = 0,

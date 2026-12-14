@@ -10,6 +10,7 @@ import '../services/format_parser.dart';
 import '../state/app_controller.dart';
 import 'app_theme.dart';
 import 'error_prompt.dart';
+import 'onboarding_tour.dart';
 import 'qr_link_dialog.dart';
 import 'vault_pin_dialog.dart';
 
@@ -17,8 +18,9 @@ enum _DownloadFilter { all, downloading, paused, completed, cancelled, failed }
 
 class DownloadsView extends StatefulWidget {
   final AppController controller;
+  final TourAnchors? tourAnchors;
 
-  const DownloadsView({super.key, required this.controller});
+  const DownloadsView({super.key, required this.controller, this.tourAnchors});
 
   @override
   State<DownloadsView> createState() => _DownloadsViewState();
@@ -188,6 +190,7 @@ class _DownloadsViewState extends State<DownloadsView> {
                     ],
                   ),
                   Wrap(
+                    key: widget.tourAnchors?.downloadsHeaderActionsKey,
                     spacing: 8,
                     runSpacing: 8,
                     children: [
@@ -331,6 +334,7 @@ class _DownloadsViewState extends State<DownloadsView> {
                 child: SingleChildScrollView(
                   scrollDirection: Axis.horizontal,
                   child: Container(
+                    key: widget.tourAnchors?.downloadsFiltersKey,
                     padding: const EdgeInsets.all(5),
                     decoration: BoxDecoration(
                       color: AppTheme.surface.withValues(alpha: 0.85),

@@ -5,15 +5,18 @@ import '../models/media_info.dart';
 import '../models/watchlist_item.dart';
 import '../state/app_controller.dart';
 import 'app_theme.dart';
+import 'onboarding_tour.dart';
 
 class WatchlistView extends StatefulWidget {
   final AppController controller;
   final VoidCallback onNavigateToDownloads;
+  final TourAnchors? tourAnchors;
 
   const WatchlistView({
     super.key,
     required this.controller,
     required this.onNavigateToDownloads,
+    this.tourAnchors,
   });
 
   @override
@@ -287,6 +290,7 @@ class _WatchlistViewState extends State<WatchlistView> {
 
             // Follow Input Card
             GlassCard(
+              key: widget.tourAnchors?.watchlistFollowCardKey,
               padding: const EdgeInsets.all(16),
               radius: 22,
               child: Column(

@@ -813,17 +813,20 @@ Network Destination        Netmask          Gateway       Interface  Metric
     expect(AppTheme.textPrimary, isNot(equals(darkText)));
     AppTheme.setBrightness(Brightness.dark);
 
+    final anchors = TourAnchors();
     for (final lang in AppLanguage.values) {
       AppStrings.setLanguage(lang);
-      final steps = VeloSpotlightTour.buildDefaultSteps(
-        extractDockKey: GlobalKey(),
-        navDownloadsKey: GlobalKey(),
-        navShareKey: GlobalKey(),
-        navWatchlistKey: GlobalKey(),
-        navSettingsKey: GlobalKey(),
-      );
-      expect(steps.length, 5);
-      expect(steps.first.title.isNotEmpty, isTrue);
+      final desktopSteps = VeloSpotlightTour.buildFullSteps(anchors, isDesktopOverride: true);
+      final mobileSteps = VeloSpotlightTour.buildFullSteps(anchors, isDesktopOverride: false);
+      final settingsDesktopSteps = VeloSpotlightTour.buildPageSteps(anchors, 4, isDesktopOverride: true);
+      final settingsMobileSteps = VeloSpotlightTour.buildPageSteps(anchors, 4, isDesktopOverride: false);
+      expect(desktopSteps.length, 13);
+      expect(mobileSteps.length, 12);
+      expect(settingsDesktopSteps.length, 7);
+      expect(settingsMobileSteps.length, 6);
+      expect(settingsDesktopSteps.any((s) => s.targetKey == anchors.settingsBridgeTokenKey), isTrue);
+      expect(settingsDesktopSteps.any((s) => s.targetKey == anchors.settingsEngineYtDlpKey), isTrue);
+      expect(desktopSteps.first.title.isNotEmpty, isTrue);
     }
     AppStrings.setLanguage(AppLanguage.en);
   });
