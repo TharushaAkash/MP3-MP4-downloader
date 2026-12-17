@@ -236,6 +236,28 @@ function extractJsonObject(raw) {
   return null;
 }
 
+/**
+ * Salvages complete cue objects if a very long audio transcription was truncated
+ * before the final closing `]}` of the JSON response.
+ */
+function extractCuesFromPartialJson(raw) {
+  if (!raw || typeof raw !== 'string') return { detectedLang: 'auto', cues: [] };
+  const langMatch = raw.match(/"detected_language"\s*:\s*"([^"]+)"/i);
+  const detectedLang = langMatch ? langMatch[1] : 'auto';
+  const cues = [];
+  const cueRx = /\{\s*"start"\s*:\s*([0-9.]+|"[^"]+")\s*,\s*"end"\s*:\s*([0-9.]+|"[^"]+")\s*,\s*"text"\s*:\s*"((?:\\.|[^"\\])*)"\s*\}/g;
+  let m;
+  while ((m = cueRx.exec(raw)) !== null) {
+    try {
+      const start = JSON.parse(m[1]);
+      const end = JSON.parse(m[2]);
+      const text = JSON.parse(`"${m[3]}"`);
+      cues.push({ start, end, text });
+    } catch (_) {}
+  }
+  return { detectedLang, cues };
+}
+
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
@@ -326,29 +348,39 @@ async function transcribeWithGeminiAudio(file, sourceLang, apiKey) {
             ],
             generationConfig: {
               temperature: 0.05,
+              maxOutputTokens: 65536,
               responseMimeType: 'application/json',
             },
           }),
         },
-        { maxAttempts: 1, timeoutMs: 18000, fastFailover: true }
+        { maxAttempts: 1, timeoutMs: 55000, fastFailover: true }
       );
 
       if (!res.ok) {
-        lastErr = `${model}:${res.status}`;
+        const errBody = await res.text().catch(() => '');
+        lastErr = `${model}:${res.status}:${errBody.slice(0, 120)}`;
         continue;
       }
 
       const data = await res.json();
       const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
       const parsed = extractJsonObject(rawText);
-      const rawCues = Array.isArray(parsed?.cues) ? parsed.cues : [];
+      let rawCues = Array.isArray(parsed?.cues) ? parsed.cues : [];
+      let detectedRaw = parsed?.detected_language || sourceLang || 'auto';
+      if (rawCues.length === 0 && rawText) {
+        const salvaged = extractCuesFromPartialJson(rawText);
+        if (salvaged.cues.length > 0) {
+          rawCues = salvaged.cues;
+          if (salvaged.detectedLang !== 'auto') detectedRaw = salvaged.detectedLang;
+        }
+      }
       const cues = finalizeTranscribedCues(rawCues);
       if (cues.length > 0) {
         return {
           ok: true,
           engine: 'gemini',
           model,
-          detectedLang: normalizeLangCode(parsed?.detected_language || sourceLang || 'auto'),
+          detectedLang: normalizeLangCode(detectedRaw),
           cues,
         };
       }
@@ -425,35 +457,60 @@ function buildTimedCuesFromWhisper(whisperJson) {
 }
 
 async function transcribeWithGroqWhisper(file, sourceLang, apiKey) {
-  const groqForm = new FormData();
-  groqForm.append('file', file, file.name || 'audio.mp3');
-  groqForm.append('model', 'whisper-large-v3');
-  groqForm.append('response_format', 'verbose_json');
-  groqForm.append('timestamp_granularities[]', 'word');
-  groqForm.append('temperature', '0');
+  let lastErr = '';
+  for (const whisperModel of ['whisper-large-v3', 'whisper-large-v3-turbo']) {
+    const groqForm = new FormData();
+    groqForm.append('file', file, file.name || 'audio.mp3');
+    groqForm.append('model', whisperModel);
+    groqForm.append('response_format', 'verbose_json');
+    groqForm.append('timestamp_granularities[]', 'word');
+    groqForm.append('temperature', '0');
 
-  const res = await fetchWithRetry(
-    'https://api.groq.com/openai/v1/audio/transcriptions',
-    {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${apiKey}` },
-      body: groqForm,
-    },
-    { maxAttempts: 2, timeoutMs: 25000, fastFailover: false }
-  );
-  const text = await res.text();
-  if (!res.ok) throw new Error(`Groq Whisper HTTP ${res.status}: ${text}`);
-  const data = JSON.parse(text);
-  const detectedLang = normalizeLangCode(data?.language || sourceLang || 'auto');
-  const cues = buildTimedCuesFromWhisper(data);
-  if (cues.length === 0) {
-    throw new Error('Groq Whisper detected no speech in this audio file.');
+    const res = await fetchWithRetry(
+      'https://api.groq.com/openai/v1/audio/transcriptions',
+      {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${apiKey}` },
+        body: groqForm,
+      },
+      { maxAttempts: 1, timeoutMs: 30000, fastFailover: true }
+    );
+    const text = await res.text();
+    if (!res.ok) {
+      lastErr = `Groq ${whisperModel} HTTP ${res.status}: ${text.slice(0, 220)}`;
+      continue;
+    }
+    const data = JSON.parse(text);
+    const detectedLang = normalizeLangCode(data?.language || sourceLang || 'auto');
+    const cues = buildTimedCuesFromWhisper(data);
+    if (cues.length > 0) {
+      return {
+        ok: true,
+        engine: 'groq',
+        model: whisperModel,
+        detectedLang,
+        cues,
+      };
+    }
+    lastErr = `Groq ${whisperModel}: no speech detected`;
   }
+  throw new Error(lastErr || 'Groq Whisper transcription failed.');
+}
+
+async function transcribeWithCloudflareAi(file, sourceLang, aiBinding) {
+  if (!aiBinding) return null;
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  const base64Audio = bytesToBase64(bytes);
+  const result = await aiBinding.run('@cf/openai/whisper-large-v3-turbo', {
+    audio: base64Audio,
+  });
+  const cues = buildTimedCuesFromWhisper(result);
+  if (cues.length === 0) return null;
   return {
     ok: true,
-    engine: 'groq',
-    model: 'whisper-large-v3',
-    detectedLang,
+    engine: 'cloudflare_ai',
+    model: 'whisper-large-v3-turbo',
+    detectedLang: normalizeLangCode(result?.transcription_info?.language || result?.language || sourceLang || 'auto'),
     cues,
   };
 }
@@ -938,30 +995,46 @@ export default {
         }
 
         let transcribed = null;
-        // For explicitly English audio, Groq Whisper Large v3 gives ultra-fast (~1-2s)
-        // word-level timestamps; for Sinhala/Tamil/auto, try Gemini Flash native audio first.
+        const errors = [];
+        // For explicitly English audio, Groq Whisper gives ultra-fast (~1-2s) word-level
+        // timestamps; for Sinhala/Tamil/auto, try Gemini Flash native audio first!
         const preferGroqFirst = sourceLang === 'en' && !!env.GROQ_API_KEY;
         if (preferGroqFirst) {
           try {
             transcribed = await transcribeWithGroqWhisper(file, sourceLang, env.GROQ_API_KEY);
-          } catch (_) {}
+          } catch (e) {
+            errors.push(e?.message || 'groq_err');
+          }
           if (!transcribed && env.GEMINI_API_KEY && file.size <= 14 * 1024 * 1024) {
             const gem = await transcribeWithGeminiAudio(file, sourceLang, env.GEMINI_API_KEY);
             if (gem.ok) transcribed = gem;
+            else errors.push(`gemini:${gem.error}`);
           }
         } else {
           if (env.GEMINI_API_KEY && file.size <= 14 * 1024 * 1024) {
             const gem = await transcribeWithGeminiAudio(file, sourceLang, env.GEMINI_API_KEY);
             if (gem.ok) transcribed = gem;
+            else errors.push(`gemini:${gem.error}`);
           }
           if (!transcribed && env.GROQ_API_KEY) {
-            transcribed = await transcribeWithGroqWhisper(file, sourceLang, env.GROQ_API_KEY);
+            try {
+              transcribed = await transcribeWithGroqWhisper(file, sourceLang, env.GROQ_API_KEY);
+            } catch (e) {
+              errors.push(e?.message || 'groq_err');
+            }
+          }
+        }
+        if (!transcribed && env.AI && file.size <= 10 * 1024 * 1024) {
+          try {
+            transcribed = await transcribeWithCloudflareAi(file, sourceLang, env.AI);
+          } catch (e) {
+            errors.push(`cf_ai:${e?.message || 'err'}`);
           }
         }
         if (!transcribed) {
           return Response.json(
-            { error: 'No AI transcription engine succeeded. Check Worker API keys.' },
-            { status: 500, headers: corsHeaders }
+            { error: `All AI transcription engines failed: ${errors.join(' | ')}` },
+            { status: 502, headers: corsHeaders }
           );
         }
 
