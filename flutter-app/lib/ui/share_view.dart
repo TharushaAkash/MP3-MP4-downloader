@@ -14,6 +14,7 @@ import '../state/app_controller.dart';
 import 'app_theme.dart';
 import 'error_prompt.dart';
 import 'onboarding_tour.dart';
+import 'pro_upgrade_dialog.dart';
 import 'quick_radar_widget.dart';
 import 'velo_toast.dart';
 
@@ -278,6 +279,15 @@ class _ShareViewState extends State<ShareView> {
       return;
     }
 
+    if (!sendClip && !c.canShareFilesToday(files.length)) {
+      await showProUpgradeDialog(
+        context,
+        controller: c,
+        lockedFeatureName: 'Unlimited VeloShare (Free limit: 3 files/day)',
+      );
+      return;
+    }
+
     final pin = QuickRadarLanService.generatePin();
     setState(() {
       _radarSending = true;
@@ -304,6 +314,7 @@ class _ShareViewState extends State<ShareView> {
                 text: text,
               );
         await c.recordVeloShareItem(item);
+        await c.recordDailySharesUsed(files.length);
         if (!mounted) return;
         VeloToast.success(
           context,
@@ -331,6 +342,7 @@ class _ShareViewState extends State<ShareView> {
               );
         for (final item in items) {
           await c.recordVeloShareItem(item);
+        await c.recordDailySharesUsed(files.length);
         }
         c.setPendingResumableShare(null);
         if (!mounted) return;
@@ -459,6 +471,15 @@ class _ShareViewState extends State<ShareView> {
   }
 
   Future<void> _startSenderSession({required bool filesOnly}) async {
+    final c = widget.controller;
+    if (filesOnly && !c.canShareFilesToday(c.stagedShareFiles.length)) {
+      await showProUpgradeDialog(
+        context,
+        controller: c,
+        lockedFeatureName: 'Unlimited VeloShare (Free limit: 3 files/day)',
+      );
+      return;
+    }
     setState(() {
       _senderStarting = true;
       _errorBanner = null;
@@ -468,6 +489,9 @@ class _ShareViewState extends State<ShareView> {
         filePaths: filesOnly ? widget.controller.stagedShareFiles : const [],
         clipboardText: filesOnly ? null : _clipboardController.text,
       );
+      if (filesOnly && c.stagedShareFiles.isNotEmpty) {
+        await c.recordDailySharesUsed(c.stagedShareFiles.length);
+      }
       if (Platform.isWindows) {
         _firewallAllowed = await LanBeamServer.hasWindowsFirewallRule();
       }
@@ -788,9 +812,41 @@ class _ShareViewState extends State<ShareView> {
                       ],
                     ),
                     const SizedBox(height: 3),
-                    Text(
-                      AppStrings.t('share_subtitle'),
-                      style: TextStyle(fontSize: 13, color: AppTheme.textSecondary),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 6,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        Text(
+                          AppStrings.t('share_subtitle'),
+                          style: TextStyle(fontSize: 13, color: AppTheme.textSecondary),
+                        ),
+                        if (!c.isProActive)
+                          InkWell(
+                            onTap: () => showProUpgradeDialog(
+                              context,
+                              controller: c,
+                              lockedFeatureName: 'Unlimited VeloShare',
+                            ),
+                            borderRadius: BorderRadius.circular(99),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
+                              decoration: BoxDecoration(
+                                color: AppTheme.amber.withValues(alpha: 0.14),
+                                borderRadius: BorderRadius.circular(99),
+                                border: Border.all(color: AppTheme.amber.withValues(alpha: 0.42)),
+                              ),
+                              child: Text(
+                                'Free: ${c.freeSharesRemainingToday}/3 files left today',
+                                style: TextStyle(
+                                  fontSize: 10.5,
+                                  fontWeight: FontWeight.w800,
+                                  color: AppTheme.amber,
+                                ),
+                              ),
+                            ),
+                          ),
+                      ],
                     ),
                   ],
                 ),

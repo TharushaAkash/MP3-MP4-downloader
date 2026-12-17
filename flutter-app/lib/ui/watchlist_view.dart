@@ -6,6 +6,7 @@ import '../models/watchlist_item.dart';
 import '../state/app_controller.dart';
 import 'app_theme.dart';
 import 'onboarding_tour.dart';
+import 'pro_upgrade_dialog.dart';
 
 class WatchlistView extends StatefulWidget {
   final AppController controller;
@@ -128,6 +129,14 @@ class _WatchlistViewState extends State<WatchlistView> {
   }
 
   Future<void> _handleFollow() async {
+    if (!widget.controller.isProActive) {
+      await showProUpgradeDialog(
+        context,
+        controller: widget.controller,
+        lockedFeatureName: 'Creator & Playlist Watchlist',
+      );
+      return;
+    }
     final url = _urlController.text.trim();
     if (url.isEmpty) return;
     try {
@@ -153,6 +162,14 @@ class _WatchlistViewState extends State<WatchlistView> {
   }
 
   Future<void> _handleCheckAll() async {
+    if (!widget.controller.isProActive) {
+      await showProUpgradeDialog(
+        context,
+        controller: widget.controller,
+        lockedFeatureName: 'Creator & Playlist Watchlist',
+      );
+      return;
+    }
     final found = await widget.controller.checkAllWatchlistUpdates();
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(

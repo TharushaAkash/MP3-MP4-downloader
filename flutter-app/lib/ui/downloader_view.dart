@@ -8,11 +8,13 @@ import 'package:url_launcher/url_launcher.dart';
 import '../l10n/app_strings.dart';
 import '../models/media_info.dart';
 import '../services/format_parser.dart';
+import '../services/license_service.dart';
 import '../services/subtitle_ai_service.dart';
 import '../services/velo_share_server.dart';
 import '../state/app_controller.dart';
 import 'app_theme.dart';
 import 'error_prompt.dart';
+import 'pro_upgrade_dialog.dart';
 import 'qr_link_dialog.dart';
 import 'sniffer_dialog.dart';
 import 'vault_pin_dialog.dart';
@@ -371,7 +373,18 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
     }
   }
 
+  Future<bool> _ensurePro(String featureName) async {
+    if (widget.controller.isProActive) return true;
+    return showProUpgradeDialog(
+      context,
+      controller: widget.controller,
+      lockedFeatureName: featureName,
+    );
+  }
+
   Future<void> _togglePrivateVault(bool enable) async {
+    if (enable && !await _ensurePro('Private Vault')) return;
+    if (!mounted) return;
     if (enable && !widget.controller.hasVaultPin) {
       final created = await showVaultPinDialog(
         context,
@@ -397,6 +410,8 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
   }
 
   Future<void> _openSchedulePicker() async {
+    if (!await _ensurePro('Download Scheduler')) return;
+    if (!mounted) return;
     final now = DateTime.now();
     // Next off-peak 12:05 AM (tonight / tomorrow early morning)
     var offPeak = DateTime(now.year, now.month, now.day, 0, 5);
@@ -522,6 +537,11 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
 
   Future<void> _startPlaylistBatchDownload() async {
     final preset = _playlistPresets[_selectedPlaylistPresetIndex];
+    final selectedCount = widget.controller.selectedPlaylistIds.length;
+    if ((selectedCount > 1 || LicenseService.isFormatPro(preset)) &&
+        !await _ensurePro('Batch Playlist & Full HD Downloads')) {
+      return;
+    }
     final count = await widget.controller.startPlaylistDownloads(
       preset,
       overrideOutputDir: _customVideoSaveDir,
@@ -677,6 +697,12 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
   }
 
   Future<void> _startDownload(MediaInfo media, MediaFormat format) async {
+    if (LicenseService.isFormatPro(format) &&
+        !await _ensurePro(format.type == 'Video'
+            ? '${format.quality} Full HD / 4K Video Download'
+            : '320 kbps Studio MP3 Audio')) {
+      return;
+    }
     final isVideo = format.type == 'Video';
     final hasOriginalSubs = media.subtitles.isNotEmpty;
     final useNativeSubs = isVideo && _downloadSubtitles && hasOriginalSubs && !_requestAiSubtitles;
@@ -2595,13 +2621,17 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
               Switch(
                 value: _enableTrim,
                 onChanged: canSlide
-                    ? (val) => setState(() {
+                    ? (val) async {
+                        if (val && !await _ensurePro('Video Trim / Clip Range')) return;
+                        if (!mounted) return;
+                        setState(() {
                           _enableTrim = val;
                           if (val && (_trimEndSec <= _trimStartSec || _trimEndSec > totalSec)) {
                             _trimStartSec = 0;
                             _trimEndSec = totalSec;
                           }
-                        })
+                        });
+                      }
                     : null,
               ),
             ],
@@ -2769,10 +2799,14 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
                     ),
                     selected: usingAi,
                     selectedColor: AppTheme.amber,
-                    onSelected: (_) => setState(() {
-                      _downloadSubtitles = false;
-                      _requestAiSubtitles = true;
-                    }),
+                    onSelected: (_) async {
+                      if (!await _ensurePro('AI Subtitles & Auto-Translation')) return;
+                      if (!mounted) return;
+                      setState(() {
+                        _downloadSubtitles = false;
+                        _requestAiSubtitles = true;
+                      });
+                    },
                   ),
                 ],
               ),
@@ -2893,6 +2927,7 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
     required String langLabel,
     required bool useAi,
   }) async {
+    if (useAi && !await _ensurePro('AI Subtitles & Auto-Translation')) return;
     widget.controller.startSubtitleOnlyDownload(
       media,
       langCode: langCode,
@@ -3424,17 +3459,26 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
                             ),
                           ),
                           const SizedBox(height: 8),
-                          FilledButton.icon(
-                            onPressed: () => _startDownload(media, f),
-                            style: FilledButton.styleFrom(
-                              backgroundColor: Colors.white,
-                              foregroundColor: const Color(0xFF050814),
-                              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(11)),
-                            ),
-                            icon: const Icon(Icons.download_rounded, size: 17),
-                            label: const Text('Download', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 12.5)),
-                          ),
+                          Builder(builder: (_) {
+                            final proLocked = !widget.controller.isProActive && LicenseService.isFormatPro(f);
+                            return FilledButton.icon(
+                              onPressed: () => _startDownload(media, f),
+                              style: FilledButton.styleFrom(
+                                backgroundColor: proLocked ? AppTheme.amber : Colors.white,
+                                foregroundColor: const Color(0xFF050814),
+                                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(11)),
+                              ),
+                              icon: Icon(
+                                proLocked ? Icons.lock_rounded : Icons.download_rounded,
+                                size: 17,
+                              ),
+                              label: Text(
+                                proLocked ? 'PRO' : 'Download',
+                                style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 12.5),
+                              ),
+                            );
+                          }),
                         ],
                       ),
                     ],

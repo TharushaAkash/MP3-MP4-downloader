@@ -12,6 +12,7 @@ import '../state/app_controller.dart';
 import 'app_theme.dart';
 import 'error_prompt.dart';
 import 'onboarding_tour.dart';
+import 'pro_upgrade_dialog.dart';
 import 'qr_link_dialog.dart';
 import 'vault_pin_dialog.dart';
 
@@ -33,6 +34,14 @@ class _DownloadsViewState extends State<DownloadsView> {
 
   Future<void> _openVault() async {
     final c = widget.controller;
+    if (!c.isProActive) {
+      await showProUpgradeDialog(
+        context,
+        controller: c,
+        lockedFeatureName: 'Private Vault',
+      );
+      return;
+    }
     if (c.vaultUnlocked) {
       setState(() {
         _viewingVault = true;
@@ -1043,7 +1052,19 @@ class _DownloadTaskCard extends StatelessWidget {
                             ? 'AI Subs ✓'
                             : 'AI Subs',
                         accent: AppTheme.amber,
-                        onTap: () => _showAiSubtitleDialog(context, task, controller),
+                        onTap: () async {
+                          if (!controller.isProActive) {
+                            await showProUpgradeDialog(
+                              context,
+                              controller: controller,
+                              lockedFeatureName: 'AI Subtitles & Translation',
+                            );
+                            return;
+                          }
+                          if (context.mounted) {
+                            await _showAiSubtitleDialog(context, task, controller);
+                          }
+                        },
                       ),
                       const SizedBox(width: 7),
                     ],

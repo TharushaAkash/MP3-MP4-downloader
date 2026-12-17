@@ -5,10 +5,12 @@ import 'package:flutter/services.dart';
 import '../l10n/app_strings.dart';
 import '../services/desktop_bridge.dart';
 import '../services/format_parser.dart';
+import '../services/license_service.dart';
 import '../services/subtitle_ai_service.dart';
 import '../state/app_controller.dart';
 import 'app_theme.dart';
 import 'onboarding_tour.dart';
+import 'pro_upgrade_dialog.dart';
 import 'vault_pin_dialog.dart';
 import 'velo_toast.dart';
 
@@ -135,6 +137,76 @@ class SettingsView extends StatelessWidget {
                 ],
               ),
               const SizedBox(height: 18),
+
+            // VeloGrab Pro Plan & License Activation Card
+            GlassCard(
+              padding: const EdgeInsets.all(18),
+              radius: 22,
+              borderColor: (controller.hasPaidPro
+                      ? AppTheme.emerald
+                      : (controller.isTrialActive ? AppTheme.cyan : AppTheme.amber))
+                  .withValues(alpha: 0.42),
+              child: Row(
+                children: [
+                  Container(
+                    width: 44,
+                    height: 44,
+                    decoration: BoxDecoration(
+                      gradient: controller.hasPaidPro
+                          ? LinearGradient(colors: [AppTheme.emerald, AppTheme.cyan])
+                          : const LinearGradient(colors: [Color(0xFFF59E0B), Color(0xFFEA580C)]),
+                      borderRadius: BorderRadius.circular(13),
+                    ),
+                    child: Icon(
+                      controller.hasPaidPro ? Icons.verified_rounded : Icons.workspace_premium_rounded,
+                      color: Colors.white,
+                      size: 24,
+                    ),
+                  ),
+                  const SizedBox(width: 13),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          controller.hasPaidPro
+                              ? (controller.activeLicense?.planLabel ?? 'VeloGrab Pro Active')
+                              : (controller.isTrialActive
+                                  ? '24-Hour Pro Trial (${controller.trialRemainingText})'
+                                  : 'Free Plan • Upgrade to VeloGrab Pro'),
+                          style: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w900),
+                        ),
+                        const SizedBox(height: 3),
+                        Text(
+                          controller.hasPaidPro
+                              ? 'All Pro features unlocked • Device: ${controller.deviceCode}'
+                              : 'Device Code: ${controller.deviceCode} • Unlock 1080p–8K, Unlimited Share, AI Subs & Trim',
+                          style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondary),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  FilledButton.icon(
+                    style: FilledButton.styleFrom(
+                      backgroundColor: controller.hasPaidPro ? AppTheme.emerald : AppTheme.amber,
+                      foregroundColor: Colors.black,
+                      padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 10),
+                    ),
+                    onPressed: () => showProUpgradeDialog(context, controller: controller),
+                    icon: Icon(
+                      controller.hasPaidPro ? Icons.check_circle_rounded : Icons.vpn_key_rounded,
+                      size: 16,
+                    ),
+                    label: Text(
+                      controller.hasPaidPro ? 'Manage' : 'Activate Pro',
+                      style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 12.5),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 14),
 
             // Appearance (Dark / Light / System) + Language (EN / SI / TA) Card
             GlassCard(
@@ -448,8 +520,19 @@ class SettingsView extends StatelessWidget {
                     runSpacing: 8,
                     children: [1, 2, 3, 4].map((count) {
                       final selected = controller.maxConcurrentDownloads == count;
+                      final proLocked = !controller.isProActive && count > LicenseService.freeMaxConcurrentDownloads;
                       return InkWell(
-                        onTap: () => controller.setMaxConcurrentDownloads(count),
+                        onTap: () async {
+                          if (proLocked) {
+                            await showProUpgradeDialog(
+                              context,
+                              controller: controller,
+                              lockedFeatureName: '$count Simultaneous Downloads',
+                            );
+                            return;
+                          }
+                          await controller.setMaxConcurrentDownloads(count);
+                        },
                         borderRadius: BorderRadius.circular(11),
                         child: AnimatedContainer(
                           duration: const Duration(milliseconds: 160),
@@ -464,13 +547,22 @@ class SettingsView extends StatelessWidget {
                                   : Colors.white.withValues(alpha: 0.10),
                             ),
                           ),
-                          child: Text(
-                            '$count ${count == 1 ? 'file' : 'files'}',
-                            style: TextStyle(
-                              fontSize: 12.5,
-                              fontWeight: selected ? FontWeight.w800 : FontWeight.w600,
-                              color: selected ? Colors.white : AppTheme.textSecondary,
-                            ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              if (proLocked) ...[
+                                Icon(Icons.lock_rounded, size: 12, color: AppTheme.amber),
+                                const SizedBox(width: 4),
+                              ],
+                              Text(
+                                '$count ${count == 1 ? 'file' : 'files'}',
+                                style: TextStyle(
+                                  fontSize: 12.5,
+                                  fontWeight: selected ? FontWeight.w800 : FontWeight.w600,
+                                  color: selected ? Colors.white : AppTheme.textSecondary,
+                                ),
+                              ),
+                            ],
                           ),
                         ),
                       );

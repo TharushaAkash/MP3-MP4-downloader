@@ -12,6 +12,7 @@ import 'app_theme.dart';
 import 'downloader_view.dart';
 import 'downloads_view.dart';
 import 'onboarding_tour.dart';
+import 'pro_upgrade_dialog.dart';
 import 'quick_radar_widget.dart';
 import 'settings_view.dart';
 import 'share_view.dart';
@@ -350,7 +351,61 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                                 ),
                               ],
                             ),
-                            const SizedBox(height: 28),
+                            const SizedBox(height: 12),
+                            InkWell(
+                              onTap: () => showProUpgradeDialog(context, controller: widget.controller),
+                              borderRadius: BorderRadius.circular(12),
+                              child: Container(
+                                width: double.infinity,
+                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                                decoration: BoxDecoration(
+                                  color: (widget.controller.hasPaidPro
+                                          ? AppTheme.emerald
+                                          : (widget.controller.isTrialActive ? AppTheme.cyan : AppTheme.amber))
+                                      .withValues(alpha: 0.14),
+                                  borderRadius: BorderRadius.circular(12),
+                                  border: Border.all(
+                                    color: (widget.controller.hasPaidPro
+                                            ? AppTheme.emerald
+                                            : (widget.controller.isTrialActive ? AppTheme.cyan : AppTheme.amber))
+                                        .withValues(alpha: 0.42),
+                                  ),
+                                ),
+                                child: Row(
+                                  children: [
+                                    Icon(
+                                      widget.controller.hasPaidPro
+                                          ? Icons.verified_rounded
+                                          : Icons.workspace_premium_rounded,
+                                      size: 15,
+                                      color: widget.controller.hasPaidPro
+                                          ? AppTheme.emerald
+                                          : (widget.controller.isTrialActive ? AppTheme.cyan : AppTheme.amber),
+                                    ),
+                                    const SizedBox(width: 7),
+                                    Expanded(
+                                      child: Text(
+                                        widget.controller.hasPaidPro
+                                            ? 'PRO Active'
+                                            : (widget.controller.isTrialActive
+                                                ? 'Trial • ${widget.controller.trialRemainingText}'
+                                                : 'Upgrade to PRO'),
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          fontSize: 11.5,
+                                          fontWeight: FontWeight.w800,
+                                          color: widget.controller.hasPaidPro
+                                              ? AppTheme.emerald
+                                              : (widget.controller.isTrialActive ? AppTheme.cyan : AppTheme.amber),
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                            const SizedBox(height: 16),
                             _SidebarNavItem(
                               icon: Icons.auto_awesome_rounded,
                               label: AppStrings.t('nav_extract'),

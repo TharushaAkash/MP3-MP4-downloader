@@ -14,6 +14,7 @@ import '../services/desktop_bridge.dart';
 import '../services/desktop_tray.dart';
 import '../services/format_parser.dart';
 import '../services/lan_beam_server.dart';
+import '../services/license_service.dart';
 import '../services/media_engine.dart';
 import '../services/quick_radar_service.dart';
 import '../services/sha256_hasher.dart';
@@ -72,6 +73,11 @@ class AppController extends ChangeNotifier {
   static const _groqApiKeyPref = 'ai_subtitle_groq_key_v1';
   static const _subtitleWorkerUrlPref = 'ai_subtitle_worker_url_v1';
   static const _aiSubtitleLangPref = 'ai_subtitle_default_lang_v1';
+  static const _deviceCodeKey = 'velograb_device_code_v1';
+  static const _trialStartEpochKey = 'velograb_trial_start_epoch_v1';
+  static const _proLicenseKeyPref = 'velograb_pro_license_key_v1';
+  static const _dailyShareDateKey = 'velograb_daily_share_date_v1';
+  static const _dailyShareCountKey = 'velograb_daily_share_count_v1';
 
   final MediaEngine _engine = createMediaEngine();
   final _completedController = StreamController<DownloadTask>.broadcast();
@@ -119,6 +125,69 @@ class AppController extends ChangeNotifier {
   String groqApiKey = '';
   String subtitleWorkerUrl = '';
   String defaultAiSubtitleLang = 'auto';
+
+  // Pro License & 1-Day (24h) Trial state
+  String deviceCode = '';
+  DateTime? trialStartedAt;
+  String savedProLicenseKey = '';
+  LicenseVerificationResult? activeLicense;
+  String _dailyShareDate = '';
+  int dailyShareUsed = 0;
+
+  bool get hasPaidPro {
+    if (activeLicense == null || !activeLicense!.valid) return false;
+    if (!activeLicense!.isLifetime &&
+        activeLicense!.expiresAt != null &&
+        DateTime.now().isAfter(activeLicense!.expiresAt!)) {
+      return false;
+    }
+    return true;
+  }
+
+  Duration get trialRemaining {
+    final start = trialStartedAt;
+    if (start == null) return Duration.zero;
+    final ends = start.add(LicenseService.trialDuration);
+    final diff = ends.difference(DateTime.now());
+    return diff.isNegative ? Duration.zero : diff;
+  }
+
+  bool get isTrialActive => !hasPaidPro && trialRemaining > Duration.zero;
+
+  bool get isProActive => hasPaidPro || isTrialActive;
+
+  UserPlanStatus get planStatus {
+    if (hasPaidPro) return UserPlanStatus.pro;
+    if (isTrialActive) return UserPlanStatus.trial;
+    return UserPlanStatus.free;
+  }
+
+  String get trialRemainingText {
+    final rem = trialRemaining;
+    if (rem <= Duration.zero) return 'Expired';
+    final h = rem.inHours;
+    final m = rem.inMinutes % 60;
+    if (h > 0) return '${h}h ${m}m left';
+    return '${m.clamp(1, 59)}m left';
+  }
+
+  static String _todayDateKey() {
+    final n = DateTime.now();
+    return '${n.year}-${n.month.toString().padLeft(2, '0')}-${n.day.toString().padLeft(2, '0')}';
+  }
+
+  int get freeSharesRemainingToday {
+    if (isProActive) return 999;
+    if (_dailyShareDate != _todayDateKey()) return LicenseService.freeDailyShareLimit;
+    return (LicenseService.freeDailyShareLimit - dailyShareUsed)
+        .clamp(0, LicenseService.freeDailyShareLimit);
+  }
+
+  bool canShareFilesToday(int fileCount) {
+    if (isProActive) return true;
+    final used = _dailyShareDate == _todayDateKey() ? dailyShareUsed : 0;
+    return (used + fileCount) <= LicenseService.freeDailyShareLimit;
+  }
 
   bool get usingBuiltInAiSubtitles =>
       groqApiKey.trim().isEmpty && subtitleWorkerUrl.trim().isEmpty;
@@ -841,6 +910,48 @@ class AppController extends ChangeNotifier {
       groqApiKey = prefs.getString(_groqApiKeyPref) ?? '';
       subtitleWorkerUrl = prefs.getString(_subtitleWorkerUrlPref) ?? '';
       defaultAiSubtitleLang = prefs.getString(_aiSubtitleLangPref) ?? 'auto';
+
+      // Load or initialize persistent Device Code, 24h Pro Trial, and Pro License Key
+      deviceCode = prefs.getString(_deviceCodeKey) ?? '';
+      if (deviceCode.isEmpty) {
+        deviceCode = LicenseService.generateDeviceCode();
+        await prefs.setString(_deviceCodeKey, deviceCode);
+      }
+      int? trialEpoch = prefs.getInt(_trialStartEpochKey);
+      try {
+        final support = await getApplicationSupportDirectory();
+        final marker = File(p.join(support.path, '.vg_trial_ts'));
+        if (await marker.exists()) {
+          final fileEpoch = int.tryParse((await marker.readAsString()).trim());
+          if (fileEpoch != null && (trialEpoch == null || fileEpoch < trialEpoch)) {
+            trialEpoch = fileEpoch;
+          }
+        }
+        if (trialEpoch == null) {
+          trialEpoch = DateTime.now().millisecondsSinceEpoch;
+          await prefs.setInt(_trialStartEpochKey, trialEpoch);
+        }
+        if (!await marker.exists()) {
+          await marker.writeAsString('$trialEpoch');
+        }
+      } catch (_) {
+        trialEpoch ??= DateTime.now().millisecondsSinceEpoch;
+        await prefs.setInt(_trialStartEpochKey, trialEpoch);
+      }
+      trialStartedAt = DateTime.fromMillisecondsSinceEpoch(trialEpoch);
+
+      savedProLicenseKey = prefs.getString(_proLicenseKeyPref) ?? '';
+      if (savedProLicenseKey.isNotEmpty) {
+        final verified = LicenseService.verifyKey(savedProLicenseKey, localDeviceCode: deviceCode);
+        activeLicense = verified.valid ? verified : null;
+      }
+
+      final todayKey = _todayDateKey();
+      _dailyShareDate = prefs.getString(_dailyShareDateKey) ?? todayKey;
+      dailyShareUsed = _dailyShareDate == todayKey ? (prefs.getInt(_dailyShareCountKey) ?? 0) : 0;
+      if (!isProActive && maxConcurrentDownloads > LicenseService.freeMaxConcurrentDownloads) {
+        maxConcurrentDownloads = LicenseService.freeMaxConcurrentDownloads;
+      }
       localRadarDeviceId = prefs.getString(_radarDeviceIdKey) ?? '';
       if (localRadarDeviceId.isEmpty) {
         localRadarDeviceId = QuickRadarLanService.generateDeviceId();
@@ -976,6 +1087,52 @@ class AppController extends ChangeNotifier {
       final prefs = await SharedPreferences.getInstance();
       final serialized = jsonEncode(downloads.take(80).map((d) => d.toJson()).toList());
       await prefs.setString(_historyKey, serialized);
+    } catch (_) {}
+  }
+
+  Future<LicenseVerificationResult> activateProKey(String rawKey) async {
+    if (deviceCode.isEmpty) {
+      deviceCode = LicenseService.generateDeviceCode();
+    }
+    final result = LicenseService.verifyKey(rawKey, localDeviceCode: deviceCode);
+    if (result.valid) {
+      savedProLicenseKey = rawKey.trim().replaceAll(RegExp(r'\s+'), '');
+      activeLicense = result;
+      notifyListeners();
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setString(_proLicenseKeyPref, savedProLicenseKey);
+      } catch (_) {}
+    }
+    return result;
+  }
+
+  Future<void> deactivateProKey() async {
+    savedProLicenseKey = '';
+    activeLicense = null;
+    if (!isProActive && maxConcurrentDownloads > LicenseService.freeMaxConcurrentDownloads) {
+      maxConcurrentDownloads = LicenseService.freeMaxConcurrentDownloads;
+    }
+    notifyListeners();
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.remove(_proLicenseKeyPref);
+    } catch (_) {}
+  }
+
+  Future<void> recordDailySharesUsed(int count) async {
+    if (count <= 0) return;
+    final today = _todayDateKey();
+    if (_dailyShareDate != today) {
+      _dailyShareDate = today;
+      dailyShareUsed = 0;
+    }
+    dailyShareUsed += count;
+    notifyListeners();
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_dailyShareDateKey, _dailyShareDate);
+      await prefs.setInt(_dailyShareCountKey, dailyShareUsed);
     } catch (_) {}
   }
 

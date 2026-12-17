@@ -9,6 +9,7 @@ import 'package:media_downloader/services/desktop_bridge.dart';
 import 'package:media_downloader/services/error_formatter.dart';
 import 'package:media_downloader/services/format_parser.dart';
 import 'package:media_downloader/services/lan_beam_server.dart';
+import 'package:media_downloader/services/license_service.dart';
 import 'package:media_downloader/services/quick_radar_service.dart';
 import 'package:media_downloader/services/sha256_hasher.dart';
 import 'package:media_downloader/services/subtitle_ai_service.dart';
@@ -976,5 +977,69 @@ Network Destination        Netmask          Gateway       Interface  Metric
       ageLimit: 18,
     );
     expect(AppController.isSensitiveMedia(ageRestrictedInfo), isTrue);
+  });
+
+  test('LicenseService verifies genuine RSA-1024 keys, enforces device binding & gates 1080p-8K / 320k MP3', () {
+    const validKey =
+        'VGRB-VkVMT0dSQUJ8TElGfDk5OTkxMjMxfFZHLVRFU1QtMTIzNHw0QzZEMjA.'
+        'ljeRD6LqnRP_4Glm-7bDgI6vZUM9JyYhMxD-MPtvucE9Nm_XQH-gJGP8kJhorzPYmWIxRHjcnLATnQ25d3L0mEe9NzvcaS-YgB4YNhCKDbzVKm1Xp93RJzLSFiJ2gPt9QQLUZmCrSoa9JfWS3ZtuJX6eCzsHWavUzYiLFPSX2ws';
+
+    // Genuine key matches bound device
+    final ok = LicenseService.verifyKey(validKey, localDeviceCode: 'VG-TEST-1234');
+    expect(ok.valid, isTrue);
+    expect(ok.isLifetime, isTrue);
+    expect(ok.planCode, 'LIF');
+
+    // Rejects wrong device
+    final wrongDev = LicenseService.verifyKey(validKey, localDeviceCode: 'VG-9999-AAAA');
+    expect(wrongDev.valid, isFalse);
+
+    // Rejects forged/tampered signature
+    final tampered = '${validKey.substring(0, validKey.length - 2)}ZZ';
+    expect(LicenseService.verifyKey(tampered, localDeviceCode: 'VG-TEST-1234').valid, isFalse);
+
+    // Format policy: 720p Free, 1080p-8K Pro; 192k MP3 Free, 320k MP3 Pro
+    const fmt720 = MediaFormat(
+      formatId: '22',
+      formatSelector: '22',
+      quality: '720p',
+      label: '720p HD',
+      badge: 'HD',
+      resolution: '720p',
+      height: 720,
+      fps: 30,
+      bitrate: null,
+      ext: 'mp4',
+      type: 'Video',
+      vcodec: 'H.264',
+      acodec: 'AAC',
+      filesize: null,
+      filesizeEstimated: true,
+      needsMerge: false,
+      isHls: false,
+      isMp3: false,
+    );
+    const fmt1080 = MediaFormat(
+      formatId: '137',
+      formatSelector: '137+140',
+      quality: '1080p',
+      label: '1080p Full HD',
+      badge: 'Full HD',
+      resolution: '1080p',
+      height: 1080,
+      fps: 30,
+      bitrate: null,
+      ext: 'mp4',
+      type: 'Video',
+      vcodec: 'H.264',
+      acodec: 'AAC',
+      filesize: null,
+      filesizeEstimated: true,
+      needsMerge: true,
+      isHls: false,
+      isMp3: false,
+    );
+    expect(LicenseService.isFormatPro(fmt720), isFalse);
+    expect(LicenseService.isFormatPro(fmt1080), isTrue);
   });
 }
