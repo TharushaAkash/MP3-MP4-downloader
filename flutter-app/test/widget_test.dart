@@ -1042,4 +1042,119 @@ Network Destination        Netmask          Gateway       Interface  Metric
     expect(LicenseService.isFormatPro(fmt720), isFalse);
     expect(LicenseService.isFormatPro(fmt1080), isTrue);
   });
+
+  test('4-stage SubtitleAiService pipeline: chunking with context, validation, and strict SRT reconstruction', () {
+    // 1. Parse SRT preserving exact timestamps & sequence numbers
+    const originalSrt = '''
+1
+00:00:01,250 --> 00:00:03,800
+Wait, you're telling me he really left?
+
+2
+00:00:03,950 --> 00:00:06,400
+Without even saying goodbye to anyone?
+
+3
+00:00:06,600 --> 00:00:09,750
+Yeah, he packed his bags before sunrise.
+''';
+    final parsed = SubtitleAiService.parseSrt(originalSrt);
+    expect(parsed.length, 3);
+    expect(parsed[0].index, 1);
+    expect(parsed[0].startStr, '00:00:01,250');
+    expect(parsed[0].endStr, '00:00:03,800');
+    expect(parsed[2].index, 3);
+    expect(parsed[2].endStr, '00:00:09,750');
+
+    // 2. Token/character-budgeted chunking with surrounding context windows for large movies (120 cues)
+    final movieCues = List<SubtitleCue>.generate(
+      120,
+      (i) => SubtitleCue(
+        index: i + 1,
+        start: i * 3.0,
+        end: i * 3.0 + 2.5,
+        startStr: SubtitleAiService.formatSrtTimestamp(i * 3.0),
+        endStr: SubtitleAiService.formatSrtTimestamp(i * 3.0 + 2.5),
+        text: 'Dialogue line number ${i + 1} with realistic spoken movie conversation text.',
+      ),
+    );
+    final chunks = SubtitleAiService.chunkCuesByBudget(movieCues, maxCues: 20, maxChars: 600, contextWindow: 3);
+    expect(chunks.length, greaterThan(6));
+    // All 120 cues covered exactly once in order
+    final flattened = chunks.expand((c) => c.items).toList();
+    expect(flattened.length, 120);
+    expect(flattened.first.index, 1);
+    expect(flattened.last.index, 120);
+    // First chunk has no contextBefore, has 3 contextAfter; middle chunk has 3 before & 3 after
+    expect(chunks.first.contextBefore, isEmpty);
+    expect(chunks.first.contextAfter.length, 3);
+    expect(chunks[1].contextBefore.length, 3);
+    expect(chunks[1].contextAfter.length, 3);
+    expect(chunks.last.contextAfter, isEmpty);
+
+    // 3. Translation validation: Sinhala (si), Tamil (ta), and English passthrough (en)
+    final siValid = SubtitleAiService.validateChunkTranslations(
+      parsed,
+      {
+        '1': 'ඉන්න, ඔයා කියන්නේ එයා ඇත්තටම ගියා කියලද?',
+        '2': 'කාටවත් සමුගන්නේවත් නැතුවද?',
+        '3': 'ඔව්, එයා ඉර පායන්න කලින්ම බෑග් ටික ලෑස්ති කරගත්තා.',
+      },
+      'en',
+      'si',
+    );
+    expect(siValid.failedItems, isEmpty);
+    expect(siValid.accepted.length, 3);
+
+    final taValid = SubtitleAiService.validateChunkTranslations(
+      parsed,
+      {
+        '1': 'நில்லுங்கள், அவர் உண்மையிலேயே சென்றுவிட்டாரா?',
+        '2': 'யாரிடமும் விடைபெறாமல் கூடவா?',
+        '3': 'ஆம், சூரிய உதயத்திற்கு முன்பே அவர் தன் பைகளைத் தயார் செய்துவிட்டார்.',
+      },
+      'en',
+      'ta',
+    );
+    expect(taValid.failedItems, isEmpty);
+    expect(taValid.accepted.length, 3);
+
+    // Reject missing, untranslated copy, and wrong-script Singlish
+    final badSi = SubtitleAiService.validateChunkTranslations(
+      parsed,
+      {
+        '1': "Wait, you're telling me he really left?", // untranslated copy
+        '2': 'katavath samugannevath nathuvada?', // Romanized Singlish (wrong script)
+        // '3' missing
+      },
+      'en',
+      'si',
+    );
+    expect(badSi.accepted, isEmpty);
+    expect(badSi.failedItems.length, 3);
+    expect(badSi.reasons['1'], 'untranslated_copy');
+    expect(badSi.reasons['2'], 'wrong_script');
+    expect(badSi.reasons['3'], 'missing');
+
+    // Reject degenerate duplicate translations across distinct source lines
+    final dupSi = SubtitleAiService.validateChunkTranslations(
+      parsed,
+      {
+        '1': 'ඔව් එයා ගියා.',
+        '2': 'ඔව් එයා ගියා.',
+        '3': 'ඔව්, එයා ඉර පායන්න කලින්ම ගියා.',
+      },
+      'en',
+      'si',
+    );
+    expect(dupSi.reasons['1'], 'duplicate_translation');
+    expect(dupSi.reasons['2'], 'duplicate_translation');
+    expect(dupSi.accepted.containsKey('3'), isTrue);
+
+    // 4. Strict SRT reconstruction preserves exact original timestamps & 1..N sequence numbers
+    final rebuilt = SubtitleAiService.reconstructSrt(parsed, siValid.accepted);
+    expect(rebuilt, contains('1\n00:00:01,250 --> 00:00:03,800\nඉන්න, ඔයා කියන්නේ එයා ඇත්තටම ගියා කියලද?'));
+    expect(rebuilt, contains('2\n00:00:03,950 --> 00:00:06,400\nකාටවත් සමුගන්නේවත් නැතුවද?'));
+    expect(rebuilt, contains('3\n00:00:06,600 --> 00:00:09,750\nඔව්, එයා ඉර පායන්න කලින්ම බෑග් ටික ලෑස්ති කරගත්තා.'));
+  });
 }

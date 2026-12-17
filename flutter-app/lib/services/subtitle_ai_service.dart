@@ -1,13 +1,61 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
-/// Generates accurate, word-timed, auto-translated .srt subtitles for any local
-/// video/audio file using either the built-in free Cloudflare Worker or direct
-/// Groq Whisper Large v3 + Llama 3.3 70B translation.
+/// Immutable subtitle cue locking in original sequence number & exact SRT timestamps
+/// so Stage 4 reconstruction never mutates timing.
+class SubtitleCue {
+  final int index;
+  final double start;
+  final double end;
+  final String startStr;
+  final String endStr;
+  final String text;
+
+  const SubtitleCue({
+    required this.index,
+    required this.start,
+    required this.end,
+    required this.startStr,
+    required this.endStr,
+    required this.text,
+  });
+}
+
+/// Token/character-budgeted chunk of subtitle cues paired with read-only
+/// surrounding dialogue lines (`contextBefore` & `contextAfter`).
+class SubtitleChunk {
+  final List<SubtitleCue> items;
+  final List<Map<String, String>> contextBefore;
+  final List<Map<String, String>> contextAfter;
+
+  const SubtitleChunk({
+    required this.items,
+    required this.contextBefore,
+    required this.contextAfter,
+  });
+}
+
+/// Validation result for a single translated chunk.
+class ChunkValidationResult {
+  final Map<String, String> accepted;
+  final List<SubtitleCue> failedItems;
+  final Map<String, String> reasons;
+
+  const ChunkValidationResult({
+    required this.accepted,
+    required this.failedItems,
+    required this.reasons,
+  });
+}
+
+/// Generates accurate, context-aware, validated `.srt` subtitles for any local
+/// video/audio file using either the built-in Cloudflare Worker v6 4-stage pipeline
+/// or the matching local 4-stage direct-Groq pipeline.
 class SubtitleAiService {
   static const MethodChannel _androidChannel = MethodChannel('com.tharusha.mediadownloader/ytdlp');
   static const int maxUploadBytes = 24 * 1024 * 1024; // 24 MB (Groq limit is 25 MB)
@@ -15,6 +63,17 @@ class SubtitleAiService {
   static const String groqChatEndpoint = 'https://api.groq.com/openai/v1/chat/completions';
   static const String defaultCloudflareWorkerUrl =
       'https://velograb-ai-subtitles.tharushaakasha22.workers.dev';
+
+  static const int defaultMaxCuesPerChunk = 20;
+  static const int defaultMaxCharsPerChunk = 1600;
+  static const int defaultContextWindow = 3;
+  static const int retrySubchunkSize = 6;
+
+  static const List<String> groqTranslationModels = [
+    'openai/gpt-oss-120b',
+    'qwen/qwen3.8-27b',
+    'openai/gpt-oss-20b',
+  ];
 
   static const List<(String, String)> supportedLanguages = [
     ('auto', 'Original (Auto)'),
@@ -31,16 +90,27 @@ class SubtitleAiService {
   ];
 
   static const Map<String, String> _translationTargetNames = {
-    'en': 'English',
-    'si': 'Sinhala (proper Sinhala Unicode script — සිංහල, never Romanized Singlish)',
-    'ta': 'Tamil (proper Tamil Unicode script — தமிழ்)',
-    'hi': 'Hindi (Devanagari Unicode script)',
-    'es': 'Spanish',
-    'fr': 'French',
-    'de': 'German',
-    'ja': 'Japanese',
-    'ko': 'Korean',
-    'ar': 'Arabic',
+    'en': 'natural, conversational English',
+    'si': 'natural, conversational Sri Lankan Sinhala in proper Sinhala Unicode script (සිංහල — NEVER Romanized Singlish, no broken vowel signs)',
+    'ta': 'natural, conversational Tamil in proper Tamil Unicode script (தமிழ் — NEVER Romanized Tanglish)',
+    'hi': 'natural, conversational Hindi in Devanagari Unicode script',
+    'es': 'natural, conversational Spanish',
+    'fr': 'natural, conversational French',
+    'de': 'natural, conversational German',
+    'ja': 'natural, conversational Japanese',
+    'ko': 'natural, conversational Korean',
+    'ar': 'natural, conversational Arabic',
+    'zh': 'natural, conversational Simplified Chinese',
+  };
+
+  static final Map<String, RegExp> _scriptRegex = {
+    'si': RegExp(r'[\u0D80-\u0DFF]'),
+    'ta': RegExp(r'[\u0B80-\u0BFF]'),
+    'hi': RegExp(r'[\u0900-\u097F]'),
+    'ar': RegExp(r'[\u0600-\u06FF]'),
+    'ja': RegExp(r'[\u3040-\u30FF\u4E00-\u9FFF]'),
+    'ko': RegExp(r'[\uAC00-\uD7AF]'),
+    'zh': RegExp(r'[\u4E00-\u9FFF]'),
   };
 
   static String normalizeLangCode(String raw) {
@@ -58,6 +128,9 @@ class SubtitleAiService {
       'japanese': 'ja',
       'korean': 'ko',
       'arabic': 'ar',
+      'chinese': 'zh',
+      'mandarin': 'zh',
+      'cantonese': 'zh',
     };
     return map[s] ?? s.split(RegExp(r'[-_]')).first;
   }
@@ -73,6 +146,79 @@ class SubtitleAiService {
     String pad2(int n) => n.toString().padLeft(2, '0');
     String pad3(int n) => n.toString().padLeft(3, '0');
     return '${pad2(hours)}:${pad2(minutes)}:${pad2(seconds)},${pad3(millis)}';
+  }
+
+  static double parseFlexTimestamp(String raw) {
+    final s = raw.trim().replaceAll(',', '.');
+    final asNum = double.tryParse(s);
+    if (asNum != null && asNum.isFinite) return math.max(0.0, asNum);
+    final parts = s.split(':').map((p) => double.tryParse(p)).toList();
+    if (parts.any((n) => n == null || !n.isFinite)) return 0.0;
+    if (parts.length == 3) return parts[0]! * 3600 + parts[1]! * 60 + parts[2]!;
+    if (parts.length == 2) return parts[0]! * 60 + parts[1]!;
+    return 0.0;
+  }
+
+  static String sanitizeCueText(String text) {
+    return text
+        .replaceAll('\r\n', '\n')
+        .replaceAll('\r', '\n')
+        .split('\n')
+        .map((l) => l.trim())
+        .where((l) => l.isNotEmpty)
+        .join('\n')
+        .trim();
+  }
+
+  /// Parses an existing `.srt` file while preserving exact original sequence
+  /// numbers and timestamp strings without modifying timing.
+  static List<SubtitleCue> parseSrt(String srtText) {
+    final cleaned = srtText
+        .replaceFirst('\uFEFF', '')
+        .replaceAll('\r\n', '\n')
+        .replaceAll('\r', '\n')
+        .trim();
+    if (cleaned.isEmpty) return [];
+
+    final blocks = cleaned.split(RegExp(r'\n{2,}'));
+    final cues = <SubtitleCue>[];
+    int fallbackIndex = 1;
+
+    for (final block in blocks) {
+      final lines = block.split('\n').map((l) => l.trimRight()).toList();
+      if (lines.length < 2) continue;
+
+      int timeLineIdx = -1;
+      for (int i = 0; i < math.min(lines.length, 3); i++) {
+        if (lines[i].contains('-->')) {
+          timeLineIdx = i;
+          break;
+        }
+      }
+      if (timeLineIdx == -1) continue;
+
+      final seqNum = (timeLineIdx > 0 && RegExp(r'^\d+$').hasMatch(lines[timeLineIdx - 1].trim()))
+          ? int.parse(lines[timeLineIdx - 1].trim())
+          : fallbackIndex;
+
+      final timeParts = lines[timeLineIdx].split('-->').map((s) => s.trim()).toList();
+      if (timeParts.length < 2) continue;
+      final startStr = timeParts[0];
+      final endStr = timeParts[1].split(RegExp(r'\s+')).first;
+      final text = sanitizeCueText(lines.sublist(timeLineIdx + 1).join('\n'));
+      if (text.isEmpty) continue;
+
+      cues.add(SubtitleCue(
+        index: seqNum,
+        start: parseFlexTimestamp(startStr),
+        end: parseFlexTimestamp(endStr),
+        startStr: startStr,
+        endStr: endStr,
+        text: text,
+      ));
+      fallbackIndex = seqNum + 1;
+    }
+    return cues;
   }
 
   /// Builds tightly synced subtitle cues snapped to word-level timestamps when available,
@@ -135,7 +281,7 @@ class SubtitleAiService {
         final text = (raw['text']?.toString() ?? '').trim();
         if (text.isEmpty) continue;
         final noSpeech = (raw['no_speech_prob'] as num?)?.toDouble() ?? 0.0;
-        if (noSpeech > 0.78) continue;
+        if (noSpeech > 0.92) continue;
         final start = (raw['start'] as num?)?.toDouble() ?? 0.0;
         var end = (raw['end'] as num?)?.toDouble() ?? (start + 2.0);
         if (end <= start) end = start + 1.5;
@@ -145,101 +291,466 @@ class SubtitleAiService {
     return fallback;
   }
 
-  /// Converts timed cues / Whisper `verbose_json` segments into standard `.srt` text
-  /// with overlap protection.
-  static String segmentsToSrt(List<dynamic> segments) {
+  /// Locks freshly transcribed raw cues ONCE after Stage 1 into immutable
+  /// `SubtitleCue` objects with 1..N sequence numbers and formatted SRT timestamps.
+  static List<SubtitleCue> finalizeTranscribedCues(List<Map<String, dynamic>> rawCues) {
     final clean = <Map<String, dynamic>>[];
-    for (final raw in segments) {
-      if (raw is! Map) continue;
-      final text = (raw['text']?.toString() ?? '').trim();
+    for (final raw in rawCues) {
+      final text = sanitizeCueText(raw['text']?.toString() ?? '');
       if (text.isEmpty) continue;
       final start = (raw['start'] as num?)?.toDouble() ?? 0.0;
       var end = (raw['end'] as num?)?.toDouble() ?? (start + 2.0);
       if (end <= start) end = start + 1.5;
       clean.add({'start': start, 'end': end, 'text': text});
     }
+    clean.sort((a, b) => (a['start'] as double).compareTo(b['start'] as double));
 
-    final buf = StringBuffer();
+    final locked = <SubtitleCue>[];
     for (int i = 0; i < clean.length; i++) {
       final start = clean[i]['start'] as double;
       var end = clean[i]['end'] as double;
       if (i + 1 < clean.length) {
         final nextStart = clean[i + 1]['start'] as double;
-        if (end > nextStart - 0.04) {
-          end = (nextStart - 0.04) > (start + 0.3) ? (nextStart - 0.04) : (start + 0.3);
+        if (end > nextStart - 0.03) {
+          end = (nextStart - 0.03) > (start + 0.3) ? (nextStart - 0.03) : (start + 0.3);
         }
       }
-      buf.writeln(i + 1);
-      buf.writeln('${formatSrtTimestamp(start)} --> ${formatSrtTimestamp(end)}');
-      buf.writeln(clean[i]['text']);
-      buf.writeln();
+      locked.add(SubtitleCue(
+        index: i + 1,
+        start: start,
+        end: end,
+        startStr: formatSrtTimestamp(start),
+        endStr: formatSrtTimestamp(end),
+        text: clean[i]['text'] as String,
+      ));
     }
-    return buf.toString().trim();
+    return locked;
   }
 
-  static Future<List<Map<String, dynamic>>> _translateCuesDirectGroq(
-    List<Map<String, dynamic>> cues,
-    String targetLang,
-    String detectedLang,
-    String apiKey,
-  ) async {
-    if (cues.isEmpty || apiKey.isEmpty) return cues;
-    final targetName = _translationTargetNames[targetLang] ?? targetLang;
-    final isCleanupOnly = targetLang == detectedLang;
-    const batchSize = 35;
-    final out = cues.map((c) => Map<String, dynamic>.from(c)).toList();
+  /// Backward-compatible helper converting raw segment maps to `.srt`.
+  static String segmentsToSrt(List<dynamic> segments) {
+    final maps = segments.whereType<Map>().map((m) => Map<String, dynamic>.from(m)).toList();
+    final locked = finalizeTranscribedCues(maps);
+    final passthrough = {for (final c in locked) '${c.index}': c.text};
+    return reconstructSrt(locked, passthrough);
+  }
 
-    for (int offset = 0; offset < cues.length; offset += batchSize) {
-      final end = (offset + batchSize < cues.length) ? offset + batchSize : cues.length;
-      final payload = <String, String>{};
-      for (int i = offset; i < end; i++) {
-        payload['${i - offset}'] = cues[i]['text'] as String;
+  // ==========================================================================
+  // STAGE 2: CONTEXT-AWARE CHUNKING
+  // ==========================================================================
+
+  /// Splits cues into token/character-budgeted chunks (optimized for long movies
+  /// and large `.srt` files) with surrounding read-only dialogue context.
+  static List<SubtitleChunk> chunkCuesByBudget(
+    List<SubtitleCue> cues, {
+    int maxCues = defaultMaxCuesPerChunk,
+    int maxChars = defaultMaxCharsPerChunk,
+    int contextWindow = defaultContextWindow,
+  }) {
+    final chunks = <SubtitleChunk>[];
+    int start = 0;
+
+    while (start < cues.length) {
+      int end = start;
+      int charCount = 0;
+      while (end < cues.length && end - start < maxCues) {
+        final len = cues[end].text.length + 12;
+        if (end > start && charCount + len > maxChars) break;
+        charCount += len;
+        end++;
       }
 
-      final systemPrompt = isCleanupOnly
-          ? 'You are a professional subtitle editor. Fix broken Unicode characters, spelling, and punctuation in these $targetName subtitle lines while keeping the exact meaning and concise subtitle length. Return ONLY a JSON object with the exact same numeric string keys ("0", "1", ...).'
-          : 'You are a professional movie subtitle translator. Translate every subtitle line naturally and accurately into $targetName. Keep each line concise for on-screen subtitles. NEVER merge or skip keys. Return ONLY a JSON object mapping the exact same numeric string keys ("0", "1", ...) to translated strings.';
+      final items = cues.sublist(start, end);
+      final beforeStart = math.max(0, start - contextWindow);
+      final afterEnd = math.min(cues.length, end + contextWindow);
 
-      for (final model in const ['openai/gpt-oss-120b', 'qwen/qwen3.8-27b', 'openai/gpt-oss-20b']) {
+      final contextBefore = cues
+          .sublist(beforeStart, start)
+          .map((c) => {'id': '${c.index}', 'text': c.text})
+          .toList();
+      final contextAfter = cues
+          .sublist(end, afterEnd)
+          .map((c) => {'id': '${c.index}', 'text': c.text})
+          .toList();
+
+      chunks.add(SubtitleChunk(
+        items: items,
+        contextBefore: contextBefore,
+        contextAfter: contextAfter,
+      ));
+      start = end;
+    }
+
+    return chunks;
+  }
+
+  // ==========================================================================
+  // STAGE 3: TRANSLATION VALIDATION
+  // ==========================================================================
+
+  static String _normalizeForComparison(String text) {
+    return text
+        .toLowerCase()
+        .replaceAll(RegExp(r'[\s\p{P}\p{S}]+', unicode: true), ' ')
+        .trim();
+  }
+
+  static bool hasTranslatableWords(String text) {
+    final matches = RegExp(r'\p{L}', unicode: true).allMatches(text);
+    return matches.length >= 3;
+  }
+
+  /// Validates a single translated cue entry. Returns `(true, cleanedText)` or `(false, reason)`.
+  static (bool, String) validateTranslationEntry(
+    String originalText,
+    dynamic translatedText,
+    String sourceLang,
+    String targetLang,
+  ) {
+    if (translatedText is! String) return (false, 'missing');
+    final cleaned = sanitizeCueText(translatedText);
+    if (cleaned.isEmpty) return (false, 'empty');
+
+    final sourceTranslatable = hasTranslatableWords(originalText);
+    if (sourceTranslatable && RegExp(r'^(\.\.\.|n/a|null|undefined|-+)$', caseSensitive: false).hasMatch(cleaned)) {
+      return (false, 'placeholder');
+    }
+
+    final crossLanguage = targetLang != 'auto' && targetLang != sourceLang;
+    if (crossLanguage && sourceTranslatable) {
+      if (_normalizeForComparison(originalText) == _normalizeForComparison(cleaned)) {
+        return (false, 'untranslated_copy');
+      }
+      final scriptRx = _scriptRegex[targetLang];
+      if (scriptRx != null && !scriptRx.hasMatch(cleaned)) {
+        return (false, 'wrong_script');
+      }
+    }
+
+    return (true, cleaned);
+  }
+
+  /// Validates an entire chunk response: checks 1:1 coverage, rejects missing,
+  /// empty, placeholder, untranslated copies, wrong-script text, and degenerate
+  /// duplicate translations across distinct source lines.
+  static ChunkValidationResult validateChunkTranslations(
+    List<SubtitleCue> items,
+    Map<String, dynamic>? candidateMap,
+    String sourceLang,
+    String targetLang,
+  ) {
+    final accepted = <String, String>{};
+    final failedItems = <SubtitleCue>[];
+    final reasons = <String, String>{};
+
+    if (candidateMap == null) {
+      for (final item in items) {
+        failedItems.add(item);
+        reasons['${item.index}'] = 'no_response';
+      }
+      return ChunkValidationResult(accepted: accepted, failedItems: failedItems, reasons: reasons);
+    }
+
+    final seenOrigNorms = <String, Set<String>>{};
+    final seenItems = <String, List<SubtitleCue>>{};
+
+    for (final item in items) {
+      final id = '${item.index}';
+      final (ok, valueOrReason) = validateTranslationEntry(
+        item.text,
+        candidateMap[id],
+        sourceLang,
+        targetLang,
+      );
+      if (!ok) {
+        failedItems.add(item);
+        reasons[id] = valueOrReason;
+        continue;
+      }
+      accepted[id] = valueOrReason;
+
+      if (hasTranslatableWords(item.text)) {
+        final normT = _normalizeForComparison(valueOrReason);
+        final normO = _normalizeForComparison(item.text);
+        seenOrigNorms.putIfAbsent(normT, () => <String>{}).add(normO);
+        seenItems.putIfAbsent(normT, () => <SubtitleCue>[]).add(item);
+      }
+    }
+
+    // Reject degenerate duplication where distinct source lines received identical output
+    for (final entry in seenOrigNorms.entries) {
+      if (entry.value.length > 1) {
+        final dupItems = seenItems[entry.key] ?? const [];
+        for (final dup in dupItems) {
+          final id = '${dup.index}';
+          if (accepted.containsKey(id)) {
+            accepted.remove(id);
+            failedItems.add(dup);
+            reasons[id] = 'duplicate_translation';
+          }
+        }
+      }
+    }
+
+    return ChunkValidationResult(accepted: accepted, failedItems: failedItems, reasons: reasons);
+  }
+
+  // ==========================================================================
+  // STAGE 4: STRICT SRT RECONSTRUCTION
+  // ==========================================================================
+
+  /// Reconstructs the final `.srt` strictly preserving original sequence numbers
+  /// and exact timestamps (`startStr --> endStr`) without modifying timing.
+  static String reconstructSrt(
+    List<SubtitleCue> originalCues,
+    Map<String, String> translations,
+  ) {
+    final blocks = <String>[];
+    for (final cue in originalCues) {
+      final id = '${cue.index}';
+      final text = sanitizeCueText(translations[id] ?? cue.text);
+      if (text.isEmpty) continue;
+      blocks.add('${cue.index}\n${cue.startStr} --> ${cue.endStr}\n$text');
+    }
+    return blocks.join('\n\n');
+  }
+
+  // ==========================================================================
+  // DIRECT GROQ CONTEXT-AWARE TRANSLATION PIPELINE (BYOK PARITY WITH WORKER v6)
+  // ==========================================================================
+
+  static Map<String, dynamic>? _extractJsonMap(String raw) {
+    final cleaned = raw
+        .replaceAll(RegExp(r'<think>[\s\S]*?</think>', caseSensitive: false), '')
+        .replaceFirst(RegExp(r'^```(?:json)?\s*', caseSensitive: false), '')
+        .replaceFirst(RegExp(r'\s*```$'), '')
+        .trim();
+    try {
+      final parsed = jsonDecode(cleaned);
+      if (parsed is Map<String, dynamic>) {
+        if (parsed['translations'] is Map) {
+          return Map<String, dynamic>.from(parsed['translations'] as Map);
+        }
+        return parsed;
+      }
+    } catch (_) {
+      final first = cleaned.indexOf('{');
+      final last = cleaned.lastIndexOf('}');
+      if (first != -1 && last > first) {
         try {
-          final res = await http
-              .post(
-                Uri.parse(groqChatEndpoint),
-                headers: {
-                  'Authorization': 'Bearer $apiKey',
-                  'Content-Type': 'application/json',
-                },
-                body: jsonEncode({
-                  'model': model,
-                  'temperature': 0.15,
-                  'response_format': {'type': 'json_object'},
-                  'messages': [
-                    {'role': 'system', 'content': systemPrompt},
-                    {'role': 'user', 'content': 'Return valid JSON with exact same keys:\n${jsonEncode(payload)}'},
-                  ],
-                }),
-              )
-              .timeout(const Duration(seconds: 60));
-
-          if (res.statusCode < 200 || res.statusCode >= 300) continue;
-          final decoded = jsonDecode(utf8.decode(res.bodyBytes));
-          final content = decoded['choices']?[0]?['message']?['content']?.toString();
-          if (content == null || content.isEmpty) continue;
-          final mapped = jsonDecode(content);
-          if (mapped is Map) {
-            for (int i = offset; i < end; i++) {
-              final v = mapped['${i - offset}'];
-              if (v is String && v.trim().isNotEmpty) {
-                out[i]['text'] = v.trim();
-              }
+          final parsed = jsonDecode(cleaned.substring(first, last + 1));
+          if (parsed is Map<String, dynamic>) {
+            if (parsed['translations'] is Map) {
+              return Map<String, dynamic>.from(parsed['translations'] as Map);
             }
-            break;
+            return parsed;
           }
         } catch (_) {}
       }
     }
+    return null;
+  }
 
-    return out;
+  static Future<http.Response> _postJsonWithRetry(
+    Uri uri,
+    Map<String, String> headers,
+    String body, {
+    int maxAttempts = 3,
+  }) async {
+    http.Response? lastRes;
+    Object? lastErr;
+    for (int attempt = 0; attempt < maxAttempts; attempt++) {
+      try {
+        final res = await http
+            .post(uri, headers: headers, body: body)
+            .timeout(const Duration(seconds: 60));
+        if (res.statusCode >= 200 && res.statusCode < 300) return res;
+        lastRes = res;
+        if (res.statusCode == 429 || res.statusCode >= 500) {
+          final retryAfter = int.tryParse(res.headers['retry-after'] ?? '');
+          final delayMs = (retryAfter != null && retryAfter > 0)
+              ? math.min(retryAfter * 1000, 6000)
+              : math.min(800 * (1 << attempt), 4000);
+          if (attempt + 1 < maxAttempts) {
+            await Future<void>.delayed(Duration(milliseconds: delayMs));
+            continue;
+          }
+        }
+        return res;
+      } catch (e) {
+        lastErr = e;
+        if (attempt + 1 < maxAttempts) {
+          await Future<void>.delayed(Duration(milliseconds: math.min(700 * (1 << attempt), 3500)));
+        }
+      }
+    }
+    if (lastRes != null) return lastRes;
+    throw Exception('Translation request failed: $lastErr');
+  }
+
+  static Future<ChunkValidationResult> _translateBatchDirectGroq(
+    List<SubtitleCue> items,
+    List<Map<String, String>> contextBefore,
+    List<Map<String, String>> contextAfter,
+    String sourceLang,
+    String targetLang,
+    String apiKey,
+    int startModelIdx,
+    bool isRetry,
+  ) async {
+    final targetDesc = _translationTargetNames[targetLang] ?? targetLang;
+    final sourceDesc = (sourceLang.isNotEmpty && sourceLang != 'auto')
+        ? (_translationTargetNames[sourceLang] ?? sourceLang)
+        : 'the original spoken language';
+
+    final systemLines = [
+      'You are an award-winning movie subtitle translator translating from $sourceDesc into $targetDesc.',
+      'Guidelines:',
+      '1. Read `context_before` and `context_after` to understand the ongoing conversation, tone, speaker intent, and cross-line sentences.',
+      '2. Translate ONLY the entries inside `translate`. NEVER include `context_before` or `context_after` in your output.',
+      '3. Produce natural, idiomatic, conversational dialogue — NEVER literal word-for-word translation.',
+      '4. Preserve meaning, emotional tone, speaker intent, and concise subtitle readability.',
+      '5. Every ID in `translate` MUST appear in `translations` with a non-empty translation in proper target Unicode script.',
+      '6. NEVER copy untranslated source text, NEVER skip an ID, and NEVER duplicate one line across distinct entries.',
+      '7. Return ONLY valid JSON matching: {"translations": {"<id>": "<translated text>"}}',
+    ];
+    if (isRetry) {
+      systemLines.add(
+        'IMPORTANT RETRY: Previous attempt had missing, untranslated, duplicated, or wrong-script lines. Double-check every key.',
+      );
+    }
+
+    final userPayload = jsonEncode({
+      'context_before': contextBefore,
+      'translate': {for (final c in items) '${c.index}': c.text},
+      'context_after': contextAfter,
+    });
+
+    ChunkValidationResult best = ChunkValidationResult(
+      accepted: const {},
+      failedItems: items,
+      reasons: {for (final i in items) '${i.index}': 'no_response'},
+    );
+
+    for (int offset = 0; offset < groqTranslationModels.length; offset++) {
+      final model = groqTranslationModels[(startModelIdx + offset) % groqTranslationModels.length];
+      try {
+        final res = await _postJsonWithRetry(
+          Uri.parse(groqChatEndpoint),
+          {
+            'Authorization': 'Bearer $apiKey',
+            'Content-Type': 'application/json',
+          },
+          jsonEncode({
+            'model': model,
+            'temperature': 0.2,
+            'response_format': {'type': 'json_object'},
+            'messages': [
+              {'role': 'system', 'content': systemLines.join('\n')},
+              {'role': 'user', 'content': userPayload},
+            ],
+          }),
+        );
+        if (res.statusCode < 200 || res.statusCode >= 300) continue;
+        final decoded = jsonDecode(utf8.decode(res.bodyBytes));
+        final content = decoded['choices']?[0]?['message']?['content']?.toString();
+        if (content == null || content.isEmpty) continue;
+        final mapped = _extractJsonMap(content);
+        final result = validateChunkTranslations(items, mapped, sourceLang, targetLang);
+        if (result.accepted.length > best.accepted.length) {
+          best = result;
+        }
+        if (result.failedItems.isEmpty) return result;
+      } catch (_) {}
+    }
+
+    return best;
+  }
+
+  static Future<Map<String, String>> _translateCuesDirectGroqPipeline(
+    List<SubtitleCue> cues,
+    String sourceLang,
+    String targetLang,
+    String apiKey, {
+    void Function(String status)? onStatus,
+  }) async {
+    final translations = <String, String>{};
+    if (cues.isEmpty) return translations;
+
+    // Same-language / auto passthrough
+    if (targetLang == 'auto' || (sourceLang != 'auto' && targetLang == sourceLang)) {
+      for (final c in cues) {
+        translations['${c.index}'] = c.text;
+      }
+      return translations;
+    }
+
+    final chunks = chunkCuesByBudget(cues);
+    final posByIndex = <int, int>{
+      for (int i = 0; i < cues.length; i++) cues[i].index: i,
+    };
+
+    for (int cIdx = 0; cIdx < chunks.length; cIdx++) {
+      final chunk = chunks[cIdx];
+      onStatus?.call('Translating chunk ${cIdx + 1}/${chunks.length} to ${targetLang.toUpperCase()}...');
+
+      final initial = await _translateBatchDirectGroq(
+        chunk.items,
+        chunk.contextBefore,
+        chunk.contextAfter,
+        sourceLang,
+        targetLang,
+        apiKey,
+        0,
+        false,
+      );
+      translations.addAll(initial.accepted);
+
+      var pending = initial.failedItems;
+      for (int retryRound = 1; retryRound <= 2 && pending.isNotEmpty; retryRound++) {
+        onStatus?.call('Validating & retrying ${pending.length} lines (pass $retryRound)...');
+        final stillFailed = <SubtitleCue>[];
+
+        for (int i = 0; i < pending.length; i += retrySubchunkSize) {
+          final subEnd = math.min(i + retrySubchunkSize, pending.length);
+          final subItems = pending.sublist(i, subEnd);
+          final firstPos = posByIndex[subItems.first.index] ?? 0;
+          final lastPos = posByIndex[subItems.last.index] ?? firstPos;
+
+          final ctxBefore = cues
+              .sublist(math.max(0, firstPos - defaultContextWindow), firstPos)
+              .map((c) => {'id': '${c.index}', 'text': c.text})
+              .toList();
+          final ctxAfter = cues
+              .sublist(lastPos + 1, math.min(cues.length, lastPos + 1 + defaultContextWindow))
+              .map((c) => {'id': '${c.index}', 'text': c.text})
+              .toList();
+
+          final retryRes = await _translateBatchDirectGroq(
+            subItems,
+            ctxBefore,
+            ctxAfter,
+            sourceLang,
+            targetLang,
+            apiKey,
+            retryRound,
+            true,
+          );
+          translations.addAll(retryRes.accepted);
+          stillFailed.addAll(retryRes.failedItems);
+        }
+        pending = stillFailed;
+      }
+    }
+
+    final untranslated = cues.where((c) => !translations.containsKey('${c.index}')).length;
+    if (cues.isNotEmpty && untranslated > (cues.length ~/ 2)) {
+      throw Exception(
+        'Translation validation failed: $untranslated of ${cues.length} subtitle entries could not be validly translated to ${targetLang.toUpperCase()}.',
+      );
+    }
+
+    return translations;
   }
 
   /// Finds the local FFmpeg executable on Desktop so huge 4K videos can be
@@ -283,8 +794,8 @@ class SubtitleAiService {
     return extra[norm] ?? norm.toUpperCase();
   }
 
-  /// Generates a synced, UTF-8 BOM `.srt` subtitle file next to [mediaPath]
-  /// (with automatic translation into [language] when requested) and returns the saved `.srt` path.
+  /// Generates a synced, context-translated, validated, UTF-8 BOM `.srt` subtitle
+  /// file next to [mediaPath] and returns the saved `.srt` path.
   static Future<String> generateSubtitlesForFile({
     required String mediaPath,
     String groqApiKey = '',
@@ -319,12 +830,9 @@ class SubtitleAiService {
       final ext = p.extension(mediaPath).toLowerCase();
       final isAudioOnly = ext == '.mp3' || ext == '.m4a' || ext == '.ogg' || ext == '.wav' || ext == '.flac';
 
-      // Compress large/video files into a compact 16kHz mono 32kbps speech MP3 on BOTH Desktop & Android
-      // so even 500 MB 1080p videos fit easily under Groq's 25 MB upload limit!
       if (!isAudioOnly || sourceSize > maxUploadBytes) {
         final tmpDir = await getTemporaryDirectory();
         if (Platform.isAndroid) {
-          // Use Android native MediaExtractor + MediaMuxer to strip video -> tiny .m4a audio in <0.5s!
           final candidateTmp = File(p.join(
             tmpDir.path,
             'velograb_sub_${DateTime.now().millisecondsSinceEpoch}.m4a',
@@ -404,7 +912,6 @@ class SubtitleAiService {
         req.fields['response_format'] = 'verbose_json';
         req.fields['timestamp_granularities[]'] = 'word';
         req.fields['temperature'] = '0';
-        // Never force targetLang as Whisper's input language — auto-detect spoken language first!
       }
 
       req.files.add(await http.MultipartFile.fromPath(
@@ -413,7 +920,7 @@ class SubtitleAiService {
         filename: p.basename(uploadFile.path),
       ));
 
-      final streamed = await req.send().timeout(const Duration(minutes: 3));
+      final streamed = await req.send().timeout(const Duration(minutes: 5));
       final bodyBytes = await streamed.stream.toBytes();
       final body = utf8.decode(bodyBytes, allowMalformed: true);
 
@@ -430,7 +937,7 @@ class SubtitleAiService {
         throw Exception('AI transcription failed (HTTP ${streamed.statusCode}): $detail');
       }
 
-      onStatus?.call('Formatting .srt subtitle file...');
+      onStatus?.call('Reconstructing .srt subtitle file...');
       String srtContent;
       final trimmedBody = body.replaceFirst('\uFEFF', '').trim();
       if (trimmedBody.startsWith('{')) {
@@ -439,23 +946,30 @@ class SubtitleAiService {
           if (decoded['srt'] is String && (decoded['srt'] as String).trim().isNotEmpty) {
             srtContent = (decoded['srt'] as String).replaceFirst('\uFEFF', '').trim();
           } else {
-            final detectedLang = normalizeLangCode(decoded['language']?.toString() ?? '');
-            var cues = buildTimedCues(decoded);
-            if (cues.isEmpty && decoded['text'] is String && (decoded['text'] as String).trim().isNotEmpty) {
-              cues = [
+            final detectedLang = normalizeLangCode(decoded['language']?.toString() ?? srcLang);
+            var rawCues = buildTimedCues(decoded);
+            if (rawCues.isEmpty && decoded['text'] is String && (decoded['text'] as String).trim().isNotEmpty) {
+              rawCues = [
                 {'start': 0.0, 'end': 10.0, 'text': (decoded['text'] as String).trim()}
               ];
             }
-            if (cues.isEmpty) {
+            if (rawCues.isEmpty) {
               throw Exception('Whisper returned no speech segments for this file.');
             }
-            if (!useWorker &&
-                targetLang != 'auto' &&
-                (targetLang != detectedLang || targetLang == 'si' || targetLang == 'ta')) {
-              onStatus?.call('Translating subtitles to ${targetLang.toUpperCase()}...');
-              cues = await _translateCuesDirectGroq(cues, targetLang, detectedLang, trimmedKey);
-            }
-            srtContent = segmentsToSrt(cues);
+            // Stage 1 lock-in: immutable timestamps & 1..N sequence numbers
+            final lockedCues = finalizeTranscribedCues(rawCues);
+            // Stage 2 & 3: context-aware chunked translation + validation + targeted retries
+            final translatedMap = !useWorker
+                ? await _translateCuesDirectGroqPipeline(
+                    lockedCues,
+                    detectedLang,
+                    targetLang,
+                    trimmedKey,
+                    onStatus: onStatus,
+                  )
+                : {for (final c in lockedCues) '${c.index}': c.text};
+            // Stage 4: strict SRT reconstruction preserving original timestamps
+            srtContent = reconstructSrt(lockedCues, translatedMap);
           }
         } else {
           throw Exception('Unexpected JSON response from AI subtitle service.');
