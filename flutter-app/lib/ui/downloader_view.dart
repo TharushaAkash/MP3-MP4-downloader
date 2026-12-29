@@ -13,6 +13,7 @@ import '../services/subtitle_ai_service.dart';
 import '../services/velo_share_server.dart';
 import '../state/app_controller.dart';
 import 'app_theme.dart';
+import 'batch_extract_panel.dart';
 import 'error_prompt.dart';
 import 'pro_upgrade_dialog.dart';
 import 'qr_link_dialog.dart';
@@ -62,11 +63,6 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
   bool _manualShieldPreview = false;
   bool _useDiscreetFileName = false;
   bool _revealInputUrl = false;
-  int _batchPresetIndex = 0;
-  bool _batchExtractingAll = false;
-  bool _batchCancelRequested = false;
-  int _batchProgressDone = 0;
-  int _batchProgressTotal = 0;
 
   static const List<MediaFormat> _playlistPresets = [
     MediaFormat(
@@ -335,270 +331,6 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
         ),
       );
     }
-  }
-
-  Future<void> _extractAndQueueAllBatchLinks() async {
-    final c = widget.controller;
-    final links = List<String>.from(c.importedBatchLinks);
-    if (links.isEmpty || _batchExtractingAll) return;
-    final preset = _playlistPresets[_batchPresetIndex.clamp(0, _playlistPresets.length - 1)];
-    if (LicenseService.isFormatPro(preset) && !await _ensurePro('Full HD / 4K / 320 kbps Batch Download')) {
-      return;
-    }
-
-    setState(() {
-      _batchExtractingAll = true;
-      _batchCancelRequested = false;
-      _batchProgressDone = 0;
-      _batchProgressTotal = links.length;
-    });
-
-    int queued = 0;
-    int failed = 0;
-    for (int i = 0; i < links.length; i++) {
-      if (!mounted || _batchCancelRequested) break;
-      final url = links[i];
-      try {
-        await c.extract(url);
-        if (!mounted || _batchCancelRequested) break;
-        final media = c.currentMedia;
-        if (media != null) {
-          final isSensitive = AppController.isSensitiveMedia(media);
-          await c.startDownload(
-            media,
-            preset,
-            overrideOutputDir: _customVideoSaveDir,
-            isPrivate: _saveToPrivateVault || isSensitive,
-          );
-          queued++;
-        } else {
-          failed++;
-        }
-      } catch (_) {
-        if (_batchCancelRequested) break;
-        failed++;
-      }
-      if (mounted) {
-        setState(() => _batchProgressDone = i + 1);
-      }
-    }
-
-    final wasCancelled = _batchCancelRequested;
-    if (mounted) {
-      setState(() {
-        _batchExtractingAll = false;
-        _batchCancelRequested = false;
-      });
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            wasCancelled
-                ? 'Stopped batch import ($queued of ${links.length} queued)'
-                : (failed == 0
-                    ? 'Queued $queued downloads from ${c.importedBatchSourceName ?? '.txt file'}'
-                    : 'Queued $queued downloads ($failed failed to extract)'),
-          ),
-          behavior: SnackBarBehavior.floating,
-          action: SnackBarAction(
-            label: 'Downloads',
-            onPressed: widget.onNavigateToDownloads,
-          ),
-        ),
-      );
-    }
-  }
-
-  void _stopBatchExtraction() {
-    if (!_batchExtractingAll) return;
-    setState(() => _batchCancelRequested = true);
-    widget.controller.cancelExtract();
-  }
-
-  Widget _buildImportedBatchCard(AppController c) {
-    final links = c.importedBatchLinks;
-    final sourceName = c.importedBatchSourceName ?? 'links.txt';
-    final selectedPreset = _playlistPresets[_batchPresetIndex.clamp(0, _playlistPresets.length - 1)];
-
-    return GlassCard(
-      padding: const EdgeInsets.all(14),
-      radius: 20,
-      tintColor: AppTheme.primary.withValues(alpha: 0.08),
-      borderColor: AppTheme.primary.withValues(alpha: 0.34),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Container(
-                width: 34,
-                height: 34,
-                decoration: BoxDecoration(
-                  gradient: AppTheme.primaryGradient,
-                  borderRadius: BorderRadius.circular(10),
-                ),
-                child: const Icon(Icons.description_rounded, size: 18, color: Colors.white),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      '$sourceName • ${links.length} links',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w800),
-                    ),
-                    Text(
-                      _batchExtractingAll
-                          ? 'Extracting & queueing $_batchProgressDone / $_batchProgressTotal...'
-                          : 'Tap any link to extract individually, or queue all at once',
-                      style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondary),
-                    ),
-                  ],
-                ),
-              ),
-              if (!_batchExtractingAll)
-                IconButton(
-                  tooltip: 'Clear batch list',
-                  onPressed: c.clearImportedBatchLinks,
-                  icon: Icon(Icons.close_rounded, size: 18, color: AppTheme.textSecondary),
-                ),
-            ],
-          ),
-          const SizedBox(height: 10),
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: Row(
-              children: List.generate(_playlistPresets.length, (idx) {
-                final pItem = _playlistPresets[idx];
-                final active = idx == _batchPresetIndex;
-                return Padding(
-                  padding: const EdgeInsets.only(right: 6),
-                  child: ChoiceChip(
-                    label: Text(
-                      pItem.quality,
-                      style: TextStyle(
-                        fontSize: 11.5,
-                        fontWeight: active ? FontWeight.w800 : FontWeight.w600,
-                      ),
-                    ),
-                    selected: active,
-                    onSelected: _batchExtractingAll ? null : (_) => setState(() => _batchPresetIndex = idx),
-                  ),
-                );
-              }),
-            ),
-          ),
-          const SizedBox(height: 10),
-          ConstrainedBox(
-            constraints: const BoxConstraints(maxHeight: 220),
-            child: ListView.separated(
-              shrinkWrap: true,
-              itemCount: links.length,
-              separatorBuilder: (_, _) => Divider(height: 1, color: AppTheme.subtleBorder),
-              itemBuilder: (context, idx) {
-                final url = links[idx];
-                final isSens = AppController.isSensitiveUrl(url);
-                final displayUrl = isSens ? AppController.maskSensitiveUrl(url) : url;
-                return Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 6),
-                  child: Row(
-                    children: [
-                      Text(
-                        '${idx + 1}.',
-                        style: TextStyle(
-                          fontSize: 11.5,
-                          fontWeight: FontWeight.w800,
-                          color: AppTheme.textSecondary,
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      if (isSens) ...[
-                        const Icon(Icons.shield_rounded, size: 13.5, color: Color(0xFF9B8AFB)),
-                        const SizedBox(width: 5),
-                      ],
-                      Expanded(
-                        child: Text(
-                          displayUrl,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: 12,
-                            color: isSens ? const Color(0xFF9B8AFB) : AppTheme.textPrimary,
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 6),
-                      TextButton(
-                        onPressed: (_batchExtractingAll || c.extracting)
-                            ? null
-                            : () => _triggerExtract(url),
-                        style: TextButton.styleFrom(
-                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                          minimumSize: const Size(0, 28),
-                        ),
-                        child: const Text('Extract', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800)),
-                      ),
-                      IconButton(
-                        tooltip: 'Remove',
-                        constraints: const BoxConstraints(minWidth: 26, minHeight: 26),
-                        padding: EdgeInsets.zero,
-                        onPressed: _batchExtractingAll ? null : () => c.removeImportedBatchLink(url),
-                        icon: Icon(Icons.close_rounded, size: 15, color: AppTheme.textSecondary),
-                      ),
-                    ],
-                  ),
-                );
-              },
-            ),
-          ),
-          const SizedBox(height: 10),
-          Row(
-            children: [
-              Expanded(
-                child: FilledButton.icon(
-                  onPressed: (_batchExtractingAll || c.extracting) ? null : _extractAndQueueAllBatchLinks,
-                  style: FilledButton.styleFrom(
-                    backgroundColor: AppTheme.primary,
-                    foregroundColor: Colors.white,
-                    padding: const EdgeInsets.symmetric(vertical: 11),
-                  ),
-                  icon: _batchExtractingAll
-                      ? const SizedBox(
-                          width: 15,
-                          height: 15,
-                          child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
-                        )
-                      : const Icon(Icons.playlist_add_check_rounded, size: 18),
-                  label: Text(
-                    _batchExtractingAll
-                        ? (_batchCancelRequested
-                            ? 'Stopping...'
-                            : 'Queueing $_batchProgressDone / $_batchProgressTotal...')
-                        : 'Extract & Queue All (${links.length}) • ${selectedPreset.quality}',
-                    style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800),
-                  ),
-                ),
-              ),
-              if (_batchExtractingAll) ...[
-                const SizedBox(width: 8),
-                FilledButton.icon(
-                  onPressed: _batchCancelRequested ? null : _stopBatchExtraction,
-                  style: FilledButton.styleFrom(
-                    backgroundColor: AppTheme.rose,
-                    foregroundColor: Colors.white,
-                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
-                  ),
-                  icon: const Icon(Icons.stop_rounded, size: 18),
-                  label: const Text('Stop', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800)),
-                ),
-              ],
-            ],
-          ),
-        ],
-      ),
-    );
   }
 
   Future<void> _pasteAndExtract() async {
@@ -1563,10 +1295,15 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
               ),
             ),
 
-            // BATCH LINKS IMPORTED FROM .TXT FILE
+            // BATCH LINKS IMPORTED FROM .TXT FILE (Extract all -> per-video Video/MP3/SRT -> Bulk Download)
             if (c.importedBatchLinks.isNotEmpty) ...[
               const SizedBox(height: 14),
-              _buildImportedBatchCard(c),
+              BatchExtractPanel(
+                controller: c,
+                customSaveDir: _customVideoSaveDir,
+                saveToPrivateVault: _saveToPrivateVault,
+                onNavigateToDownloads: widget.onNavigateToDownloads,
+              ),
             ],
 
             // LIVE ACTIVE DOWNLOAD TELEMETRY BANNER

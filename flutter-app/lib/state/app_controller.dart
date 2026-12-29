@@ -1553,6 +1553,23 @@ class AppController extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Extracts full `MediaInfo` (including HTML mirror `.vtt`/`.srt` subtitles)
+  /// for a single link inside a `.txt` batch without clobbering `currentMedia`.
+  Future<MediaInfo> extractMediaForBatch(String url) async {
+    MediaInfo info = await _engine.extractInfo(url);
+    if (info.subtitles.isEmpty) {
+      final scanUrl = info.webpageUrl.isNotEmpty ? info.webpageUrl : url;
+      final htmlSubs = await SubtitleAiService.discoverHtmlSubtitles(
+        scanUrl,
+        userAgent: info.userAgent,
+      );
+      if (htmlSubs.isNotEmpty) {
+        info = info.copyWith(subtitles: htmlSubs);
+      }
+    }
+    return info;
+  }
+
   /// Replaces sensitive words in a title with `***` for shoulder-surfing privacy.
   static String maskSensitiveTitle(String rawTitle) {
     final words = rawTitle.trim().split(RegExp(r'\s+')).where((w) => w.isNotEmpty).toList();

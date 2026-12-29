@@ -18,6 +18,7 @@ import 'package:media_downloader/services/update_checker.dart';
 import 'package:media_downloader/services/velo_share_server.dart';
 import 'package:media_downloader/state/app_controller.dart';
 import 'package:media_downloader/ui/app_theme.dart';
+import 'package:media_downloader/ui/batch_extract_panel.dart';
 import 'package:media_downloader/ui/onboarding_tour.dart';
 import 'package:media_downloader/ui/quick_radar_widget.dart';
 
@@ -1259,5 +1260,30 @@ How are you doing?
     final srt = SubtitleAiService.convertVttToSrt(sampleVtt);
     expect(srt, contains('1\n00:00:01,250 --> 00:00:03,800\nHello there!'));
     expect(srt, contains('2\n00:00:04,000 --> 00:00:06,500\nHow are you doing?'));
+  });
+
+  test('BatchVideoSelection.pickMatchingFormat selects closest video resolution or MP3 bitrate', () {
+    final sample = jsonEncode({
+      'id': 'b1',
+      'title': 'Batch Sample',
+      'extractor_key': 'Youtube',
+      'duration': 120,
+      'formats': [
+        {'format_id': '137', 'ext': 'mp4', 'height': 1080, 'vcodec': 'avc1', 'acodec': 'none', 'filesize': 40000000},
+        {'format_id': '22', 'ext': 'mp4', 'height': 720, 'vcodec': 'avc1', 'acodec': 'mp4a', 'filesize': 20000000},
+        {'format_id': '18', 'ext': 'mp4', 'height': 360, 'vcodec': 'avc1', 'acodec': 'mp4a', 'filesize': 8000000},
+        {'format_id': '140', 'ext': 'm4a', 'vcodec': 'none', 'acodec': 'mp4a', 'abr': 128, 'filesize': 2000000},
+      ],
+    });
+    final media = parseYtDlpJson(sample, 'https://youtu.be/b1');
+
+    final p720 = BatchVideoSelection.pickMatchingFormat(media, '720p');
+    expect(p720.mode, 'video');
+    expect(p720.format?.height, 720);
+
+    final pMp3 = BatchVideoSelection.pickMatchingFormat(media, 'mp3_320');
+    expect(pMp3.mode, 'audio');
+    expect(pMp3.format?.isMp3, isTrue);
+    expect(pMp3.format?.mp3Bitrate, 320);
   });
 }
