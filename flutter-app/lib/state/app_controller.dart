@@ -2590,6 +2590,65 @@ class AppController extends ChangeNotifier {
       return;
     }
 
+    // SRT-only / Translated-SRT tasks MUST retry via the subtitle-only pipeline (NEVER download video!)
+    if (task.ext.toLowerCase() == 'srt') {
+      final origLang = task.subtitleLang ?? task.aiSubtitleLang ?? 'en';
+      final hasTranslateTarget = task.generateAiSubtitles &&
+          task.aiSubtitleLang != null &&
+          task.aiSubtitleLang!.isNotEmpty &&
+          task.subtitleLang != null &&
+          task.subtitleLang!.isNotEmpty &&
+          (task.formatLabel.startsWith('Translated SRT') ||
+              (task.subtitleUrl != null && task.subtitleUrl!.isNotEmpty));
+      final useAiAudio = task.generateAiSubtitles && !hasTranslateTarget;
+
+      task.status = DownloadStatus.downloading;
+      task.progress = 10;
+      task.speed = '';
+      task.eta = '';
+      task.downloadedText = '';
+      task.error = null;
+      task.statusLine = hasTranslateTarget
+          ? 'Retrying original subtitle translation...'
+          : (useAiAudio ? 'Retrying AI subtitle generation...' : 'Retrying .SRT subtitle download...');
+      notifyListeners();
+      await _saveHistory();
+
+      final syntheticMedia = MediaInfo(
+        url: task.url,
+        webpageUrl: task.referer ?? task.url,
+        id: task.id,
+        title: task.title,
+        thumbnail: task.thumbnail,
+        duration: 0,
+        durationString: task.durationString,
+        uploader: '',
+        channelUrl: '',
+        viewCount: null,
+        likeCount: null,
+        commentCount: null,
+        uploadDate: null,
+        description: null,
+        maxResolution: null,
+        platform: task.platform,
+        videoFormats: const [],
+        audioFormats: const [],
+        language: task.sourceLanguage,
+        referer: task.referer,
+        userAgent: task.userAgent,
+      );
+
+      unawaited(_executeSubtitleOnlyTask(
+        task,
+        syntheticMedia,
+        langCode: origLang,
+        useAi: useAiAudio,
+        sourceTrackUrl: task.subtitleUrl,
+        translateToLang: hasTranslateTarget ? task.aiSubtitleLang : null,
+      ));
+      return;
+    }
+
     task.status = DownloadStatus.queued;
     task.progress = 0;
     task.speed = '';

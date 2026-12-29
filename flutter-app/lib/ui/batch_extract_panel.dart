@@ -131,6 +131,7 @@ class BatchExtractPanel extends StatefulWidget {
 class _BatchExtractPanelState extends State<BatchExtractPanel> {
   final List<BatchVideoSelection> _items = [];
   final Set<String> _revealedThumbUrls = {};
+  final Set<String> _savingThumbUrls = {};
   int _lastSyncedVersion = -1;
   bool _extractingBatch = false;
   bool _cancelRequested = false;
@@ -402,6 +403,119 @@ class _BatchExtractPanelState extends State<BatchExtractPanel> {
     );
   }
 
+  Future<void> _saveBatchItemThumbnail(MediaInfo media, String itemUrl) async {
+    if (_savingThumbUrls.contains(itemUrl)) return;
+    setState(() => _savingThumbUrls.add(itemUrl));
+    try {
+      final savedPath = await widget.controller.saveThumbnail(
+        media,
+        overrideOutputDir: widget.customSaveDir,
+      );
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Thumbnail saved: ${savedPath.split(RegExp(r'[/\\]')).last}'),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Could not save thumbnail: ${e.toString().replaceFirst('Exception: ', '')}'),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _savingThumbUrls.remove(itemUrl));
+    }
+  }
+
+  void _showLargeThumbnailPreview(MediaInfo media, String itemUrl) {
+    final thumbUrl = media.thumbnail;
+    if (thumbUrl == null || thumbUrl.isEmpty) return;
+    showDialog<void>(
+      context: context,
+      barrierColor: Colors.black.withValues(alpha: 0.88),
+      builder: (ctx) => Dialog(
+        backgroundColor: Colors.transparent,
+        insetPadding: const EdgeInsets.all(16),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 960, maxHeight: 720),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      media.title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  FilledButton.icon(
+                    onPressed: _savingThumbUrls.contains(itemUrl)
+                        ? null
+                        : () {
+                            Navigator.of(ctx).pop();
+                            _saveBatchItemThumbnail(media, itemUrl);
+                          },
+                    style: FilledButton.styleFrom(
+                      backgroundColor: AppTheme.primary,
+                      foregroundColor: Colors.white,
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                    ),
+                    icon: const Icon(Icons.download_rounded, size: 16),
+                    label: const Text('Save', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800)),
+                  ),
+                  const SizedBox(width: 6),
+                  IconButton(
+                    tooltip: 'Close',
+                    onPressed: () => Navigator.of(ctx).pop(),
+                    icon: const Icon(Icons.close_rounded, color: Colors.white),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Flexible(
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(18),
+                  child: Container(
+                    color: Colors.black,
+                    child: InteractiveViewer(
+                      minScale: 1.0,
+                      maxScale: 4.0,
+                      child: Image.network(
+                        thumbUrl,
+                        fit: BoxFit.contain,
+                        errorBuilder: (_, _, _) => const Padding(
+                          padding: EdgeInsets.all(40),
+                          child: Icon(Icons.broken_image_outlined, size: 48, color: Colors.white54),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 6),
+              const Text(
+                'Pinch or scroll to zoom',
+                style: TextStyle(color: Colors.white60, fontSize: 11.5),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   Future<void> _openPerVideoFormatPicker(BatchVideoSelection item) async {
     final media = item.media;
     if (media == null) return;
@@ -616,19 +730,15 @@ class _BatchExtractPanelState extends State<BatchExtractPanel> {
             ),
           ],
 
-          const SizedBox(height: 10),
+          const SizedBox(height: 12),
 
-          // Bounded Smooth Scrollable List of Compact Per-Video Cards (never makes page too long!)
-          ConstrainedBox(
-            constraints: BoxConstraints(
-              maxHeight: MediaQuery.of(context).size.width >= 700 ? 400 : 360,
-            ),
-            child: ListView.separated(
-              shrinkWrap: true,
-              itemCount: _items.length,
-              separatorBuilder: (_, _) => const SizedBox(height: 8),
-              itemBuilder: (context, idx) => _buildBatchItemCard(_items[idx], idx),
-            ),
+          // Full-size single-link-style per-video cards (natural page scroll, zero cramped inner box)
+          ListView.separated(
+            shrinkWrap: true,
+            physics: const NeverScrollableScrollPhysics(),
+            itemCount: _items.length,
+            separatorBuilder: (_, _) => const SizedBox(height: 12),
+            itemBuilder: (context, idx) => _buildBatchItemCard(_items[idx], idx),
           ),
 
           // Sticky Bottom Bulk Download Bar
@@ -749,167 +859,358 @@ class _BatchExtractPanelState extends State<BatchExtractPanel> {
       );
     }
 
-    // Extracted Compact Video Card (Thumbnail + Title + Per-Video Chosen Format + Picker)
+    // Full-size Single-Link-Style Video Card (Large 16:9 Thumbnail + Zoom + Save Thumbnail + Full Details + Format Picker)
     final isSens = AppController.isSensitiveMedia(media);
     final shieldActive = isSens && !_revealedThumbUrls.contains(item.url);
     final displayTitle = shieldActive ? AppController.maskSensitiveTitle(media.title) : media.title;
+    final canZoomThumb = !shieldActive && media.thumbnail != null && media.thumbnail!.isNotEmpty;
+    final savingThumb = _savingThumbUrls.contains(item.url);
     final modeColor = item.mode == 'srt'
         ? AppTheme.amber
         : (item.mode == 'audio' ? AppTheme.cyan : AppTheme.primary);
 
-    return InkWell(
-      onTap: () => _openPerVideoFormatPicker(item),
-      borderRadius: BorderRadius.circular(14),
-      child: Container(
-        padding: const EdgeInsets.all(9),
-        decoration: BoxDecoration(
-          color: item.selected
-              ? AppTheme.surface.withValues(alpha: 0.85)
-              : AppTheme.surface.withValues(alpha: 0.40),
-          borderRadius: BorderRadius.circular(14),
-          border: Border.all(
-            color: item.selected
-                ? modeColor.withValues(alpha: 0.36)
-                : AppTheme.subtleBorder,
-          ),
-        ),
-        child: Row(
-          children: [
-            Checkbox(
-              value: item.selected,
-              visualDensity: VisualDensity.compact,
-              onChanged: (v) => setState(() => item.selected = v ?? true),
-            ),
-            GestureDetector(
-              onTap: isSens
-                  ? () => setState(() {
-                        if (shieldActive) {
-                          _revealedThumbUrls.add(item.url);
-                        } else {
-                          _revealedThumbUrls.remove(item.url);
-                        }
-                      })
-                  : null,
+    return GlassCard(
+      padding: const EdgeInsets.all(14),
+      radius: 18,
+      tintColor: item.selected
+          ? AppTheme.surface.withValues(alpha: 0.72)
+          : AppTheme.surface.withValues(alpha: 0.35),
+      borderColor: item.selected
+          ? modeColor.withValues(alpha: 0.38)
+          : AppTheme.subtleBorder,
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final wide = constraints.maxWidth >= 560;
+          Widget rawThumbImage = media.thumbnail != null
+              ? Image.network(
+                  media.thumbnail!,
+                  fit: BoxFit.cover,
+                  errorBuilder: (_, _, _) => Center(
+                    child: Icon(Icons.movie_outlined, size: 38, color: AppTheme.textSecondary),
+                  ),
+                )
+              : Center(
+                  child: Icon(Icons.movie_outlined, size: 38, color: AppTheme.textSecondary),
+                );
+          if (shieldActive) {
+            rawThumbImage = AppTheme.liteMode
+                ? Container(
+                    color: const Color(0xFF0E1428),
+                    child: const Center(
+                      child: Icon(Icons.shield_rounded, size: 38, color: shieldViolet),
+                    ),
+                  )
+                : ImageFiltered(
+                    imageFilter: ImageFilter.blur(sigmaX: 22, sigmaY: 22),
+                    child: rawThumbImage,
+                  );
+          }
+
+          final thumbWidget = MouseRegion(
+            cursor: (isSens || canZoomThumb)
+                ? SystemMouseCursors.click
+                : SystemMouseCursors.basic,
+            child: GestureDetector(
+              onTap: shieldActive
+                  ? () => setState(() => _revealedThumbUrls.add(item.url))
+                  : (canZoomThumb ? () => _showLargeThumbnailPreview(media, item.url) : null),
               child: ClipRRect(
-                borderRadius: BorderRadius.circular(10),
-                child: SizedBox(
-                  width: 86,
-                  height: 50,
+                borderRadius: BorderRadius.circular(14),
+                child: AspectRatio(
+                  aspectRatio: 16 / 9,
                   child: Stack(
                     fit: StackFit.expand,
                     children: [
-                      if (media.thumbnail != null)
-                        shieldActive
-                            ? ImageFiltered(
-                                imageFilter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
-                                child: Image.network(media.thumbnail!, fit: BoxFit.cover),
-                              )
-                            : Image.network(
-                                media.thumbnail!,
-                                fit: BoxFit.cover,
-                                errorBuilder: (_, _, _) => Container(
-                                  color: AppTheme.surfaceLight,
-                                  child: Icon(Icons.movie_outlined, size: 18, color: AppTheme.textSecondary),
-                                ),
-                              )
-                      else
-                        Container(
-                          color: AppTheme.surfaceLight,
-                          child: Icon(Icons.movie_outlined, size: 18, color: AppTheme.textSecondary),
+                      Container(color: AppTheme.surfaceLight),
+                      rawThumbImage,
+                      Positioned.fill(
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            gradient: LinearGradient(
+                              begin: Alignment.topCenter,
+                              end: Alignment.bottomCenter,
+                              colors: shieldActive
+                                  ? [
+                                      Colors.black.withValues(alpha: 0.42),
+                                      Colors.black.withValues(alpha: 0.36),
+                                      Colors.black.withValues(alpha: 0.62),
+                                    ]
+                                  : [
+                                      Colors.black.withValues(alpha: 0.18),
+                                      Colors.transparent,
+                                      Colors.black.withValues(alpha: 0.55),
+                                    ],
+                            ),
+                          ),
                         ),
+                      ),
                       if (shieldActive)
-                        Container(
-                          color: Colors.black.withValues(alpha: 0.45),
-                          alignment: Alignment.center,
-                          child: const Icon(Icons.visibility_off_rounded, size: 15, color: shieldViolet),
+                        Center(
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
+                            decoration: BoxDecoration(
+                              color: Colors.black.withValues(alpha: 0.72),
+                              borderRadius: BorderRadius.circular(99),
+                              border: Border.all(color: shieldViolet.withValues(alpha: 0.55)),
+                            ),
+                            child: const Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(Icons.visibility_off_rounded, size: 14, color: shieldViolet),
+                                SizedBox(width: 6),
+                                Text(
+                                  'Protected • Tap to Peek',
+                                  style: TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w800,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      Positioned(
+                        top: 8,
+                        left: 8,
+                        child: _batchOverlayPill(shieldActive ? 'Protected' : media.platform),
+                      ),
+                      if (media.maxResolution != null)
+                        Positioned(
+                          top: 8,
+                          right: 8,
+                          child: _batchOverlayPill(
+                            media.maxResolution!,
+                            bg: AppTheme.primary.withValues(alpha: 0.90),
+                          ),
+                        ),
+                      if (canZoomThumb)
+                        Positioned(
+                          bottom: 8,
+                          left: 8,
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3.5),
+                            decoration: BoxDecoration(
+                              color: Colors.black.withValues(alpha: 0.65),
+                              borderRadius: BorderRadius.circular(7),
+                              border: Border.all(color: Colors.white.withValues(alpha: 0.18)),
+                            ),
+                            child: const Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(Icons.zoom_in_rounded, size: 12.5, color: Colors.white),
+                                SizedBox(width: 4),
+                                Text(
+                                  'Preview',
+                                  style: TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.w700),
+                                ),
+                              ],
+                            ),
+                          ),
                         ),
                       if (media.durationString.isNotEmpty)
                         Positioned(
-                          right: 3,
-                          bottom: 3,
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
-                            decoration: BoxDecoration(
-                              color: Colors.black.withValues(alpha: 0.78),
-                              borderRadius: BorderRadius.circular(4),
-                            ),
-                            child: Text(
-                              media.durationString,
-                              style: const TextStyle(color: Colors.white, fontSize: 9, fontWeight: FontWeight.w800),
-                            ),
-                          ),
+                          bottom: 8,
+                          right: 8,
+                          child: _batchOverlayPill(media.durationString),
                         ),
                     ],
                   ),
                 ),
               ),
             ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Column(
+          );
+
+          final infoCol = Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
-                    displayTitle,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800),
+                  Checkbox(
+                    value: item.selected,
+                    visualDensity: VisualDensity.compact,
+                    onChanged: (v) => setState(() => item.selected = v ?? true),
                   ),
-                  const SizedBox(height: 3),
-                  Row(
-                    children: [
-                      Flexible(
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2.5),
-                          decoration: BoxDecoration(
-                            color: modeColor.withValues(alpha: 0.16),
-                            borderRadius: BorderRadius.circular(7),
-                            border: Border.all(color: modeColor.withValues(alpha: 0.42)),
-                          ),
-                          child: Text(
-                            item.summaryLabel(),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontSize: 10.5,
-                              fontWeight: FontWeight.w800,
-                              color: modeColor,
-                            ),
-                          ),
-                        ),
+                  Expanded(
+                    child: Padding(
+                      padding: const EdgeInsets.only(top: 4),
+                      child: Text(
+                        '${idx + 1}. $displayTitle',
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w800, height: 1.25),
                       ),
-                      if (media.subtitles.isNotEmpty) ...[
-                        const SizedBox(width: 6),
-                        Icon(Icons.subtitles_rounded, size: 13, color: AppTheme.emerald),
-                      ],
-                    ],
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: 'Remove from batch',
+                    constraints: const BoxConstraints(minWidth: 30, minHeight: 30),
+                    padding: EdgeInsets.zero,
+                    onPressed: () {
+                      setState(() => _items.remove(item));
+                      widget.controller.removeImportedBatchLink(item.url);
+                    },
+                    icon: Icon(Icons.close_rounded, size: 17, color: AppTheme.textSecondary),
                   ),
                 ],
               ),
-            ),
-            const SizedBox(width: 6),
-            OutlinedButton(
-              onPressed: () => _openPerVideoFormatPicker(item),
-              style: OutlinedButton.styleFrom(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                minimumSize: const Size(0, 30),
-                side: BorderSide(color: modeColor.withValues(alpha: 0.45)),
+              const SizedBox(height: 6),
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  if (media.uploader.isNotEmpty && !shieldActive)
+                    _batchMetaChip(Icons.person_outline_rounded, media.uploader),
+                  if (media.durationString.isNotEmpty)
+                    _batchMetaChip(Icons.schedule_rounded, media.durationString),
+                  if (media.viewCount != null)
+                    _batchMetaChip(Icons.visibility_outlined, '${_formatViews(media.viewCount!)} views'),
+                  _batchMetaChip(
+                    media.subtitles.isNotEmpty ? Icons.subtitles_rounded : Icons.subtitles_off_rounded,
+                    media.subtitles.isNotEmpty
+                        ? '${media.subtitles.length} original subs'
+                        : 'No original subs',
+                    color: media.subtitles.isNotEmpty ? AppTheme.emerald : AppTheme.textSecondary,
+                  ),
+                ],
               ),
-              child: const Text('Format ▾', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800)),
-            ),
-            IconButton(
-              tooltip: 'Remove',
-              constraints: const BoxConstraints(minWidth: 26, minHeight: 26),
-              padding: EdgeInsets.zero,
-              onPressed: () {
-                setState(() => _items.remove(item));
-                widget.controller.removeImportedBatchLink(item.url);
-              },
-              icon: Icon(Icons.close_rounded, size: 15, color: AppTheme.textSecondary),
-            ),
-          ],
-        ),
+              const SizedBox(height: 10),
+              // Selected format summary + Per-video action buttons (same features as single-link card!)
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                    decoration: BoxDecoration(
+                      color: modeColor.withValues(alpha: 0.16),
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: modeColor.withValues(alpha: 0.45)),
+                    ),
+                    child: Text(
+                      item.summaryLabel(),
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w800,
+                        color: modeColor,
+                      ),
+                    ),
+                  ),
+                  FilledButton.icon(
+                    onPressed: () => _openPerVideoFormatPicker(item),
+                    style: FilledButton.styleFrom(
+                      backgroundColor: AppTheme.primary,
+                      foregroundColor: Colors.white,
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                    ),
+                    icon: const Icon(Icons.tune_rounded, size: 15),
+                    label: const Text('Video / MP3 / SRT', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800)),
+                  ),
+                  if (media.thumbnail != null && media.thumbnail!.isNotEmpty)
+                    OutlinedButton.icon(
+                      onPressed: savingThumb ? null : () => _saveBatchItemThumbnail(media, item.url),
+                      style: OutlinedButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 8),
+                      ),
+                      icon: savingThumb
+                          ? const SizedBox(
+                              width: 13,
+                              height: 13,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : Icon(Icons.image_outlined, size: 15, color: AppTheme.accentHighlight),
+                      label: Text(
+                        savingThumb ? 'Saving...' : 'Save Thumbnail',
+                        style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700),
+                      ),
+                    ),
+                  if (isSens)
+                    OutlinedButton.icon(
+                      onPressed: () => setState(() {
+                        if (shieldActive) {
+                          _revealedThumbUrls.add(item.url);
+                        } else {
+                          _revealedThumbUrls.remove(item.url);
+                        }
+                      }),
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: shieldViolet,
+                        side: BorderSide(color: shieldViolet.withValues(alpha: 0.45)),
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                      ),
+                      icon: Icon(
+                        shieldActive ? Icons.visibility_rounded : Icons.visibility_off_rounded,
+                        size: 14,
+                      ),
+                      label: Text(
+                        shieldActive ? 'Peek' : 'Hide',
+                        style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700),
+                      ),
+                    ),
+                ],
+              ),
+            ],
+          );
+
+          if (wide) {
+            return Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                SizedBox(width: 248, child: thumbWidget),
+                const SizedBox(width: 14),
+                Expanded(child: infoCol),
+              ],
+            );
+          }
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              thumbWidget,
+              const SizedBox(height: 12),
+              infoCol,
+            ],
+          );
+        },
       ),
+    );
+  }
+
+  String _formatViews(int count) {
+    if (count >= 1000000000) return '${(count / 1000000000).toStringAsFixed(1)}B';
+    if (count >= 1000000) return '${(count / 1000000).toStringAsFixed(1)}M';
+    if (count >= 1000) return '${(count / 1000).toStringAsFixed(1)}K';
+    return '$count';
+  }
+
+  Widget _batchOverlayPill(String text, {Color? bg}) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 7.5, vertical: 3),
+      decoration: BoxDecoration(
+        color: bg ?? Colors.black.withValues(alpha: 0.72),
+        borderRadius: BorderRadius.circular(7),
+      ),
+      child: Text(
+        text,
+        style: const TextStyle(color: Colors.white, fontSize: 10.5, fontWeight: FontWeight.w800),
+      ),
+    );
+  }
+
+  Widget _batchMetaChip(IconData icon, String text, {Color? color}) {
+    final c = color ?? AppTheme.textSecondary;
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Icon(icon, size: 13.5, color: c),
+        const SizedBox(width: 4),
+        Text(
+          text,
+          style: TextStyle(fontSize: 11.5, color: c, fontWeight: FontWeight.w600),
+        ),
+      ],
     );
   }
 }
