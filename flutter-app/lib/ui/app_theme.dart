@@ -135,6 +135,8 @@ class AppTheme {
       behavior: SnackBarBehavior.floating,
       elevation: 10,
       backgroundColor: dark ? const Color(0xFF101933) : const Color(0xFF1E293B),
+      actionTextColor: const Color(0xFF38BDF8),
+      actionBackgroundColor: const Color(0xFF38BDF8).withValues(alpha: 0.14),
       contentTextStyle: const TextStyle(
         color: Color(0xFFF8FAFC),
         fontSize: 13,

@@ -1136,6 +1136,16 @@ Yeah, he packed his bags before sunrise.
     expect(badSi.reasons['2'], 'wrong_script');
     expect(badSi.reasons['3'], 'missing');
 
+    // Reject foreign script leakage (e.g. Korean Hangul leaking into Sinhala output)
+    final leakSi = SubtitleAiService.validateChunkTranslations(
+      parsed.take(1).toList(),
+      {'1': 'පොඩ්ඩක් ඉන්න 아니 ඔයා කියන්නේ'},
+      'en',
+      'si',
+    );
+    expect(leakSi.accepted, isEmpty);
+    expect(leakSi.reasons['1'], 'foreign_script_leak');
+
     // Reject degenerate duplicate translations across distinct source lines
     final dupSi = SubtitleAiService.validateChunkTranslations(
       parsed,

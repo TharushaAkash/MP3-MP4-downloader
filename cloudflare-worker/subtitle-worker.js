@@ -39,6 +39,10 @@ const SCRIPT_REGEX = {
   zh: /[\u4E00-\u9FFF]/,
 };
 
+// Detects foreign script leakage (Korean Hangul, CJK, Cyrillic, Arabic, Thai, Devanagari)
+// inside Sinhala (`si`) or Tamil (`ta`) translations so Stage 3 automatically retries them.
+const FOREIGN_SCRIPT_LEAK_REGEX = /[\uAC00-\uD7AF\u1100-\u11FF\u3130-\u318F\u3040-\u30FF\u4E00-\u9FFF\u0400-\u04FF\u0600-\u06FF\u0E00-\u0E7F\u0900-\u097F]/;
+
 const GEMINI_MODELS = ['gemini-flash-lite-latest', 'gemini-flash-latest'];
 
 const GEMINI_SAFETY_SETTINGS = [
@@ -577,20 +581,22 @@ function buildTranslationPrompt(items, contextBefore, contextAfter, sourceLang, 
 
   if (targetLang === 'si') {
     systemLines.push(
-      'SRI LANKAN SPOKEN SINHALA (කටවහර) STYLE RULES — MANDATORY:',
-      '- Write like real Sri Lankans actually speak in movies, TV dramas, and everyday life (කටවහර). NEVER use stiff textbook/written/news Sinhala (ලිඛිත භාෂාව).',
-      '- Use natural spoken pronouns: මම, ඔයා, එයා, අපි, ඒගොල්ලො, මේක, ඒක — AVOID bookish ඔහු, ඇය, ඔවුන්, නුඹ.',
-      '- Use natural spoken verb endings: ගියා, ආවා, කිව්වා, බෑ/බැහැ, ඕනෙ, වෙනවා, ඉන්නවා, කරන්නෙ, දන්නවද, නැද්ද, පුළුවන් — AVOID bookish endings like ගියේය, පැවසීය, නොහැකිය, යුතුය, ආරම්භ වේ, සිදු කරයි.',
-      '- Adapt tone to match the characters\' emotions and relationship (use natural Sri Lankan words like මචං, බං, අනේ, යමන්, හරි හරි, නේද, පොඩ්ඩක් where appropriate).',
-      '- NEVER transliterate common English words awkwardly into Sinhala letters (e.g. NEVER write "ගුඩ්බායි", "බෑග්ස්", "සොරි වෙන්න"). Use natural Sinhala phrasing instead.',
+      'SRI LANKAN SPOKEN SINHALA (කටවහර) STRICT RULES — MANDATORY FOR EVERY SINGLE LINE:',
+      '- Write ONLY in natural, everyday Spoken Sri Lankan Sinhala (කටවහර). NEVER drift into stiff textbook/formal Sinhala (ලිඛිත භාෂාව) halfway through.',
+      '- STRICTLY BAN formal/book words: "කිසිවක්", "නමුත්", "ඉතා", "අලස", "සත්‍යයම", "ඔහු", "ඇය", "ඔවුන්", "ගියේය", "පැවසීය", "නොහැකිය", "යුතුය", "ආරම්භ වේ".',
+      '- ALWAYS use casual spoken equivalents instead: "මුකුත්", "ඒත්", "හරිම/මාර", "කම්මැලියි", "ඇත්තටම", "එයා", "ඒගොල්ලො", "ගියා", "කිව්වා", "බෑ", "ඕනෙ".',
+      '- Match the characters\' emotions and relationship naturally (use words like මචං, බං, අනේ, යමන්, හරි හරි, නේද, පොඩ්ඩක් where appropriate).',
+      '- Use ONLY Sinhala Unicode characters and basic punctuation. NEVER output Korean Hangul, Chinese, Japanese, Arabic, or any other foreign script!',
+      '- NEVER transliterate common English words awkwardly (e.g. NEVER write "ගුඩ්බායි", "බෑග්ස්", "සොරි වෙන්න").',
       '- Match these EXACT spoken Sri Lankan movie subtitle examples:',
+      '  * "Nothing at all." -> "මුකුත්ම නෑ."',
       '  * "Let\'s go to bed." -> "යමන් නිදාගන්න."',
       '  * "Dude, I can explain." -> "මචං, මට පැහැදිලි කරන්න පුළුවන්."',
+      '  * "I\'m very lazy, the truth." -> "මට නම් මාර කම්මැලියි ඇත්තටම."',
       '  * "I\'ll see you later!" -> "පස්සෙ සෙට් වෙමු!"',
       '  * "It\'s too much, man." -> "ඒක ටිකක් වැඩියි බං."',
       '  * "Wait, are you serious right now?" -> "ඉන්න පොඩ්ඩක්, ඔයා ඇත්තටමද මේ කියන්නේ?"',
-      '  * "He walked out without even saying goodbye." -> "එයා කාටවත් මුකුත් කියන්නෙවත් නැතුව යන්න ගියා."',
-      '  * "We need to leave right now before the rain starts." -> "වහින්න කලින් අපි දැන්ම යන්න ඕනෙ."'
+      '  * "He walked out without even saying goodbye." -> "එයා කාටවත් මුකුත් කියන්නෙවත් නැතුව යන්න ගියා."'
     );
   }
 
@@ -630,7 +636,8 @@ async function callGeminiTranslate(systemPrompt, userContent, model, apiKey) {
         system_instruction: { parts: [{ text: systemPrompt }] },
         contents: [{ role: 'user', parts: [{ text: userContent }] }],
         generationConfig: {
-          temperature: 0.3,
+          temperature: 0.4,
+          topP: 0.9,
           maxOutputTokens: 8192,
           responseMimeType: 'application/json',
         },
@@ -721,6 +728,9 @@ function validateEntry(originalText, translatedText, sourceLang, targetLang) {
     const scriptRx = SCRIPT_REGEX[targetLang];
     if (scriptRx && !scriptRx.test(cleaned)) {
       return { ok: false, reason: 'wrong_script' };
+    }
+    if ((targetLang === 'si' || targetLang === 'ta') && FOREIGN_SCRIPT_LEAK_REGEX.test(cleaned)) {
+      return { ok: false, reason: 'foreign_script_leak' };
     }
   }
 

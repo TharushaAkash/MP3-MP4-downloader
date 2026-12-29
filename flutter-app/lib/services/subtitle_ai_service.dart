@@ -114,6 +114,10 @@ class SubtitleAiService {
     'zh': RegExp(r'[\u4E00-\u9FFF]'),
   };
 
+  static final RegExp _foreignScriptLeakRegex = RegExp(
+    r'[\uAC00-\uD7AF\u1100-\u11FF\u3130-\u318F\u3040-\u30FF\u4E00-\u9FFF\u0400-\u04FF\u0600-\u06FF\u0E00-\u0E7F\u0900-\u097F]',
+  );
+
   static String normalizeLangCode(String raw) {
     final s = raw.trim().toLowerCase();
     if (s.isEmpty || s == 'auto' || s == 'original') return 'auto';
@@ -426,6 +430,9 @@ class SubtitleAiService {
       if (scriptRx != null && !scriptRx.hasMatch(cleaned)) {
         return (false, 'wrong_script');
       }
+      if ((targetLang == 'si' || targetLang == 'ta') && _foreignScriptLeakRegex.hasMatch(cleaned)) {
+        return (false, 'foreign_script_leak');
+      }
     }
 
     return (true, cleaned);
@@ -617,11 +624,12 @@ class SubtitleAiService {
     ];
     if (targetLang == 'si') {
       systemLines.addAll([
-        'SRI LANKAN SPOKEN SINHALA (කටවහර) STYLE RULES — MANDATORY:',
-        '- Write like real Sri Lankans actually speak in movies and everyday life (කටවහර), NEVER stiff formal/bookish written Sinhala (ලිඛිත භාෂාව).',
-        '- Use natural spoken pronouns (මම, ඔයා, එයා, අපි, ඒගොල්ලො) instead of bookish ඔහු, ඇය, ඔවුන්.',
-        '- Use natural spoken verb endings (ගියා, කිව්වා, බැහැ/බෑ, ඕනෙ, වෙනවා, කරන්නෙ, දන්නවද, නැද්ද) instead of stiff written endings (ගියේය, පැවසීය, නොහැකිය, යුතුය, ආරම්භ වේ).',
-        '- Example GOOD spoken style: "වහින්න කලින් අපි දැන්ම යන්න ඕනෙ." (NOT "වර්ෂාව ආරම්භ වීමට පෙර අපි දැන්ම පිටවිය යුතුයි.")',
+        'SRI LANKAN SPOKEN SINHALA (කටවහර) STRICT RULES — MANDATORY:',
+        '- Write ONLY in natural, everyday Spoken Sinhala (කටවහර). NEVER drift into formal/book Sinhala (ලිඛිත භාෂාව).',
+        '- STRICTLY BAN formal words: "කිසිවක්", "නමුත්", "ඉතා", "අලස", "සත්‍යයම", "ඔහු", "ඇය", "ඔවුන්". Use casual spoken words: "මුකුත්", "ඒත්", "හරිම/මාර", "කම්මැලියි", "ඇත්තටම", "එයා", "ඒගොල්ලො".',
+        '- Match characters\' emotions naturally (මචං, බං, අනේ, යමන්, හරි හරි where appropriate).',
+        '- Use ONLY Sinhala Unicode characters and English punctuation. NEVER output Korean Hangul or any foreign script!',
+        '- Examples: "Nothing at all." -> "මුකුත්ම නෑ.", "Let\'s go to bed." -> "යමන් නිදාගන්න.", "Dude, I can explain." -> "මචං, මට පැහැදිලි කරන්න පුළුවන්.", "I\'m very lazy, the truth." -> "මට නම් මාර කම්මැලියි ඇත්තටම."',
       ]);
     }
     if (isRetry) {
@@ -653,7 +661,8 @@ class SubtitleAiService {
           },
           jsonEncode({
             'model': model,
-            'temperature': 0.3,
+            'temperature': 0.4,
+            'top_p': 0.9,
             'response_format': {'type': 'json_object'},
             'messages': [
               {'role': 'system', 'content': systemLines.join('\n')},

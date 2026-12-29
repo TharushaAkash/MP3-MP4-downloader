@@ -32,6 +32,7 @@ class DownloadsView extends StatefulWidget {
 class _DownloadsViewState extends State<DownloadsView> {
   _DownloadFilter _filter = _DownloadFilter.all;
   bool _viewingVault = false;
+  bool _vaultRevealAll = false;
   final Set<String> _revealedSensitiveIds = {};
 
   Future<void> _openVault() async {
@@ -69,6 +70,8 @@ class _DownloadsViewState extends State<DownloadsView> {
     widget.controller.lockVault();
     setState(() {
       _viewingVault = false;
+      _vaultRevealAll = false;
+      _revealedSensitiveIds.clear();
       _filter = _DownloadFilter.all;
     });
   }
@@ -209,7 +212,31 @@ class _DownloadsViewState extends State<DownloadsView> {
                       if (inVault) ...[
                         OutlinedButton.icon(
                           onPressed: () => setState(() {
+                            _vaultRevealAll = !_vaultRevealAll;
+                            _revealedSensitiveIds.clear();
+                          }),
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: _vaultRevealAll ? AppTheme.amber : const Color(0xFF9B8AFB),
+                            side: BorderSide(
+                              color: (_vaultRevealAll ? AppTheme.amber : const Color(0xFF9B8AFB))
+                                  .withValues(alpha: 0.50),
+                            ),
+                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                          ),
+                          icon: Icon(
+                            _vaultRevealAll ? Icons.visibility_rounded : Icons.visibility_off_rounded,
+                            size: 16,
+                          ),
+                          label: Text(
+                            _vaultRevealAll ? 'Unhidden • Hide All' : 'Hidden • Show All',
+                            style: const TextStyle(fontWeight: FontWeight.w800),
+                          ),
+                        ),
+                        OutlinedButton.icon(
+                          onPressed: () => setState(() {
                             _viewingVault = false;
+                            _vaultRevealAll = false;
+                            _revealedSensitiveIds.clear();
                             _filter = _DownloadFilter.all;
                           }),
                           style: OutlinedButton.styleFrom(
@@ -483,14 +510,15 @@ class _DownloadsViewState extends State<DownloadsView> {
                       separatorBuilder: (_, _) => const SizedBox(height: 12),
                       itemBuilder: (context, index) {
                         final task = filtered[index];
-                        final revealed = _revealedSensitiveIds.contains(task.id);
+                        final toggled = _revealedSensitiveIds.contains(task.id);
+                        final revealed = (inVault && _vaultRevealAll) ? !toggled : toggled;
                         return _DownloadTaskCard(
                           task: task,
                           controller: controller,
                           isRevealed: revealed,
                           onToggleReveal: () {
                             setState(() {
-                              if (revealed) {
+                              if (toggled) {
                                 _revealedSensitiveIds.remove(task.id);
                               } else {
                                 _revealedSensitiveIds.add(task.id);
