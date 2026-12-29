@@ -778,14 +778,14 @@ class _DownloadTaskCard extends StatelessWidget {
                   decoration: BoxDecoration(
                     color: Colors.black.withValues(alpha: 0.72),
                     borderRadius: BorderRadius.circular(99),
-                    border: Border.all(color: AppTheme.rose.withValues(alpha: 0.55)),
+                    border: Border.all(color: const Color(0xFF9B8AFB).withValues(alpha: 0.50)),
                   ),
-                  child: Row(
+                  child: const Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      Icon(Icons.visibility_off_rounded, size: 12, color: AppTheme.rose),
-                      const SizedBox(width: 4),
-                      const Text(
+                      Icon(Icons.visibility_off_rounded, size: 12, color: Color(0xFF9B8AFB)),
+                      SizedBox(width: 4),
+                      Text(
                         'Hidden',
                         style: TextStyle(
                           color: Colors.white,
@@ -849,7 +849,7 @@ class _DownloadTaskCard extends StatelessWidget {
         Icon(
           shieldActive ? Icons.shield_rounded : Icons.language_rounded,
           size: 13,
-          color: shieldActive ? AppTheme.rose : AppTheme.textSecondary,
+          color: shieldActive ? const Color(0xFF9B8AFB) : AppTheme.textSecondary,
         ),
         const SizedBox(width: 5),
         Flexible(
@@ -859,7 +859,7 @@ class _DownloadTaskCard extends StatelessWidget {
             overflow: TextOverflow.ellipsis,
             style: TextStyle(
               fontSize: 12,
-              color: shieldActive ? AppTheme.rose.withValues(alpha: 0.9) : AppTheme.textSecondary,
+              color: shieldActive ? const Color(0xFF9B8AFB) : AppTheme.textSecondary,
               fontWeight: shieldActive ? FontWeight.w600 : FontWeight.normal,
             ),
           ),

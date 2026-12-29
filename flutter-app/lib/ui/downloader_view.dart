@@ -64,6 +64,7 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
   bool _revealInputUrl = false;
   int _batchPresetIndex = 0;
   bool _batchExtractingAll = false;
+  bool _batchCancelRequested = false;
   int _batchProgressDone = 0;
   int _batchProgressTotal = 0;
 
@@ -347,6 +348,7 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
 
     setState(() {
       _batchExtractingAll = true;
+      _batchCancelRequested = false;
       _batchProgressDone = 0;
       _batchProgressTotal = links.length;
     });
@@ -354,10 +356,11 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
     int queued = 0;
     int failed = 0;
     for (int i = 0; i < links.length; i++) {
-      if (!mounted) break;
+      if (!mounted || _batchCancelRequested) break;
       final url = links[i];
       try {
         await c.extract(url);
+        if (!mounted || _batchCancelRequested) break;
         final media = c.currentMedia;
         if (media != null) {
           final isSensitive = AppController.isSensitiveMedia(media);
@@ -372,6 +375,7 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
           failed++;
         }
       } catch (_) {
+        if (_batchCancelRequested) break;
         failed++;
       }
       if (mounted) {
@@ -379,14 +383,20 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
       }
     }
 
+    final wasCancelled = _batchCancelRequested;
     if (mounted) {
-      setState(() => _batchExtractingAll = false);
+      setState(() {
+        _batchExtractingAll = false;
+        _batchCancelRequested = false;
+      });
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-            failed == 0
-                ? 'Queued $queued downloads from ${c.importedBatchSourceName ?? '.txt file'}'
-                : 'Queued $queued downloads ($failed failed to extract)',
+            wasCancelled
+                ? 'Stopped batch import ($queued of ${links.length} queued)'
+                : (failed == 0
+                    ? 'Queued $queued downloads from ${c.importedBatchSourceName ?? '.txt file'}'
+                    : 'Queued $queued downloads ($failed failed to extract)'),
           ),
           behavior: SnackBarBehavior.floating,
           action: SnackBarAction(
@@ -396,6 +406,12 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
         ),
       );
     }
+  }
+
+  void _stopBatchExtraction() {
+    if (!_batchExtractingAll) return;
+    setState(() => _batchCancelRequested = true);
+    widget.controller.cancelExtract();
   }
 
   Widget _buildImportedBatchCard(AppController c) {
@@ -499,7 +515,7 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
                       ),
                       const SizedBox(width: 8),
                       if (isSens) ...[
-                        Icon(Icons.shield_rounded, size: 13.5, color: AppTheme.rose),
+                        const Icon(Icons.shield_rounded, size: 13.5, color: Color(0xFF9B8AFB)),
                         const SizedBox(width: 5),
                       ],
                       Expanded(
@@ -509,7 +525,7 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(
                             fontSize: 12,
-                            color: isSens ? AppTheme.rose.withValues(alpha: 0.9) : AppTheme.textPrimary,
+                            color: isSens ? const Color(0xFF9B8AFB) : AppTheme.textPrimary,
                           ),
                         ),
                       ),
@@ -538,29 +554,47 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
             ),
           ),
           const SizedBox(height: 10),
-          SizedBox(
-            width: double.infinity,
-            child: FilledButton.icon(
-              onPressed: (_batchExtractingAll || c.extracting) ? null : _extractAndQueueAllBatchLinks,
-              style: FilledButton.styleFrom(
-                backgroundColor: AppTheme.primary,
-                foregroundColor: Colors.white,
-                padding: const EdgeInsets.symmetric(vertical: 11),
+          Row(
+            children: [
+              Expanded(
+                child: FilledButton.icon(
+                  onPressed: (_batchExtractingAll || c.extracting) ? null : _extractAndQueueAllBatchLinks,
+                  style: FilledButton.styleFrom(
+                    backgroundColor: AppTheme.primary,
+                    foregroundColor: Colors.white,
+                    padding: const EdgeInsets.symmetric(vertical: 11),
+                  ),
+                  icon: _batchExtractingAll
+                      ? const SizedBox(
+                          width: 15,
+                          height: 15,
+                          child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                        )
+                      : const Icon(Icons.playlist_add_check_rounded, size: 18),
+                  label: Text(
+                    _batchExtractingAll
+                        ? (_batchCancelRequested
+                            ? 'Stopping...'
+                            : 'Queueing $_batchProgressDone / $_batchProgressTotal...')
+                        : 'Extract & Queue All (${links.length}) • ${selectedPreset.quality}',
+                    style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800),
+                  ),
+                ),
               ),
-              icon: _batchExtractingAll
-                  ? const SizedBox(
-                      width: 15,
-                      height: 15,
-                      child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
-                    )
-                  : const Icon(Icons.playlist_add_check_rounded, size: 18),
-              label: Text(
-                _batchExtractingAll
-                    ? 'Queueing $_batchProgressDone / $_batchProgressTotal...'
-                    : 'Extract & Queue All (${links.length}) • ${selectedPreset.quality}',
-                style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800),
-              ),
-            ),
+              if (_batchExtractingAll) ...[
+                const SizedBox(width: 8),
+                FilledButton.icon(
+                  onPressed: _batchCancelRequested ? null : _stopBatchExtraction,
+                  style: FilledButton.styleFrom(
+                    backgroundColor: AppTheme.rose,
+                    foregroundColor: Colors.white,
+                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+                  ),
+                  icon: const Icon(Icons.stop_rounded, size: 18),
+                  label: const Text('Stop', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800)),
+                ),
+              ],
+            ],
           ),
         ],
       ),
@@ -1263,14 +1297,15 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
                 builder: (context) {
                   final clipUrl = _detectedClipboardUrl!;
                   final clipSensitive = AppController.isSensitiveUrl(clipUrl);
+                  const shieldTint = Color(0xFF9B8AFB);
                   return GlassCard(
                     padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
                     radius: 18,
                     tintColor: clipSensitive
-                        ? AppTheme.rose.withValues(alpha: 0.14)
+                        ? shieldTint.withValues(alpha: 0.14)
                         : AppTheme.accentPrimary.withValues(alpha: 0.14),
                     borderColor: clipSensitive
-                        ? AppTheme.rose.withValues(alpha: 0.42)
+                        ? shieldTint.withValues(alpha: 0.38)
                         : AppTheme.accentPrimary.withValues(alpha: 0.42),
                     child: Row(
                       children: [
@@ -1279,13 +1314,13 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
                           height: 34,
                           decoration: BoxDecoration(
                             gradient: clipSensitive ? null : AppTheme.primaryGradient,
-                            color: clipSensitive ? AppTheme.rose.withValues(alpha: 0.25) : null,
+                            color: clipSensitive ? shieldTint.withValues(alpha: 0.22) : null,
                             borderRadius: BorderRadius.circular(10),
                           ),
                           child: Icon(
                             clipSensitive ? Icons.visibility_off_rounded : Icons.content_paste_go_rounded,
                             size: 18,
-                            color: clipSensitive ? AppTheme.rose : Colors.white,
+                            color: clipSensitive ? shieldTint : Colors.white,
                           ),
                         ),
                         const SizedBox(width: 11),
@@ -1327,7 +1362,7 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
                             _triggerExtract(target);
                           },
                           style: FilledButton.styleFrom(
-                            backgroundColor: clipSensitive ? AppTheme.rose : AppTheme.accentPrimary,
+                            backgroundColor: clipSensitive ? shieldTint : AppTheme.accentPrimary,
                             foregroundColor: Colors.white,
                             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
                           ),
@@ -1383,7 +1418,7 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
                           hintText: AppStrings.t('paste_url_hint'),
                           prefixIcon: Icon(
                             inputSensitive ? Icons.shield_rounded : Icons.link_rounded,
-                            color: inputSensitive ? AppTheme.rose : const Color(0xFFA5B4FC),
+                            color: inputSensitive ? const Color(0xFF9B8AFB) : const Color(0xFFA5B4FC),
                           ),
                           suffixIcon: Padding(
                             padding: const EdgeInsets.only(right: 6),

@@ -17,7 +17,7 @@
 
 const LANG_NAMES = {
   en: 'natural, conversational English',
-  si: 'natural, conversational Sri Lankan Sinhala in proper Sinhala Unicode script (සිංහල — NEVER Romanized Singlish, no broken vowel signs)',
+  si: 'natural, everyday SPOKEN Sri Lankan Sinhala (කටවහර) in proper Sinhala Unicode script (සිංහල — NEVER stiff textbook written Sinhala / ලිඛිත භාෂාව, NEVER Romanized Singlish)',
   ta: 'natural, conversational Tamil in proper Tamil Unicode script (தமிழ் — NEVER Romanized Tanglish)',
   hi: 'natural, conversational Hindi in proper Devanagari Unicode script',
   es: 'natural, conversational Spanish',
@@ -567,6 +567,20 @@ function buildTranslationPrompt(items, contextBefore, contextAfter, sourceLang, 
     '7. Return ONLY valid JSON matching: {"translations": {"<id>": "<translated subtitle text>"}}',
   ];
 
+  if (targetLang === 'si') {
+    systemLines.push(
+      'SRI LANKAN SPOKEN SINHALA (කටවහර) STYLE RULES — MANDATORY:',
+      '- Write like real Sri Lankans actually speak in movies, dramas, and everyday life (කටවහර), NEVER stiff formal/bookish/news-anchor written Sinhala (ලිඛිත භාෂාව).',
+      '- Use natural spoken pronouns: මම, ඔයා, එයා, අපි, ඒගොල්ලො, මේක, ඒක — AVOID bookish ඔහු, ඇය, ඔවුන්, නුඹ unless the scene is genuinely formal/historical.',
+      '- Use natural spoken verb forms & endings: ගියා, ආවා, කිව්වා, බැහැ/බෑ, ඕනෙ, වෙනවා, ඉන්නවා, කරන්නෙ, දන්නවද, නැද්ද, පුළුවන් — AVOID stiff written endings like ගියේය, පැවසීය, නොහැකිය, යුතුය, ආරම්භ වේ, සිදු කරයි, තිබේද.',
+      '- Example of BAD written style: "වර්ෂාව ආරම්භ වීමට පෙර අපි දැන්ම පිටවිය යුතුයි."',
+      '- Example of GOOD spoken Sri Lankan style: "වහින්න කලින් අපි දැන්ම යන්න ඕනෙ."',
+      '- Example of BAD written style: "ඔහු කාමරයට ඇතුළු වූ විට මට මගේ ඇස් විශ්වාස කළ නොහැකි විය."',
+      '- Example of GOOD spoken Sri Lankan style: "එයා කාමරේට ආපු වෙලේ මට ඇස් අදහාගන්නත් බැරි වුණා."',
+      '- Match the speaker\'s natural emotion, slang, warmth, or urgency authentically (use natural spoken flow like ඇත්තටම, පොඩ්ඩක්, නේද, අනේ, හරි when it fits the dialogue).'
+    );
+  }
+
   if (isRetry) {
     systemLines.push(
       'IMPORTANT RETRY: Previous attempt had missing, untranslated, duplicated, or wrong-script lines. Double-check that EVERY key in `translate` is accurately translated into proper target Unicode script.'
@@ -603,7 +617,7 @@ async function callGeminiTranslate(systemPrompt, userContent, model, apiKey) {
         system_instruction: { parts: [{ text: systemPrompt }] },
         contents: [{ role: 'user', parts: [{ text: userContent }] }],
         generationConfig: {
-          temperature: 0.2,
+          temperature: 0.3,
           responseMimeType: 'application/json',
         },
       }),
@@ -625,7 +639,7 @@ async function callGroqTranslate(systemPrompt, userContent, model, apiKey) {
     },
     body: JSON.stringify({
       model,
-      temperature: 0.2,
+      temperature: 0.3,
       response_format: { type: 'json_object' },
       messages: [
         { role: 'system', content: systemPrompt },

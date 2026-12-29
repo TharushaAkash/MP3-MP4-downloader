@@ -92,7 +92,7 @@ class SubtitleAiService {
 
   static const Map<String, String> _translationTargetNames = {
     'en': 'natural, conversational English',
-    'si': 'natural, conversational Sri Lankan Sinhala in proper Sinhala Unicode script (සිංහල — NEVER Romanized Singlish, no broken vowel signs)',
+    'si': 'natural, everyday SPOKEN Sri Lankan Sinhala (කටවහර) in proper Sinhala Unicode script (සිංහල — NEVER stiff textbook written Sinhala / ලිඛිත භාෂාව, NEVER Romanized Singlish)',
     'ta': 'natural, conversational Tamil in proper Tamil Unicode script (தமிழ் — NEVER Romanized Tanglish)',
     'hi': 'natural, conversational Hindi in Devanagari Unicode script',
     'es': 'natural, conversational Spanish',
@@ -615,6 +615,15 @@ class SubtitleAiService {
       '6. NEVER copy untranslated source text, NEVER skip an ID, and NEVER duplicate one line across distinct entries.',
       '7. Return ONLY valid JSON matching: {"translations": {"<id>": "<translated text>"}}',
     ];
+    if (targetLang == 'si') {
+      systemLines.addAll([
+        'SRI LANKAN SPOKEN SINHALA (කටවහර) STYLE RULES — MANDATORY:',
+        '- Write like real Sri Lankans actually speak in movies and everyday life (කටවහර), NEVER stiff formal/bookish written Sinhala (ලිඛිත භාෂාව).',
+        '- Use natural spoken pronouns (මම, ඔයා, එයා, අපි, ඒගොල්ලො) instead of bookish ඔහු, ඇය, ඔවුන්.',
+        '- Use natural spoken verb endings (ගියා, කිව්වා, බැහැ/බෑ, ඕනෙ, වෙනවා, කරන්නෙ, දන්නවද, නැද්ද) instead of stiff written endings (ගියේය, පැවසීය, නොහැකිය, යුතුය, ආරම්භ වේ).',
+        '- Example GOOD spoken style: "වහින්න කලින් අපි දැන්ම යන්න ඕනෙ." (NOT "වර්ෂාව ආරම්භ වීමට පෙර අපි දැන්ම පිටවිය යුතුයි.")',
+      ]);
+    }
     if (isRetry) {
       systemLines.add(
         'IMPORTANT RETRY: Previous attempt had missing, untranslated, duplicated, or wrong-script lines. Double-check every key.',
@@ -644,7 +653,7 @@ class SubtitleAiService {
           },
           jsonEncode({
             'model': model,
-            'temperature': 0.2,
+            'temperature': 0.3,
             'response_format': {'type': 'json_object'},
             'messages': [
               {'role': 'system', 'content': systemLines.join('\n')},
