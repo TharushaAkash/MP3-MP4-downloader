@@ -1,4 +1,4 @@
-﻿import 'dart:async';
+import 'dart:async';
 import 'dart:ui';
 import 'package:flutter/material.dart';
 import '../l10n/app_strings.dart';
@@ -171,12 +171,12 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
 
   void _onDownloadCompleted(DownloadTask task) {
     if (!mounted) return;
-    final sizeText = task.fileSize > 0 ? ' â€¢ ${formatFileSize(task.fileSize)}' : '';
-    final isPrivate = task.isPrivate;
+    final sizeText = task.fileSize > 0 ? ' • ${formatFileSize(task.fileSize)}' : '';
+    final isSensitive = AppController.isSensitiveTask(task);
     VeloToast.success(
       context,
-      isPrivate ? 'Private Download Completed' : 'Download Completed',
-      subtitle: isPrivate ? '1 private file saved to Vault$sizeText' : '${task.title}$sizeText',
+      isSensitive ? 'Protected Download Completed' : 'Download Completed',
+      subtitle: isSensitive ? '1 protected file saved$sizeText' : '${task.title}$sizeText',
     );
   }
 

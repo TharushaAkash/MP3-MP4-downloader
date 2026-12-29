@@ -1,4 +1,4 @@
-﻿import 'dart:io';
+import 'dart:io';
 import 'dart:ui';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
@@ -58,6 +58,11 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
   bool _revealSensitivePreview = false;
   bool _manualShieldPreview = false;
   bool _useDiscreetFileName = false;
+  bool _revealInputUrl = false;
+  int _batchPresetIndex = 0;
+  bool _batchExtractingAll = false;
+  int _batchProgressDone = 0;
+  int _batchProgressTotal = 0;
 
   static const List<MediaFormat> _playlistPresets = [
     MediaFormat(
@@ -284,6 +289,279 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
     widget.controller.removeListener(_syncSharedUrlIfNeeded);
     _urlController.dispose();
     super.dispose();
+  }
+
+  Future<void> _pickLinksTxtFile() async {
+    try {
+      final result = await FilePicker.platform.pickFiles(
+        type: FileType.custom,
+        allowedExtensions: const ['txt'],
+        dialogTitle: 'Select a .txt file containing video/audio links',
+      );
+      if (result == null || result.files.isEmpty) return;
+      final filePath = result.files.first.path;
+      if (filePath == null || filePath.isEmpty) return;
+      final count = await widget.controller.importLinksFromTxtFile(filePath);
+      if (!mounted) return;
+      if (count == 0) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('No valid HTTP/HTTPS links found in that .txt file.'),
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+      } else if (count == 1) {
+        final single = widget.controller.importedBatchLinks.first;
+        widget.controller.clearImportedBatchLinks();
+        _triggerExtract(single);
+      } else {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Imported $count links from ${p.basename(filePath)}'),
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+      }
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Could not read .txt file: $e'),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    }
+  }
+
+  Future<void> _extractAndQueueAllBatchLinks() async {
+    final c = widget.controller;
+    final links = List<String>.from(c.importedBatchLinks);
+    if (links.isEmpty || _batchExtractingAll) return;
+    final preset = _playlistPresets[_batchPresetIndex.clamp(0, _playlistPresets.length - 1)];
+    if (LicenseService.isFormatPro(preset) && !await _ensurePro('Full HD / 4K / 320 kbps Batch Download')) {
+      return;
+    }
+
+    setState(() {
+      _batchExtractingAll = true;
+      _batchProgressDone = 0;
+      _batchProgressTotal = links.length;
+    });
+
+    int queued = 0;
+    int failed = 0;
+    for (int i = 0; i < links.length; i++) {
+      if (!mounted) break;
+      final url = links[i];
+      try {
+        await c.extract(url);
+        final media = c.currentMedia;
+        if (media != null) {
+          final isSensitive = AppController.isSensitiveMedia(media);
+          await c.startDownload(
+            media,
+            preset,
+            overrideOutputDir: _customVideoSaveDir,
+            isPrivate: _saveToPrivateVault || isSensitive,
+          );
+          queued++;
+        } else {
+          failed++;
+        }
+      } catch (_) {
+        failed++;
+      }
+      if (mounted) {
+        setState(() => _batchProgressDone = i + 1);
+      }
+    }
+
+    if (mounted) {
+      setState(() => _batchExtractingAll = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            failed == 0
+                ? 'Queued $queued downloads from ${c.importedBatchSourceName ?? '.txt file'}'
+                : 'Queued $queued downloads ($failed failed to extract)',
+          ),
+          behavior: SnackBarBehavior.floating,
+          action: SnackBarAction(
+            label: 'Downloads',
+            onPressed: widget.onNavigateToDownloads,
+          ),
+        ),
+      );
+    }
+  }
+
+  Widget _buildImportedBatchCard(AppController c) {
+    final links = c.importedBatchLinks;
+    final sourceName = c.importedBatchSourceName ?? 'links.txt';
+    final selectedPreset = _playlistPresets[_batchPresetIndex.clamp(0, _playlistPresets.length - 1)];
+
+    return GlassCard(
+      padding: const EdgeInsets.all(14),
+      radius: 20,
+      tintColor: AppTheme.primary.withValues(alpha: 0.08),
+      borderColor: AppTheme.primary.withValues(alpha: 0.34),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                width: 34,
+                height: 34,
+                decoration: BoxDecoration(
+                  gradient: AppTheme.primaryGradient,
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: const Icon(Icons.description_rounded, size: 18, color: Colors.white),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      '$sourceName • ${links.length} links',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w800),
+                    ),
+                    Text(
+                      _batchExtractingAll
+                          ? 'Extracting & queueing $_batchProgressDone / $_batchProgressTotal...'
+                          : 'Tap any link to extract individually, or queue all at once',
+                      style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondary),
+                    ),
+                  ],
+                ),
+              ),
+              if (!_batchExtractingAll)
+                IconButton(
+                  tooltip: 'Clear batch list',
+                  onPressed: c.clearImportedBatchLinks,
+                  icon: Icon(Icons.close_rounded, size: 18, color: AppTheme.textSecondary),
+                ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: List.generate(_playlistPresets.length, (idx) {
+                final pItem = _playlistPresets[idx];
+                final active = idx == _batchPresetIndex;
+                return Padding(
+                  padding: const EdgeInsets.only(right: 6),
+                  child: ChoiceChip(
+                    label: Text(
+                      pItem.quality,
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: active ? FontWeight.w800 : FontWeight.w600,
+                      ),
+                    ),
+                    selected: active,
+                    onSelected: _batchExtractingAll ? null : (_) => setState(() => _batchPresetIndex = idx),
+                  ),
+                );
+              }),
+            ),
+          ),
+          const SizedBox(height: 10),
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxHeight: 220),
+            child: ListView.separated(
+              shrinkWrap: true,
+              itemCount: links.length,
+              separatorBuilder: (_, _) => Divider(height: 1, color: AppTheme.subtleBorder),
+              itemBuilder: (context, idx) {
+                final url = links[idx];
+                final isSens = AppController.isSensitiveUrl(url);
+                final displayUrl = isSens ? AppController.maskSensitiveUrl(url) : url;
+                return Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 6),
+                  child: Row(
+                    children: [
+                      Text(
+                        '${idx + 1}.',
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w800,
+                          color: AppTheme.textSecondary,
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      if (isSens) ...[
+                        Icon(Icons.shield_rounded, size: 13.5, color: AppTheme.rose),
+                        const SizedBox(width: 5),
+                      ],
+                      Expanded(
+                        child: Text(
+                          displayUrl,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: isSens ? AppTheme.rose.withValues(alpha: 0.9) : AppTheme.textPrimary,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      TextButton(
+                        onPressed: (_batchExtractingAll || c.extracting)
+                            ? null
+                            : () => _triggerExtract(url),
+                        style: TextButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                          minimumSize: const Size(0, 28),
+                        ),
+                        child: const Text('Extract', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800)),
+                      ),
+                      IconButton(
+                        tooltip: 'Remove',
+                        constraints: const BoxConstraints(minWidth: 26, minHeight: 26),
+                        padding: EdgeInsets.zero,
+                        onPressed: _batchExtractingAll ? null : () => c.removeImportedBatchLink(url),
+                        icon: Icon(Icons.close_rounded, size: 15, color: AppTheme.textSecondary),
+                      ),
+                    ],
+                  ),
+                );
+              },
+            ),
+          ),
+          const SizedBox(height: 10),
+          SizedBox(
+            width: double.infinity,
+            child: FilledButton.icon(
+              onPressed: (_batchExtractingAll || c.extracting) ? null : _extractAndQueueAllBatchLinks,
+              style: FilledButton.styleFrom(
+                backgroundColor: AppTheme.primary,
+                foregroundColor: Colors.white,
+                padding: const EdgeInsets.symmetric(vertical: 11),
+              ),
+              icon: _batchExtractingAll
+                  ? const SizedBox(
+                      width: 15,
+                      height: 15,
+                      child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                    )
+                  : const Icon(Icons.playlist_add_check_rounded, size: 18),
+              label: Text(
+                _batchExtractingAll
+                    ? 'Queueing $_batchProgressDone / $_batchProgressTotal...'
+                    : 'Extract & Queue All (${links.length}) • ${selectedPreset.quality}',
+                style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
   }
 
   Future<void> _pasteAndExtract() async {
@@ -549,7 +827,7 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
       scheduledAt: _scheduledAt,
     );
     if (!mounted || count == 0) return;
-    final schedNote = _scheduledAt != null ? ' â€¢ Scheduled for ${_formatScheduleLabel(_scheduledAt!)}' : '';
+    final schedNote = _scheduledAt != null ? ' • Scheduled for ${_formatScheduleLabel(_scheduledAt!)}' : '';
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(
@@ -592,7 +870,7 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
     if (VeloShareClient.getVeloShareMode(scanned) != null) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text('VeloShare QR detected â€” opening VeloShare...'),
+          content: Text('VeloShare QR detected — opening VeloShare...'),
           behavior: SnackBarBehavior.floating,
           duration: Duration(seconds: 2),
         ),
@@ -627,8 +905,8 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
       SnackBar(
         content: Text(
           isBeam
-              ? 'Wi-Fi Beam connected â€” receiving file directly from PC...'
-              : 'Scanned QR link â€” extracting...',
+              ? 'Wi-Fi Beam connected — receiving file directly from PC...'
+              : 'Scanned QR link — extracting...',
         ),
         behavior: SnackBarBehavior.floating,
         duration: const Duration(seconds: 2),
@@ -647,7 +925,7 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           behavior: SnackBarBehavior.floating,
-          content: Text('Added "${item.title}" to Watchlist â€” auto-checks for new uploads!'),
+          content: Text('Added "${item.title}" to Watchlist — auto-checks for new uploads!'),
         ),
       );
     } catch (e) {
@@ -819,7 +1097,7 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
                       ),
                       const SizedBox(height: 2),
                       Text(
-                        '4K Video, Playlists & 320 kbps MP3 â€¢ On-device engine',
+                        '4K Video, Playlists & 320 kbps MP3 • On-device engine',
                         style: TextStyle(fontSize: 12.5, color: AppTheme.textSecondary),
                       ),
                     ],
@@ -965,79 +1243,97 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
             if (_detectedClipboardUrl != null &&
                 _detectedClipboardUrl != _urlController.text.trim() &&
                 !c.extracting) ...[
-              GlassCard(
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
-                radius: 18,
-                tintColor: AppTheme.accentPrimary.withValues(alpha: 0.14),
-                borderColor: AppTheme.accentPrimary.withValues(alpha: 0.42),
-                child: Row(
-                  children: [
-                    Container(
-                      width: 34,
-                      height: 34,
-                      decoration: BoxDecoration(
-                        gradient: AppTheme.primaryGradient,
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                      child: const Icon(Icons.content_paste_go_rounded, size: 18, color: Colors.white),
-                    ),
-                    const SizedBox(width: 11),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            '${_clipboardSourceLabel(_detectedClipboardUrl!)} link copied in clipboard',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              fontSize: 12.5,
-                              fontWeight: FontWeight.w800,
-                              color: Colors.white,
-                            ),
+              Builder(
+                builder: (context) {
+                  final clipUrl = _detectedClipboardUrl!;
+                  final clipSensitive = AppController.isSensitiveUrl(clipUrl);
+                  return GlassCard(
+                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+                    radius: 18,
+                    tintColor: clipSensitive
+                        ? AppTheme.rose.withValues(alpha: 0.14)
+                        : AppTheme.accentPrimary.withValues(alpha: 0.14),
+                    borderColor: clipSensitive
+                        ? AppTheme.rose.withValues(alpha: 0.42)
+                        : AppTheme.accentPrimary.withValues(alpha: 0.42),
+                    child: Row(
+                      children: [
+                        Container(
+                          width: 34,
+                          height: 34,
+                          decoration: BoxDecoration(
+                            gradient: clipSensitive ? null : AppTheme.primaryGradient,
+                            color: clipSensitive ? AppTheme.rose.withValues(alpha: 0.25) : null,
+                            borderRadius: BorderRadius.circular(10),
                           ),
-                          const SizedBox(height: 2),
-                          Text(
-                            _detectedClipboardUrl!,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondary),
+                          child: Icon(
+                            clipSensitive ? Icons.visibility_off_rounded : Icons.content_paste_go_rounded,
+                            size: 18,
+                            color: clipSensitive ? AppTheme.rose : Colors.white,
                           ),
-                        ],
-                      ),
+                        ),
+                        const SizedBox(width: 11),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                clipSensitive
+                                    ? 'Private link copied in clipboard'
+                                    : '${_clipboardSourceLabel(clipUrl)} link copied in clipboard',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w800,
+                                  color: Colors.white,
+                                ),
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                clipSensitive ? AppController.maskSensitiveUrl(clipUrl) : clipUrl,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondary),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        FilledButton(
+                          onPressed: () {
+                            final target = _detectedClipboardUrl!;
+                            setState(() {
+                              _dismissedClipboardUrl = target;
+                              _detectedClipboardUrl = null;
+                              _revealInputUrl = false;
+                            });
+                            _triggerExtract(target);
+                          },
+                          style: FilledButton.styleFrom(
+                            backgroundColor: clipSensitive ? AppTheme.rose : AppTheme.accentPrimary,
+                            foregroundColor: Colors.white,
+                            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                          ),
+                          child: const Text('Extract', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800)),
+                        ),
+                        const SizedBox(width: 4),
+                        IconButton(
+                          tooltip: 'Dismiss',
+                          constraints: const BoxConstraints(minWidth: 30, minHeight: 30),
+                          padding: const EdgeInsets.all(4),
+                          onPressed: () {
+                            setState(() {
+                              _dismissedClipboardUrl = _detectedClipboardUrl;
+                              _detectedClipboardUrl = null;
+                            });
+                          },
+                          icon: Icon(Icons.close_rounded, size: 17, color: AppTheme.textSecondary),
+                        ),
+                      ],
                     ),
-                    const SizedBox(width: 8),
-                    FilledButton(
-                      onPressed: () {
-                        final target = _detectedClipboardUrl!;
-                        setState(() {
-                          _dismissedClipboardUrl = target;
-                          _detectedClipboardUrl = null;
-                        });
-                        _triggerExtract(target);
-                      },
-                      style: FilledButton.styleFrom(
-                        backgroundColor: AppTheme.accentPrimary,
-                        foregroundColor: Colors.white,
-                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                      ),
-                      child: const Text('Extract', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800)),
-                    ),
-                    const SizedBox(width: 4),
-                    IconButton(
-                      tooltip: 'Dismiss',
-                      constraints: const BoxConstraints(minWidth: 30, minHeight: 30),
-                      padding: const EdgeInsets.all(4),
-                      onPressed: () {
-                        setState(() {
-                          _dismissedClipboardUrl = _detectedClipboardUrl;
-                          _detectedClipboardUrl = null;
-                        });
-                      },
-                      icon: Icon(Icons.close_rounded, size: 17, color: AppTheme.textSecondary),
-                    ),
-                  ],
-                ),
+                  );
+                },
               ),
               const SizedBox(height: 12),
             ],
@@ -1053,27 +1349,56 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
                   LayoutBuilder(
                     builder: (context, constraints) {
                       final compact = constraints.maxWidth < 540;
+                      final inputSensitive = AppController.isSensitiveUrl(_urlController.text);
+                      final obscureInput = inputSensitive && !_revealInputUrl;
                       final inputField = TextField(
                         controller: _urlController,
-                        onChanged: (_) => setState(() {}),
+                        obscureText: obscureInput,
+                        obscuringCharacter: '•',
+                        onChanged: (_) => setState(() {
+                          if (!AppController.isSensitiveUrl(_urlController.text)) {
+                            _revealInputUrl = false;
+                          }
+                        }),
                         onSubmitted: (_) => _triggerExtract(),
                         keyboardType: TextInputType.url,
                         style: const TextStyle(fontSize: 14.5),
                         decoration: InputDecoration(
                           hintText: AppStrings.t('paste_url_hint'),
-                          prefixIcon: const Icon(Icons.link_rounded, color: Color(0xFFA5B4FC)),
+                          prefixIcon: Icon(
+                            inputSensitive ? Icons.shield_rounded : Icons.link_rounded,
+                            color: inputSensitive ? AppTheme.rose : const Color(0xFFA5B4FC),
+                          ),
                           suffixIcon: Padding(
                             padding: const EdgeInsets.only(right: 6),
                             child: _urlController.text.isNotEmpty
-                                ? IconButton(
-                                    tooltip: AppStrings.t('btn_clear'),
-                                    onPressed: () {
-                                      _urlController.clear();
-                                      _customVideoSaveDir = null;
-                                      c.clearExtractResult();
-                                      setState(() {});
-                                    },
-                                    icon: Icon(Icons.close_rounded, size: 18, color: AppTheme.textSecondary),
+                                ? Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      if (inputSensitive)
+                                        IconButton(
+                                          tooltip: _revealInputUrl ? 'Hide link' : 'Show link',
+                                          onPressed: () => setState(() => _revealInputUrl = !_revealInputUrl),
+                                          icon: Icon(
+                                            _revealInputUrl
+                                                ? Icons.visibility_off_rounded
+                                                : Icons.visibility_rounded,
+                                            size: 18,
+                                            color: AppTheme.amber,
+                                          ),
+                                        ),
+                                      IconButton(
+                                        tooltip: AppStrings.t('btn_clear'),
+                                        onPressed: () {
+                                          _urlController.clear();
+                                          _customVideoSaveDir = null;
+                                          _revealInputUrl = false;
+                                          c.clearExtractResult();
+                                          setState(() {});
+                                        },
+                                        icon: Icon(Icons.close_rounded, size: 18, color: AppTheme.textSecondary),
+                                      ),
+                                    ],
                                   )
                                 : TextButton.icon(
                                     onPressed: _pasteAndExtract,
@@ -1151,17 +1476,26 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
                     },
                   ),
                   const SizedBox(height: 12),
-                  Row(
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    crossAxisAlignment: WrapCrossAlignment.center,
                     children: [
-                      Icon(Icons.tips_and_updates_outlined, size: 15, color: AppTheme.emerald),
-                      const SizedBox(width: 6),
-                      Expanded(
-                        child: Text(
-                          'Missing HD on a protected site? Capture the decrypted stream directly:',
-                          style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondary.withValues(alpha: 0.9)),
+                      OutlinedButton.icon(
+                        onPressed: _pickLinksTxtFile,
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: AppTheme.cyan,
+                          side: BorderSide(color: AppTheme.cyan.withValues(alpha: 0.45)),
+                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                        ),
+                        icon: const Icon(Icons.upload_file_rounded, size: 16),
+                        label: Text(
+                          Platform.isWindows || Platform.isMacOS || Platform.isLinux
+                              ? 'Import .txt (or Drag & Drop)'
+                              : 'Import .txt Links',
+                          style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
                         ),
                       ),
-                      const SizedBox(width: 8),
                       OutlinedButton.icon(
                         onPressed: _urlController.text.trim().isEmpty ? null : _launchBrowserSniffer,
                         style: OutlinedButton.styleFrom(
@@ -1177,6 +1511,12 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
                 ],
               ),
             ),
+
+            // BATCH LINKS IMPORTED FROM .TXT FILE
+            if (c.importedBatchLinks.isNotEmpty) ...[
+              const SizedBox(height: 14),
+              _buildImportedBatchCard(c),
+            ],
 
             // LIVE ACTIVE DOWNLOAD TELEMETRY BANNER
             if (activeDownloads.isNotEmpty) ...[
@@ -1241,7 +1581,7 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
                     ),
                     const SizedBox(height: 6),
                     Text(
-                      'Takes ~6â€“10 seconds on YouTube HD â€¢ Instant when cached',
+                      'Takes ~6–10 seconds on YouTube HD • Instant when cached',
                       textAlign: TextAlign.center,
                       style: TextStyle(color: AppTheme.textSecondary, fontSize: 12),
                     ),
@@ -1390,7 +1730,7 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
                                   const Icon(Icons.playlist_add_check_rounded, size: 14, color: Colors.white),
                                   const SizedBox(width: 5),
                                   Text(
-                                    'PLAYLIST â€¢ $totalCount videos',
+                                    'PLAYLIST • $totalCount videos',
                                     style: const TextStyle(
                                       fontSize: 11,
                                       fontWeight: FontWeight.w800,
@@ -1620,7 +1960,7 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
                       icon: const Icon(Icons.download_rounded, size: 18),
                       label: Text(
                         selectedCount > 0
-                            ? 'Download Selected ($selectedCount) â€¢ ${selectedPreset.quality}'
+                            ? 'Download Selected ($selectedCount) • ${selectedPreset.quality}'
                             : 'Select videos to download',
                         style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13.5),
                       ),
@@ -2447,7 +2787,7 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
                   const SizedBox(height: 1),
                   Text(
                     enabled
-                        ? 'Hidden from normal Download Center â€¢ Discreet completion notification'
+                        ? 'Hidden from normal Download Center • Discreet completion notification'
                         : 'Hide from normal Download Center list behind your Vault PIN',
                     style: TextStyle(fontSize: 11, color: AppTheme.textSecondary),
                   ),
@@ -2509,7 +2849,7 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
                 children: [
                   Text(
                     hasSchedule
-                        ? 'Scheduled â€¢ ${_formatScheduleLabel(_scheduledAt!)}'
+                        ? 'Scheduled • ${_formatScheduleLabel(_scheduledAt!)}'
                         : 'Schedule Download Time',
                     style: TextStyle(
                       fontSize: 12.5,
@@ -3424,12 +3764,12 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
                                     ),
                                   ),
                                 if (bitrateText != null)
-                                  Text('â€¢ $bitrateText', style: TextStyle(fontSize: 12, color: AppTheme.textSecondary)),
+                                  Text('• $bitrateText', style: TextStyle(fontSize: 12, color: AppTheme.textSecondary)),
                                 if (f.vcodec.isNotEmpty)
-                                  Text('â€¢ ${f.vcodec}', style: TextStyle(fontSize: 12, color: AppTheme.textSecondary)),
+                                  Text('• ${f.vcodec}', style: TextStyle(fontSize: 12, color: AppTheme.textSecondary)),
                                 if (f.acodec.isNotEmpty)
                                   Text(
-                                    'â€¢ ${isVideo ? 'Audio: ${f.acodec}' : f.acodec}',
+                                    '• ${isVideo ? 'Audio: ${f.acodec}' : f.acodec}',
                                     style: TextStyle(fontSize: 12, color: AppTheme.textSecondary),
                                   ),
                               ],

@@ -1,4 +1,4 @@
-﻿import 'package:flutter/material.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../l10n/app_strings.dart';
 import '../models/media_info.dart';
@@ -276,7 +276,7 @@ class _WatchlistViewState extends State<WatchlistView> {
                     ),
                     const SizedBox(height: 3),
                     Text(
-                      'Follow YouTube channels & playlists â€” auto-detects new uploads',
+                      'Follow YouTube channels & playlists — auto-detects new uploads',
                       style: TextStyle(fontSize: 13, color: AppTheme.textSecondary),
                     ),
                   ],
@@ -451,7 +451,7 @@ class _WatchlistViewState extends State<WatchlistView> {
                     ),
                     const SizedBox(height: 6),
                     Text(
-                      'Paste any YouTube @channel or playlist link above â€” or tap "Follow" after extracting any YouTube video/playlist on Home.',
+                      'Paste any YouTube @channel or playlist link above — or tap "Follow" after extracting any YouTube video/playlist on Home.',
                       textAlign: TextAlign.center,
                       style: TextStyle(fontSize: 13, color: AppTheme.textSecondary, height: 1.45),
                     ),
@@ -563,7 +563,7 @@ class _WatchlistViewState extends State<WatchlistView> {
                                     ),
                                     const SizedBox(height: 3),
                                     Text(
-                                      '${item.latestVideos.length} recent videos  â€¢  Checked ${_formatAgo(item.lastCheckedAt)}',
+                                      '${item.latestVideos.length} recent videos  •  Checked ${_formatAgo(item.lastCheckedAt)}',
                                       style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondary),
                                     ),
                                   ],

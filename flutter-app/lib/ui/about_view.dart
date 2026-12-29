@@ -1,4 +1,4 @@
-﻿import 'dart:io';
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../l10n/app_strings.dart';
@@ -320,7 +320,7 @@ class AboutView extends StatelessWidget {
                             ),
                             SizedBox(height: 2),
                             Text(
-                              'Creator & Developer â€¢ ${AppMeta.githubHandle}',
+                              'Creator & Developer • ${AppMeta.githubHandle}',
                               style: TextStyle(fontSize: 12.5, color: AppTheme.textSecondary),
                             ),
                           ],
@@ -403,7 +403,7 @@ class AboutView extends StatelessWidget {
                   Divider(height: 20, color: Colors.white.withValues(alpha: 0.08)),
                   _InfoRow(label: 'Platform', value: _platformLabel()),
                   Divider(height: 20, color: Colors.white.withValues(alpha: 0.08)),
-                  const _InfoRow(label: 'Engine Stack', value: 'Flutter â€¢ yt-dlp â€¢ FFmpeg'),
+                  const _InfoRow(label: 'Engine Stack', value: 'Flutter • yt-dlp • FFmpeg'),
                 ],
               ),
             ),

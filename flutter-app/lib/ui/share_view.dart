@@ -1,4 +1,4 @@
-﻿import 'dart:async';
+import 'dart:async';
 import 'dart:io';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
@@ -266,7 +266,7 @@ class _ShareViewState extends State<ShareView> {
     final c = widget.controller;
     final trusted = c.findTrustedRadarDevice(device.deviceId);
     if (trusted == null) {
-      setState(() => _errorBanner = 'Device is not paired â€” tap "Pair New Device" first.');
+      setState(() => _errorBanner = 'Device is not paired — tap "Pair New Device" first.');
       return;
     }
 
@@ -349,14 +349,14 @@ class _ShareViewState extends State<ShareView> {
         VeloToast.success(
           context,
           'Sent ${items.length} file${items.length == 1 ? '' : 's'} to ${device.name}',
-          subtitle: '${device.speedBadge} â€¢ SHA-256 Verified',
+          subtitle: '${device.speedBadge} • SHA-256 Verified',
         );
       }
     } catch (e) {
       if (!sendClip && files.isNotEmpty) {
         c.setPendingResumableShare(ResumableShareJob(
           kind: 'radar_send',
-          label: '${files.length} file(s) â†’ ${device.name}',
+          label: '${files.length} file(s) → ${device.name}',
           targetDevice: device,
           filePaths: files,
           errorReason: e.toString().replaceFirst('Exception: ', ''),
@@ -639,7 +639,7 @@ class _ShareViewState extends State<ShareView> {
           ScaffoldMessenger.of(context).showSnackBar(
             const SnackBar(
               behavior: SnackBarBehavior.floating,
-              content: Text('Clipboard text pushed directly to PC âœ“'),
+              content: Text('Clipboard text pushed directly to PC ✓'),
             ),
           );
         } catch (e) {
@@ -801,7 +801,7 @@ class _ShareViewState extends State<ShareView> {
                             border: Border.all(color: AppTheme.cyan.withValues(alpha: 0.42)),
                           ),
                           child: Text(
-                            'LAN â€¢ 0 DATA',
+                            'LAN • 0 DATA',
                             style: TextStyle(
                               fontSize: 10,
                               fontWeight: FontWeight.w900,
@@ -1071,7 +1071,7 @@ class _ShareViewState extends State<ShareView> {
                         const SizedBox(width: 8),
                         Expanded(
                           child: Text(
-                            'Received Clipboard (Auto-Copied âœ“)',
+                            'Received Clipboard (Auto-Copied ✓)',
                             style: TextStyle(
                               fontSize: 13,
                               fontWeight: FontWeight.w800,
@@ -1200,7 +1200,7 @@ class _ShareViewState extends State<ShareView> {
                       const SizedBox(height: 8),
                       Text(
                         isDesktop
-                            ? 'Drag & Drop Files Anywhere on This Window â€” or Click to Browse'
+                            ? 'Drag & Drop Files Anywhere on This Window — or Click to Browse'
                             : 'Tap to Pick Any Files (Photos, Videos, PDFs, APKs)',
                         textAlign: TextAlign.center,
                         style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w800),
@@ -1208,8 +1208,8 @@ class _ShareViewState extends State<ShareView> {
                       const SizedBox(height: 4),
                       Text(
                         isDesktop
-                            ? 'Tip: Right-click any file in Windows Explorer â†’ "Send with VeloGrab Share"'
-                            : 'Supports selecting multiple files at once â€¢ 512 KB high-speed Wi-Fi streaming',
+                            ? 'Tip: Right-click any file in Windows Explorer → "Send with VeloGrab Share"'
+                            : 'Supports selecting multiple files at once • 512 KB high-speed Wi-Fi streaming',
                         textAlign: TextAlign.center,
                         style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondary),
                       ),
@@ -1221,7 +1221,7 @@ class _ShareViewState extends State<ShareView> {
               if (staged.isNotEmpty) ...[
                 const SizedBox(height: 12),
                 Text(
-                  '${staged.length} file${staged.length == 1 ? '' : 's'} ready â€¢ ${formatFileSize(totalBytes)} total',
+                  '${staged.length} file${staged.length == 1 ? '' : 's'} ready • ${formatFileSize(totalBytes)} total',
                   style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: AppTheme.cyan),
                 ),
                 const SizedBox(height: 8),
@@ -1420,7 +1420,7 @@ class _ShareViewState extends State<ShareView> {
                 ),
                 const SizedBox(height: 10),
                 Text(
-                  'LAN $_senderSelectedIp:$_senderPort  â€¢  Session Key Protected',
+                  'LAN $_senderSelectedIp:$_senderPort  •  Session Key Protected',
                   style: TextStyle(fontSize: 11.5, color: AppTheme.cyan, fontWeight: FontWeight.w700),
                 ),
                 if (_senderCandidates.length > 1) ...[
@@ -1443,7 +1443,7 @@ class _ShareViewState extends State<ShareView> {
                     final prog = snap.data;
                     if (prog == null) {
                       return Text(
-                        'Scan this QR with VeloGrab Mobile (Share â†’ Receive â†’ Scan QR) or any phone camera.',
+                        'Scan this QR with VeloGrab Mobile (Share → Receive → Scan QR) or any phone camera.',
                         textAlign: TextAlign.center,
                         style: TextStyle(fontSize: 12, color: AppTheme.textSecondary),
                       );
@@ -1501,7 +1501,7 @@ class _ShareViewState extends State<ShareView> {
                           style: const TextStyle(fontSize: 15.5, fontWeight: FontWeight.w800),
                         ),
                         Text(
-                          'Token-protected local Wi-Fi receiver â€¢ SHA-256 verified',
+                          'Token-protected local Wi-Fi receiver • SHA-256 verified',
                           style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondary),
                         ),
                       ],
@@ -1547,7 +1547,7 @@ class _ShareViewState extends State<ShareView> {
                 ),
                 const SizedBox(height: 10),
                 Text(
-                  'Receiver LAN $_receiverSelectedIp:$_receiverPort  â€¢  Auto-expires in 10m',
+                  'Receiver LAN $_receiverSelectedIp:$_receiverPort  •  Auto-expires in 10m',
                   style: TextStyle(fontSize: 11.5, color: AppTheme.emerald, fontWeight: FontWeight.w700),
                 ),
                 if (_receiverCandidates.length > 1) ...[
@@ -1570,7 +1570,7 @@ class _ShareViewState extends State<ShareView> {
                     final prog = snap.data;
                     if (prog == null) {
                       return Text(
-                        'On Android: pick files or text in Share â†’ Send â†’ tap "Scan PC Receive QR". Or scan with any phone camera!',
+                        'On Android: pick files or text in Share → Send → tap "Scan PC Receive QR". Or scan with any phone camera!',
                         textAlign: TextAlign.center,
                         style: TextStyle(fontSize: 12, color: AppTheme.textSecondary),
                       );
@@ -1762,7 +1762,7 @@ class _ShareViewState extends State<ShareView> {
               alignment: Alignment.centerRight,
               child: TextButton(
                 onPressed: () => setState(() => _tab = _ShareTab.history),
-                child: Text('View all ${items.length} received files in History â†’'),
+                child: Text('View all ${items.length} received files in History →'),
               ),
             ),
         ],
@@ -1996,7 +1996,7 @@ class _ShareViewState extends State<ShareView> {
                         const SizedBox(width: 9),
                         Expanded(
                           child: Text(
-                            '${unpairedNearby.length} new VeloGrab device${unpairedNearby.length == 1 ? '' : 's'} nearby (${unpairedNearby.map((d) => d.name).take(2).join(', ')}) â€” Tap to pair with PIN',
+                            '${unpairedNearby.length} new VeloGrab device${unpairedNearby.length == 1 ? '' : 's'} nearby (${unpairedNearby.map((d) => d.name).take(2).join(', ')}) — Tap to pair with PIN',
                             style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: AppTheme.cyan),
                           ),
                         ),
@@ -2073,7 +2073,7 @@ class _ShareViewState extends State<ShareView> {
                       Text(
                         trustedList.isEmpty
                             ? 'Tap "Pair New Device" above and enter the 6-digit PIN on your other phone/PC once. After pairing, it appears here automatically whenever VeloGrab is open.'
-                            : 'As soon as VeloGrab is opened on your paired device, it appears here automatically â€” and disappears when closed.',
+                            : 'As soon as VeloGrab is opened on your paired device, it appears here automatically — and disappears when closed.',
                         textAlign: TextAlign.center,
                         style: TextStyle(fontSize: 11.8, color: AppTheme.textSecondary, height: 1.4),
                       ),
@@ -2196,7 +2196,7 @@ class _ShareViewState extends State<ShareView> {
                         color: isOnline ? AppTheme.emerald : AppTheme.textSecondary,
                       ),
                       label: Text(
-                        '${td.name}${isOnline ? ' â€¢ Online' : ''}',
+                        '${td.name}${isOnline ? ' • Online' : ''}',
                         style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700),
                       ),
                       deleteIcon: const Icon(Icons.link_off_rounded, size: 15),
@@ -2402,9 +2402,9 @@ class _ShareViewState extends State<ShareView> {
                 ),
                 const SizedBox(height: 4),
                 Text(
-                  'â€¢ Every incoming transfer requires your 1-tap Accept confirmation with a matching 4-digit PIN.\n'
-                  'â€¢ Received files are saved into your /VeloShare folder, verified with SHA-256, and displayed immediately above with live previews.\n'
-                  'â€¢ For maximum offline speed without router Wi-Fi, turn on Phone Hotspot (Mobile Data can stay OFF) or use paired Bluetooth.',
+                  '• Every incoming transfer requires your 1-tap Accept confirmation with a matching 4-digit PIN.\n'
+                  '• Received files are saved into your /VeloShare folder, verified with SHA-256, and displayed immediately above with live previews.\n'
+                  '• For maximum offline speed without router Wi-Fi, turn on Phone Hotspot (Mobile Data can stay OFF) or use paired Bluetooth.',
                   style: TextStyle(fontSize: 12, color: AppTheme.textSecondary, height: 1.45),
                 ),
               ],
@@ -2454,7 +2454,7 @@ class _ShareViewState extends State<ShareView> {
             Text('No VeloShare transfers yet', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
             SizedBox(height: 5),
             Text(
-              'Files and clipboard snippets shared via VeloShare appear here â€” completely separate from your Download Center.',
+              'Files and clipboard snippets shared via VeloShare appear here — completely separate from your Download Center.',
               textAlign: TextAlign.center,
               style: TextStyle(fontSize: 12.5, color: AppTheme.textSecondary, height: 1.4),
             ),
@@ -2523,7 +2523,7 @@ class _ShareViewState extends State<ShareView> {
                           spacing: 8,
                           children: [
                             Text(
-                              '${isRx ? 'Received' : 'Sent'} â€¢ ${isClip ? 'Clipboard' : formatFileSize(item.sizeBytes)}',
+                              '${isRx ? 'Received' : 'Sent'} • ${isClip ? 'Clipboard' : formatFileSize(item.sizeBytes)}',
                               style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondary),
                             ),
                             if (item.isVerified)
@@ -2685,7 +2685,7 @@ class _TransferProgressCard extends StatelessWidget {
                 child: Text(
                   progress.active
                       ? '${progress.totalFiles > 1 ? '[${progress.currentFileIndex}/${progress.totalFiles}] ' : ''}${progress.label}'
-                      : (progress.label.isNotEmpty ? progress.label : 'Transfer complete âœ“'),
+                      : (progress.label.isNotEmpty ? progress.label : 'Transfer complete ✓'),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800),
@@ -2711,8 +2711,8 @@ class _TransferProgressCard extends StatelessWidget {
             ),
             const SizedBox(height: 5),
             Text(
-              '${pct.round()}%  â€¢  ${formatFileSize(progress.bytesTransferred)} / ${formatFileSize(progress.totalBytes)}'
-              '${progress.etaText.isNotEmpty ? '  â€¢  ${progress.etaText} left' : ''}',
+              '${pct.round()}%  •  ${formatFileSize(progress.bytesTransferred)} / ${formatFileSize(progress.totalBytes)}'
+              '${progress.etaText.isNotEmpty ? '  •  ${progress.etaText} left' : ''}',
               style: TextStyle(fontSize: 11, color: AppTheme.textSecondary),
             ),
           ],

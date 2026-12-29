@@ -267,10 +267,21 @@ class AppController extends ChangeNotifier {
 
   int get totalNewWatchlistCount => watchlist.fold(0, (sum, item) => sum + item.newCount);
 
+  int activeTabIndex = 0;
+  List<String> importedBatchLinks = [];
+  String? importedBatchSourceName;
+  int importedBatchVersion = 0;
+
   AppController() {
     _progressSub = _engine.progressStream.listen(_onProgress);
     _sharedSub = _engine.sharedTextStream.listen(_handleIncomingSharedText);
     _incomingShareFilesSub = _engine.incomingShareFilesStream.listen((paths) {
+      if (activeTabIndex == 0 &&
+          paths.length == 1 &&
+          paths.first.trim().toLowerCase().endsWith('.txt')) {
+        unawaited(importLinksFromTxtFile(paths.first.trim()));
+        return;
+      }
       stageShareFiles(paths, navigateToTab: true);
     });
     _scheduleTimer = Timer.periodic(const Duration(seconds: 15), (_) => _checkScheduledTasks());
@@ -1465,6 +1476,83 @@ class AppController extends ChangeNotifier {
     return false;
   }
 
+  /// Detects sensitive/18+ URLs by domain, TLD, or explicit path keywords.
+  static bool isSensitiveUrl(String rawUrl) {
+    final trimmed = rawUrl.trim();
+    if (trimmed.isEmpty) return false;
+    if (isLikelyPrivateSite(trimmed)) return true;
+    return _sensitiveKeywordPattern.hasMatch(trimmed);
+  }
+
+  /// Detects whether a DownloadTask should be shielded in the Download Center & toasts.
+  static bool isSensitiveTask(DownloadTask task) {
+    if (task.isPrivate) return true;
+    if (isSensitiveUrl(task.url)) return true;
+    if (_sensitiveKeywordPattern.hasMatch(task.title)) return true;
+    if (_sensitiveKeywordPattern.hasMatch(task.platform)) return true;
+    return false;
+  }
+
+  /// Hides sensitive URLs completely for shoulder-surfing privacy.
+  static String maskSensitiveUrl(String rawUrl) {
+    final trimmed = rawUrl.trim();
+    if (trimmed.isEmpty) return '';
+    final scheme = trimmed.toLowerCase().startsWith('http://') ? 'http://' : 'https://';
+    return '$scheme••••••••••/••••••';
+  }
+
+  /// Parses valid HTTP/HTTPS URLs from a `.txt` batch file (ignores comments/blanks, deduplicates).
+  static List<String> parseLinksFromText(String rawText) {
+    final urlRx = RegExp(r'https?://[^\s<>"]+', caseSensitive: false);
+    final seen = <String>{};
+    final out = <String>[];
+    for (final rawLine in rawText.split(RegExp(r'\r?\n'))) {
+      final line = rawLine.trim();
+      if (line.isEmpty || line.startsWith('#') || line.startsWith('//')) continue;
+      for (final match in urlRx.allMatches(line)) {
+        var url = match.group(0)!.trim();
+        url = url.replaceAll(RegExp(r'[),.;]+$'), '');
+        final uri = Uri.tryParse(url);
+        if (uri != null &&
+            (uri.scheme == 'http' || uri.scheme == 'https') &&
+            uri.host.contains('.') &&
+            seen.add(url)) {
+          out.add(url);
+        }
+      }
+    }
+    return out;
+  }
+
+  Future<int> importLinksFromTxtFile(String filePath) async {
+    final file = File(filePath);
+    if (!await file.exists()) return 0;
+    final content = await file.readAsString();
+    final links = parseLinksFromText(content);
+    importedBatchLinks = links;
+    importedBatchSourceName = p.basename(filePath);
+    importedBatchVersion++;
+    unawaited(DesktopTrayService.showWindow());
+    notifyListeners();
+    return links.length;
+  }
+
+  void removeImportedBatchLink(String url) {
+    if (importedBatchLinks.remove(url)) {
+      if (importedBatchLinks.isEmpty) {
+        importedBatchSourceName = null;
+      }
+      notifyListeners();
+    }
+  }
+
+  void clearImportedBatchLinks() {
+    if (importedBatchLinks.isEmpty && importedBatchSourceName == null) return;
+    importedBatchLinks = [];
+    importedBatchSourceName = null;
+    notifyListeners();
+  }
+
   /// Replaces sensitive words in a title with `***` for shoulder-surfing privacy.
   static String maskSensitiveTitle(String rawTitle) {
     final words = rawTitle.trim().split(RegExp(r'\s+')).where((w) => w.isNotEmpty).toList();
@@ -1527,6 +1615,7 @@ class AppController extends ChangeNotifier {
   }
 
   void onTabChanged(int newTabIndex) {
+    activeTabIndex = newTabIndex;
     if (vaultUnlocked && vaultAutoLockMode == 'leave' && newTabIndex != 1) {
       lockVault();
     }

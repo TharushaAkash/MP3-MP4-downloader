@@ -1,4 +1,4 @@
-﻿import 'dart:io';
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:qr_flutter/qr_flutter.dart';
@@ -350,8 +350,8 @@ class _LanBeamDialogState extends State<_LanBeamDialog> {
                           ),
                           Text(
                             isAndroid
-                                ? 'Phone â†’ PC / Phone over local Wi-Fi (0 data)'
-                                : 'PC â†’ Phone over local Wi-Fi (0 data)',
+                                ? 'Phone → PC / Phone over local Wi-Fi (0 data)'
+                                : 'PC → Phone over local Wi-Fi (0 data)',
                             style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondary),
                           ),
                         ],
@@ -448,7 +448,7 @@ class _LanBeamDialogState extends State<_LanBeamDialog> {
                 ),
                 const SizedBox(height: 5),
                 Text(
-                  '${formatFileSize(_fileSize)}  â€¢  LAN $_selectedIp:$_port',
+                  '${formatFileSize(_fileSize)}  •  LAN $_selectedIp:$_port',
                   style: TextStyle(fontSize: 11.5, color: AppTheme.cyan, fontWeight: FontWeight.w700),
                 ),
                 if (_candidates.length > 1) ...[
@@ -543,7 +543,7 @@ class _LanBeamDialogState extends State<_LanBeamDialog> {
                     final String statusMsg = active
                         ? 'Beaming to phone... ${pct.round()}% (${formatFileSize(st!.bytesSent)} / ${formatFileSize(st.totalBytes)})'
                         : done
-                            ? 'Transfer complete! (${st!.completedCount}Ã— sent)'
+                            ? 'Transfer complete! (${st!.completedCount}× sent)'
                             : 'Waiting for phone on the same Wi-Fi...';
 
                     return Container(
@@ -593,7 +593,7 @@ class _LanBeamDialogState extends State<_LanBeamDialog> {
                           ] else ...[
                             const SizedBox(height: 5),
                             Text(
-                              'Scan with VeloGrab Mobile (Home â†’ QR icon) or any phone camera on the same Wi-Fi.',
+                              'Scan with VeloGrab Mobile (Home → QR icon) or any phone camera on the same Wi-Fi.',
                               style: TextStyle(fontSize: 11, color: AppTheme.textSecondary, height: 1.35),
                             ),
                           ],
@@ -806,7 +806,7 @@ class _LanBeamReceiveDialogState extends State<_LanBeamReceiveDialog> {
                             style: TextStyle(fontSize: 16.5, fontWeight: FontWeight.w800),
                           ),
                           Text(
-                            'Phone â†’ PC over local Wi-Fi (Zero data)',
+                            'Phone → PC over local Wi-Fi (Zero data)',
                             style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondary),
                           ),
                         ],
@@ -1013,7 +1013,7 @@ class _LanBeamReceiveDialogState extends State<_LanBeamReceiveDialog> {
                             ] else ...[
                               const SizedBox(height: 5),
                               Text(
-                                'On Android: tap "Beam" on any file (or "Beam File") â†’ "Scan PC Receive QR". Or scan with any phone camera!',
+                                'On Android: tap "Beam" on any file (or "Beam File") → "Scan PC Receive QR". Or scan with any phone camera!',
                                 style: TextStyle(fontSize: 11, color: AppTheme.textSecondary, height: 1.35),
                               ),
                             ],

@@ -1,4 +1,4 @@
-﻿import 'dart:io';
+import 'dart:io';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -384,7 +384,7 @@ class SettingsView extends StatelessWidget {
                           VeloToast.success(
                             context,
                             'Windows Right-Click Share Menu Added',
-                            subtitle: 'Right-click any file â†’ "Send with VeloGrab Share" or "Send to â†’ VeloGrab Share"',
+                            subtitle: 'Right-click any file → "Send with VeloGrab Share" or "Send to → VeloGrab Share"',
                           );
                         } else {
                           VeloToast.error(
@@ -787,7 +787,7 @@ class SettingsView extends StatelessWidget {
                   ),
                   const SizedBox(height: 6),
                   Text(
-                    'Hide private downloads from the normal Download Center behind a 4â€“6 digit PIN with discreet completion notifications. Files still save normally to your chosen folder.',
+                    'Hide private downloads from the normal Download Center behind a 4–6 digit PIN with discreet completion notifications. Files still save normally to your chosen folder.',
                     style: TextStyle(fontSize: 12, color: AppTheme.textSecondary, height: 1.4),
                   ),
                   const SizedBox(height: 14),
@@ -1378,7 +1378,7 @@ class SettingsView extends StatelessWidget {
                         ),
                         SizedBox(height: 4),
                         Text(
-                          'Tap Share in YouTube, Facebook, TikTok, Instagram, or Chrome and select VeloGrab â€” your link automatically pastes and starts extracting right away.',
+                          'Tap Share in YouTube, Facebook, TikTok, Instagram, or Chrome and select VeloGrab — your link automatically pastes and starts extracting right away.',
                           style: TextStyle(fontSize: 12.5, color: AppTheme.textSecondary, height: 1.45),
                         ),
                       ],
@@ -1583,8 +1583,8 @@ class _BridgeSecurityCardState extends State<_BridgeSecurityCard> {
   Widget build(BuildContext context) {
     final token = widget.controller.desktopBridgeToken;
     final masked = token.length > 12
-        ? '${token.substring(0, 6)}â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢${token.substring(token.length - 6)}'
-        : 'â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢';
+        ? '${token.substring(0, 6)}••••••••••••••••••••••••${token.substring(token.length - 6)}'
+        : '••••••••••••••••';
 
     return GlassCard(
       padding: const EdgeInsets.all(18),
@@ -1673,7 +1673,7 @@ class _BridgeSecurityCardState extends State<_BridgeSecurityCard> {
                         ScaffoldMessenger.of(context).showSnackBar(
                           const SnackBar(
                             behavior: SnackBarBehavior.floating,
-                            content: Text('Auth token copied â€” paste it into the VeloGrab Chrome Extension!'),
+                            content: Text('Auth token copied — paste it into the VeloGrab Chrome Extension!'),
                           ),
                         );
                       },

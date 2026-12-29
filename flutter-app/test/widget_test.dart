@@ -1157,4 +1157,51 @@ Yeah, he packed his bags before sunrise.
     expect(rebuilt, contains('2\n00:00:03,950 --> 00:00:06,400\nකාටවත් සමුගන්නේවත් නැතුවද?'));
     expect(rebuilt, contains('3\n00:00:06,600 --> 00:00:09,750\nඔව්, එයා ඉර පායන්න කලින්ම බෑග් ටික ලෑස්ති කරගත්තා.'));
   });
+
+  test('Batch .txt link parser and extended Privacy Shield helpers work cleanly', () {
+    const sampleTxt = '''
+# My batch links
+https://www.youtube.com/watch?v=abc123
+// commented out https://example.com/ignored
+
+Check this out: https://youtu.be/xyz789,
+https://www.youtube.com/watch?v=abc123
+not-a-valid-link
+https://vimeo.com/123456
+''';
+    final links = AppController.parseLinksFromText(sampleTxt);
+    expect(links, [
+      'https://www.youtube.com/watch?v=abc123',
+      'https://youtu.be/xyz789',
+      'https://vimeo.com/123456',
+    ]);
+
+    expect(AppController.isSensitiveUrl('https://www.pornhub.com/view_video.php?viewkey=123'), isTrue);
+    expect(AppController.isSensitiveUrl('https://example.com/videos/18+-nsfw-clip'), isTrue);
+    expect(AppController.isSensitiveUrl('https://www.youtube.com/watch?v=abc123'), isFalse);
+    expect(AppController.maskSensitiveUrl('https://www.pornhub.com/view_video.php?viewkey=123'), 'https://••••••••••/••••••');
+
+    final sensTask = DownloadTask(
+      id: 'st1',
+      url: 'https://www.xvideos.com/video123/demo',
+      title: 'Explicit Sample Title',
+      thumbnail: null,
+      platform: 'Web',
+      formatLabel: '720p MP4',
+      ext: 'mp4',
+      isPrivate: false,
+    );
+    expect(AppController.isSensitiveTask(sensTask), isTrue);
+
+    final normalTask = DownloadTask(
+      id: 'nt1',
+      url: 'https://www.youtube.com/watch?v=abc123',
+      title: 'Flutter Tutorial',
+      thumbnail: null,
+      platform: 'YouTube',
+      formatLabel: '720p MP4',
+      ext: 'mp4',
+    );
+    expect(AppController.isSensitiveTask(normalTask), isFalse);
+  });
 }

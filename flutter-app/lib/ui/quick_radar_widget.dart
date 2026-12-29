@@ -1,4 +1,4 @@
-﻿import 'dart:io';
+import 'dart:io';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -174,7 +174,7 @@ Future<void> showVeloShareFilePreviewDialog(
                         ),
                         const SizedBox(height: 2),
                         Text(
-                          '${formatFileSize(item.sizeBytes)} â€¢ ${p.extension(fp).replaceFirst('.', '').toUpperCase().isEmpty ? 'FILE' : p.extension(fp).replaceFirst('.', '').toUpperCase()}',
+                          '${formatFileSize(item.sizeBytes)} • ${p.extension(fp).replaceFirst('.', '').toUpperCase().isEmpty ? 'FILE' : p.extension(fp).replaceFirst('.', '').toUpperCase()}',
                           style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondary),
                         ),
                       ],
@@ -490,7 +490,7 @@ Future<bool> showIncomingQuickOfferDialog(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            '${offer.fileNames.length} file${offer.fileNames.length == 1 ? '' : 's'} â€¢ ${formatFileSize(offer.totalBytes)}',
+                            '${offer.fileNames.length} file${offer.fileNames.length == 1 ? '' : 's'} • ${formatFileSize(offer.totalBytes)}',
                             style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800),
                           ),
                           const SizedBox(height: 6),
@@ -997,7 +997,7 @@ Future<String?> showReceiverPinEntryDialog(
                             return;
                           }
                           if (!verifyPin(entered)) {
-                            setState(() => errorText = 'Incorrect PIN â€” check the other device');
+                            setState(() => errorText = 'Incorrect PIN — check the other device');
                             return;
                           }
                           Navigator.of(ctx).pop(entered);
@@ -1152,7 +1152,7 @@ Future<RadarDevice?> showPairNewDeviceDialog(
                             style: TextStyle(fontSize: 16, fontWeight: FontWeight.w900),
                           ),
                           Text(
-                            'Keep VeloShare â†’ Receive â†’ Quick Radar ON on the other device',
+                            'Keep VeloShare → Receive → Quick Radar ON on the other device',
                             style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondary),
                           ),
                         ],
@@ -1415,7 +1415,7 @@ Widget _pairCandidateTile({
                 style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w800),
               ),
               Text(
-                dev.isFastWifi ? 'Fast Wi-Fi â€¢ ${dev.ip}' : 'Bluetooth â€¢ ${dev.btAddress}',
+                dev.isFastWifi ? 'Fast Wi-Fi • ${dev.ip}' : 'Bluetooth • ${dev.btAddress}',
                 style: TextStyle(fontSize: 11.2, color: accent),
               ),
             ],

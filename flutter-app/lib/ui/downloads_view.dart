@@ -1,4 +1,5 @@
-﻿import 'dart:io';
+import 'dart:io';
+import 'dart:ui';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -31,6 +32,7 @@ class DownloadsView extends StatefulWidget {
 class _DownloadsViewState extends State<DownloadsView> {
   _DownloadFilter _filter = _DownloadFilter.all;
   bool _viewingVault = false;
+  final Set<String> _revealedSensitiveIds = {};
 
   Future<void> _openVault() async {
     final c = widget.controller;
@@ -193,7 +195,7 @@ class _DownloadsViewState extends State<DownloadsView> {
                       const SizedBox(height: 3),
                       Text(
                         inVault
-                            ? 'PIN-protected downloads â€¢ Hidden from normal Download Center'
+                            ? 'PIN-protected downloads • Hidden from normal Download Center'
                             : AppStrings.t('downloads_subtitle'),
                         style: TextStyle(fontSize: 13, color: AppTheme.textSecondary),
                       ),
@@ -481,7 +483,21 @@ class _DownloadsViewState extends State<DownloadsView> {
                       separatorBuilder: (_, _) => const SizedBox(height: 12),
                       itemBuilder: (context, index) {
                         final task = filtered[index];
-                        return _DownloadTaskCard(task: task, controller: controller);
+                        final revealed = _revealedSensitiveIds.contains(task.id);
+                        return _DownloadTaskCard(
+                          task: task,
+                          controller: controller,
+                          isRevealed: revealed,
+                          onToggleReveal: () {
+                            setState(() {
+                              if (revealed) {
+                                _revealedSensitiveIds.remove(task.id);
+                              } else {
+                                _revealedSensitiveIds.add(task.id);
+                              }
+                            });
+                          },
+                        );
                       },
                     ),
             ),
@@ -495,8 +511,15 @@ class _DownloadsViewState extends State<DownloadsView> {
 class _DownloadTaskCard extends StatelessWidget {
   final DownloadTask task;
   final AppController controller;
+  final bool isRevealed;
+  final VoidCallback? onToggleReveal;
 
-  const _DownloadTaskCard({required this.task, required this.controller});
+  const _DownloadTaskCard({
+    required this.task,
+    required this.controller,
+    this.isRevealed = false,
+    this.onToggleReveal,
+  });
 
   Color _statusColor() {
     switch (task.status) {
@@ -560,7 +583,7 @@ class _DownloadTaskCard extends StatelessWidget {
     if (task.status == DownloadStatus.completed) {
       if (task.fileSize > 0) parts.add(formatFileSize(task.fileSize));
       parts.add('Completed');
-      return parts.join(' â€¢ ');
+      return parts.join(' • ');
     }
     if (task.status == DownloadStatus.paused) {
       if (task.downloadedText.isNotEmpty && task.totalSizeText.isNotEmpty) {
@@ -568,8 +591,8 @@ class _DownloadTaskCard extends StatelessWidget {
       } else if (task.totalSizeText.isNotEmpty) {
         parts.add(task.totalSizeText);
       }
-      parts.add('Paused â€” tap Resume to continue');
-      return parts.join(' â€¢ ');
+      parts.add('Paused — tap Resume to continue');
+      return parts.join(' • ');
     }
     if (task.status == DownloadStatus.cancelled) {
       return 'Download cancelled';
@@ -577,7 +600,7 @@ class _DownloadTaskCard extends StatelessWidget {
     if (task.status == DownloadStatus.failed) {
       if (task.error?.isNotEmpty == true) {
         final friendly = AppErrorFormatter.format(task.error!, contextHint: 'Download');
-        return '${friendly.title} â€” ${friendly.userMessage}';
+        return '${friendly.title} — ${friendly.userMessage}';
       }
       return 'Download failed';
     }
@@ -593,7 +616,7 @@ class _DownloadTaskCard extends StatelessWidget {
         final rem = diff.inHours > 0
             ? '${diff.inHours}h ${diff.inMinutes % 60}m'
             : '${diff.inMinutes.clamp(1, 59)}m';
-        return 'Scheduled for ${isToday ? 'Today' : 'Tomorrow'} $hour12:$minStr $ampm â€¢ starts in $rem';
+        return 'Scheduled for ${isToday ? 'Today' : 'Tomorrow'} $hour12:$minStr $ampm • starts in $rem';
       }
       return 'Waiting in download queue...';
     }
@@ -609,7 +632,7 @@ class _DownloadTaskCard extends StatelessWidget {
     }
     if (task.speed.isNotEmpty) parts.add(task.speed);
     if (task.eta.isNotEmpty) parts.add('${task.eta} remaining');
-    return parts.isNotEmpty ? parts.join(' â€¢ ') : task.statusLine;
+    return parts.isNotEmpty ? parts.join(' • ') : task.statusLine;
   }
 
   @override
@@ -709,6 +732,28 @@ class _DownloadTaskCard extends StatelessWidget {
       ],
     );
 
+    final isSensitive = AppController.isSensitiveTask(task);
+    final shieldActive = isSensitive && !isRevealed;
+    final displayTitle = shieldActive ? AppController.maskSensitiveTitle(task.title) : task.title;
+    final displayHost = shieldActive ? 'Protected Source • •••••••' : hostLabel;
+
+    final thumbMedia = task.thumbnail != null
+        ? Image.network(
+            task.thumbnail!,
+            fit: BoxFit.cover,
+            errorBuilder: (_, _, _) => Container(
+              color: AppTheme.surfaceLight,
+              child: Icon(Icons.movie_outlined, color: AppTheme.textSecondary),
+            ),
+          )
+        : Container(
+            color: AppTheme.surfaceLight,
+            child: Icon(
+              task.isMp3 ? Icons.music_note_rounded : Icons.movie_outlined,
+              color: AppTheme.textSecondary,
+            ),
+          );
+
     final thumbBox = ClipRRect(
       borderRadius: BorderRadius.circular(14),
       child: SizedBox(
@@ -717,21 +762,39 @@ class _DownloadTaskCard extends StatelessWidget {
         child: Stack(
           fit: StackFit.expand,
           children: [
-            if (task.thumbnail != null)
-              Image.network(
-                task.thumbnail!,
-                fit: BoxFit.cover,
-                errorBuilder: (_, _, _) => Container(
-                  color: AppTheme.surfaceLight,
-                  child: Icon(Icons.movie_outlined, color: AppTheme.textSecondary),
-                ),
+            if (shieldActive)
+              ImageFiltered(
+                imageFilter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
+                child: thumbMedia,
               )
             else
+              thumbMedia,
+            if (shieldActive)
               Container(
-                color: AppTheme.surfaceLight,
-                child: Icon(
-                  task.isMp3 ? Icons.music_note_rounded : Icons.movie_outlined,
-                  color: AppTheme.textSecondary,
+                color: Colors.black.withValues(alpha: 0.45),
+                alignment: Alignment.center,
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: Colors.black.withValues(alpha: 0.72),
+                    borderRadius: BorderRadius.circular(99),
+                    border: Border.all(color: AppTheme.rose.withValues(alpha: 0.55)),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.visibility_off_rounded, size: 12, color: AppTheme.rose),
+                      const SizedBox(width: 4),
+                      const Text(
+                        'Hidden',
+                        style: TextStyle(
+                          color: Colors.white,
+                          fontSize: 10,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
               ),
             Positioned.fill(
@@ -783,34 +846,59 @@ class _DownloadTaskCard extends StatelessWidget {
 
     final hostRow = Row(
       children: [
-        Icon(Icons.language_rounded, size: 13, color: AppTheme.textSecondary),
+        Icon(
+          shieldActive ? Icons.shield_rounded : Icons.language_rounded,
+          size: 13,
+          color: shieldActive ? AppTheme.rose : AppTheme.textSecondary,
+        ),
         const SizedBox(width: 5),
         Flexible(
           child: Text(
-            hostLabel,
+            displayHost,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            style: TextStyle(fontSize: 12, color: AppTheme.textSecondary),
+            style: TextStyle(
+              fontSize: 12,
+              color: shieldActive ? AppTheme.rose.withValues(alpha: 0.9) : AppTheme.textSecondary,
+              fontWeight: shieldActive ? FontWeight.w600 : FontWeight.normal,
+            ),
           ),
         ),
-        const SizedBox(width: 4),
-        InkWell(
-          onTap: () {
-            Clipboard.setData(ClipboardData(text: task.url));
-            ScaffoldMessenger.of(context).showSnackBar(
-              const SnackBar(
-                content: Text('Media link copied'),
-                behavior: SnackBarBehavior.floating,
-                duration: Duration(seconds: 2),
+        if (isSensitive && onToggleReveal != null) ...[
+          const SizedBox(width: 4),
+          InkWell(
+            onTap: onToggleReveal,
+            borderRadius: BorderRadius.circular(6),
+            child: Padding(
+              padding: const EdgeInsets.all(3),
+              child: Icon(
+                shieldActive ? Icons.visibility_rounded : Icons.visibility_off_rounded,
+                size: 14,
+                color: AppTheme.amber,
               ),
-            );
-          },
-          borderRadius: BorderRadius.circular(6),
-          child: Padding(
-            padding: const EdgeInsets.all(3),
-            child: Icon(Icons.copy_rounded, size: 13, color: AppTheme.textSecondary),
+            ),
           ),
-        ),
+        ],
+        if (!shieldActive) ...[
+          const SizedBox(width: 4),
+          InkWell(
+            onTap: () {
+              Clipboard.setData(ClipboardData(text: task.url));
+              ScaffoldMessenger.of(context).showSnackBar(
+                const SnackBar(
+                  content: Text('Media link copied'),
+                  behavior: SnackBarBehavior.floating,
+                  duration: Duration(seconds: 2),
+                ),
+              );
+            },
+            borderRadius: BorderRadius.circular(6),
+            child: Padding(
+              padding: const EdgeInsets.all(3),
+              child: Icon(Icons.copy_rounded, size: 13, color: AppTheme.textSecondary),
+            ),
+          ),
+        ],
       ],
     );
 
@@ -838,7 +926,7 @@ class _DownloadTaskCard extends StatelessWidget {
                         children: [
                           Expanded(
                             child: Text(
-                              task.title,
+                              displayTitle,
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: const TextStyle(
@@ -878,7 +966,7 @@ class _DownloadTaskCard extends StatelessWidget {
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       Text(
-                        task.title,
+                        displayTitle,
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(
@@ -1560,9 +1648,9 @@ Future<void> _showSha256Dialog(
                                     checking = false;
                                     liveCheckOk = ok == true;
                                     if (ok == true) {
-                                      liveCheckMsg = 'File intact â€” disk hash matches SHA-256 âœ“';
+                                      liveCheckMsg = 'File intact — disk hash matches SHA-256 ✓';
                                     } else if (ok == false) {
-                                      liveCheckMsg = 'Hash mismatch â€” file was modified on disk!';
+                                      liveCheckMsg = 'Hash mismatch — file was modified on disk!';
                                     } else {
                                       liveCheckMsg = 'File no longer found at saved location.';
                                     }
