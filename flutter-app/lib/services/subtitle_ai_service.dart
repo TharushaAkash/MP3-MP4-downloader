@@ -114,8 +114,12 @@ class SubtitleAiService {
     'zh': RegExp(r'[\u4E00-\u9FFF]'),
   };
 
-  static final RegExp _foreignScriptLeakRegex = RegExp(
-    r'[\uAC00-\uD7AF\u1100-\u11FF\u3130-\u318F\u3040-\u30FF\u4E00-\u9FFF\u0400-\u04FF\u0600-\u06FF\u0E00-\u0E7F\u0900-\u097F]',
+  static final RegExp _sinhalaDisallowedCharsRegex = RegExp(
+    r'[a-zA-Z\u00C0-\u024F\u1E00-\u1EFF\u0B80-\u0BFF\uAC00-\uD7AF\u1100-\u11FF\u3130-\u318F\u3040-\u30FF\u4E00-\u9FFF\u0400-\u04FF\u0600-\u06FF\u0E00-\u0E7F\u0900-\u097F]',
+  );
+
+  static final RegExp _tamilForeignLeakRegex = RegExp(
+    r'[\u0D80-\u0DFF\uAC00-\uD7AF\u1100-\u11FF\u3130-\u318F\u3040-\u30FF\u4E00-\u9FFF\u0400-\u04FF\u0600-\u06FF\u0E00-\u0E7F\u0900-\u097F]',
   );
 
   static String normalizeLangCode(String raw) {
@@ -430,7 +434,10 @@ class SubtitleAiService {
       if (scriptRx != null && !scriptRx.hasMatch(cleaned)) {
         return (false, 'wrong_script');
       }
-      if ((targetLang == 'si' || targetLang == 'ta') && _foreignScriptLeakRegex.hasMatch(cleaned)) {
+      if (targetLang == 'si' && _sinhalaDisallowedCharsRegex.hasMatch(cleaned)) {
+        return (false, 'foreign_or_latin_leak');
+      }
+      if (targetLang == 'ta' && _tamilForeignLeakRegex.hasMatch(cleaned)) {
         return (false, 'foreign_script_leak');
       }
     }
@@ -634,7 +641,9 @@ class SubtitleAiService {
     }
     if (isRetry) {
       systemLines.add(
-        'IMPORTANT RETRY: Previous attempt had missing, untranslated, duplicated, or wrong-script lines. Double-check every key.',
+        targetLang == 'si'
+            ? 'IMPORTANT RETRY: Translate strictly into pure Sinhala Unicode script only. Do NOT include any English, Singlish, Tamil, Vietnamese, or Korean characters.'
+            : 'IMPORTANT RETRY: Previous attempt had missing, untranslated, duplicated, or wrong-script lines. Double-check every key.',
       );
     }
 
@@ -661,8 +670,8 @@ class SubtitleAiService {
           },
           jsonEncode({
             'model': model,
-            'temperature': 0.4,
-            'top_p': 0.9,
+            'temperature': isRetry ? 0.25 : 0.4,
+            'top_p': isRetry ? 0.85 : 0.9,
             'response_format': {'type': 'json_object'},
             'messages': [
               {'role': 'system', 'content': systemLines.join('\n')},

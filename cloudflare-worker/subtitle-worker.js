@@ -39,9 +39,14 @@ const SCRIPT_REGEX = {
   zh: /[\u4E00-\u9FFF]/,
 };
 
-// Detects foreign script leakage (Korean Hangul, CJK, Cyrillic, Arabic, Thai, Devanagari)
-// inside Sinhala (`si`) or Tamil (`ta`) translations so Stage 3 automatically retries them.
-const FOREIGN_SCRIPT_LEAK_REGEX = /[\uAC00-\uD7AF\u1100-\u11FF\u3130-\u318F\u3040-\u30FF\u4E00-\u9FFF\u0400-\u04FF\u0600-\u06FF\u0E00-\u0E7F\u0900-\u097F]/;
+// Detects ANY non-Sinhala script or Latin/Singlish/Vietnamese/Tamil/Korean/CJK/Arabic/etc.
+// character inside Sinhala (`si`) dialogue text (ignoring digits, whitespace, punctuation, ♪, -, *).
+const SINHALA_DISALLOWED_CHARS_REGEX =
+  /[a-zA-Z\u00C0-\u024F\u1E00-\u1EFF\u0B80-\u0BFF\uAC00-\uD7AF\u1100-\u11FF\u3130-\u318F\u3040-\u30FF\u4E00-\u9FFF\u0400-\u04FF\u0600-\u06FF\u0E00-\u0E7F\u0900-\u097F]/;
+
+// Detects foreign script leakage inside Tamil (`ta`) translations.
+const TAMIL_FOREIGN_LEAK_REGEX =
+  /[\u0D80-\u0DFF\uAC00-\uD7AF\u1100-\u11FF\u3130-\u318F\u3040-\u30FF\u4E00-\u9FFF\u0400-\u04FF\u0600-\u06FF\u0E00-\u0E7F\u0900-\u097F]/;
 
 const GEMINI_MODELS = ['gemini-flash-lite-latest', 'gemini-flash-latest'];
 
@@ -602,7 +607,9 @@ function buildTranslationPrompt(items, contextBefore, contextAfter, sourceLang, 
 
   if (isRetry) {
     systemLines.push(
-      'IMPORTANT RETRY: Previous attempt had missing, untranslated, duplicated, or wrong-script lines. Double-check that EVERY key in `translate` is accurately translated into proper target Unicode script.'
+      targetLang === 'si'
+        ? 'IMPORTANT RETRY: Previous attempt leaked non-Sinhala or Latin/Singlish characters or missed lines. Translate strictly into pure Sinhala Unicode script only. Do NOT include any English, Singlish, Tamil, Vietnamese, or Korean characters.'
+        : 'IMPORTANT RETRY: Previous attempt had missing, untranslated, duplicated, or wrong-script lines. Double-check that EVERY key in `translate` is accurately translated into proper target Unicode script.'
     );
   }
 
@@ -626,7 +633,7 @@ function extractTranslationMap(parsed) {
   return parsed;
 }
 
-async function callGeminiTranslate(systemPrompt, userContent, model, apiKey) {
+async function callGeminiTranslate(systemPrompt, userContent, model, apiKey, { temperature = 0.4, topP = 0.9 } = {}) {
   const res = await fetchWithRetry(
     `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`,
     {
@@ -636,8 +643,8 @@ async function callGeminiTranslate(systemPrompt, userContent, model, apiKey) {
         system_instruction: { parts: [{ text: systemPrompt }] },
         contents: [{ role: 'user', parts: [{ text: userContent }] }],
         generationConfig: {
-          temperature: 0.4,
-          topP: 0.9,
+          temperature,
+          topP,
           maxOutputTokens: 8192,
           responseMimeType: 'application/json',
         },
@@ -656,7 +663,7 @@ async function callGeminiTranslate(systemPrompt, userContent, model, apiKey) {
   return extractTranslationMap(extractJsonObject(rawText));
 }
 
-async function callGroqTranslate(systemPrompt, userContent, model, apiKey) {
+async function callGroqTranslate(systemPrompt, userContent, model, apiKey, { temperature = 0.35, topP = 0.9 } = {}) {
   const res = await fetchWithRetry('https://api.groq.com/openai/v1/chat/completions', {
     method: 'POST',
     headers: {
@@ -665,7 +672,8 @@ async function callGroqTranslate(systemPrompt, userContent, model, apiKey) {
     },
     body: JSON.stringify({
       model,
-      temperature: 0.3,
+      temperature,
+      top_p: topP,
       response_format: { type: 'json_object' },
       messages: [
         { role: 'system', content: systemPrompt },
@@ -729,7 +737,10 @@ function validateEntry(originalText, translatedText, sourceLang, targetLang) {
     if (scriptRx && !scriptRx.test(cleaned)) {
       return { ok: false, reason: 'wrong_script' };
     }
-    if ((targetLang === 'si' || targetLang === 'ta') && FOREIGN_SCRIPT_LEAK_REGEX.test(cleaned)) {
+    if (targetLang === 'si' && SINHALA_DISALLOWED_CHARS_REGEX.test(cleaned)) {
+      return { ok: false, reason: 'foreign_or_latin_leak' };
+    }
+    if (targetLang === 'ta' && TAMIL_FOREIGN_LEAK_REGEX.test(cleaned)) {
       return { ok: false, reason: 'foreign_script_leak' };
     }
   }
@@ -807,14 +818,16 @@ async function translateBatchWithFallback(items, contextBefore, contextAfter, so
   let usedModel = '';
   let usedProviderIdx = startProviderIdx;
 
+  const genOpts = isRetry ? { temperature: 0.25, topP: 0.85 } : { temperature: 0.4, topP: 0.9 };
+
   for (let offset = 0; offset < providers.length; offset++) {
     const providerIdx = (startProviderIdx + offset) % providers.length;
     const provider = providers[providerIdx];
     try {
       const mapped =
         provider.kind === 'gemini'
-          ? await callGeminiTranslate(systemPrompt, userContent, provider.model, provider.apiKey)
-          : await callGroqTranslate(systemPrompt, userContent, provider.model, provider.apiKey);
+          ? await callGeminiTranslate(systemPrompt, userContent, provider.model, provider.apiKey, genOpts)
+          : await callGroqTranslate(systemPrompt, userContent, provider.model, provider.apiKey, genOpts);
 
       const result = validateChunkMap(items, mapped, sourceLang, targetLang);
       if (result.accepted.size > bestAccepted.size) {
@@ -912,7 +925,7 @@ async function translateCuesPipeline(cues, sourceLang, targetLang, env) {
           sourceLang,
           targetLang,
           providers,
-          retryRound, // rotate starting provider on retry
+          retryRound === 1 ? activeProviderIdx : (activeProviderIdx + 1) % providers.length,
           true
         );
         if (retryRes.usedModel) lastModel = retryRes.usedModel;

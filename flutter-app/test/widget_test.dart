@@ -1136,15 +1136,31 @@ Yeah, he packed his bags before sunrise.
     expect(badSi.reasons['2'], 'wrong_script');
     expect(badSi.reasons['3'], 'missing');
 
-    // Reject foreign script leakage (e.g. Korean Hangul leaking into Sinhala output)
+    // Reject foreign script & Latin/Singlish leakage (Korean, Tamil, Vietnamese, Singlish) inside Sinhala
     final leakSi = SubtitleAiService.validateChunkTranslations(
-      parsed.take(1).toList(),
-      {'1': 'පොඩ්ඩක් ඉන්න 아니 ඔයා කියන්නේ'},
+      parsed,
+      {
+        '1': 'පොඩ්ඩක් ඉන්න 아니 ඔයා කියන්නේ', // Korean Hangul leak
+        '2': 'මම Liyanawawa කියලා කිව්වා', // Latin/Singlish leak
+        '3': 'ඔව් தமிழ் සහ tiếng Việt', // Tamil & Vietnamese leak
+      },
       'en',
       'si',
     );
     expect(leakSi.accepted, isEmpty);
-    expect(leakSi.reasons['1'], 'foreign_script_leak');
+    expect(leakSi.reasons['1'], 'foreign_or_latin_leak');
+    expect(leakSi.reasons['2'], 'foreign_or_latin_leak');
+    expect(leakSi.reasons['3'], 'foreign_or_latin_leak');
+
+    // Pure Sinhala with musical notes, dashes, asterisks, and digits must PASS
+    final pureSiWithSymbols = SubtitleAiService.validateChunkTranslations(
+      parsed.take(1).toList(),
+      {'1': '♪ - *පොඩ්ඩක් ඉන්න, 100% හරි!* ♪'},
+      'en',
+      'si',
+    );
+    expect(pureSiWithSymbols.failedItems, isEmpty);
+    expect(pureSiWithSymbols.accepted.length, 1);
 
     // Reject degenerate duplicate translations across distinct source lines
     final dupSi = SubtitleAiService.validateChunkTranslations(
