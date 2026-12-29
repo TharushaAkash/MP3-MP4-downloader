@@ -687,6 +687,67 @@ async function callGroqTranslate(systemPrompt, userContent, model, apiKey, { tem
   return extractTranslationMap(extractJsonObject(rawText));
 }
 
+function buildProofreadPrompt(items, draftMap, contextBefore, contextAfter, sourceLang, targetLang) {
+  const sourceDesc = sourceLang && sourceLang !== 'auto' ? (LANG_NAMES[sourceLang] || sourceLang) : 'English';
+
+  const systemLines = [
+    `You are a senior Sri Lankan movie subtitle proofreader. Compare the original ${sourceDesc} dialogue with the draft Spoken Sinhala (කටවහර) translation and polish every line for accuracy and natural Sri Lankan flow.`,
+    'Strict Proofreading Rules:',
+    '1. Fix any mistranslated words, awkward literal phrases, or distorted meanings (e.g., slang/interjections like "Aah!", "late", "Pa", "taking off my pants", idioms, and emotional reactions).',
+    '2. Keep natural, everyday Spoken Sri Lankan Sinhala (කටවහර) — NEVER drift into formal/book Sinhala (ban "කිසිවක්", "නමුත්", "ඉතා", "අලස", "සත්‍යයම", "ඔහු", "ඇය", "ඔවුන්").',
+    '3. Use ONLY pure Sinhala Unicode characters, digits, and basic punctuation. NEVER include ANY English, Singlish, Tamil, Vietnamese, Korean, or other foreign characters.',
+    '4. Preserve every single cue ID in `draft` — do NOT merge, skip, or reorder IDs.',
+    '5. Return ONLY valid JSON matching: {"translations": {"<id>": "<proofread spoken Sinhala text>"}}',
+  ];
+
+  const pairs = {};
+  for (const item of items) {
+    const id = String(item.index);
+    pairs[id] = {
+      original: item.text,
+      draft: draftMap.get(id) || '',
+    };
+  }
+
+  return {
+    systemPrompt: systemLines.join('\n'),
+    userContent: JSON.stringify({
+      context_before: contextBefore,
+      pairs,
+      context_after: contextAfter,
+    }),
+  };
+}
+
+async function proofreadSinhalaBatch(items, draftMap, contextBefore, contextAfter, sourceLang, providers, activeProviderIdx) {
+  const { systemPrompt, userContent } = buildProofreadPrompt(
+    items,
+    draftMap,
+    contextBefore,
+    contextAfter,
+    sourceLang,
+    'si'
+  );
+  const genOpts = { temperature: 0.35, topP: 0.9 };
+  // Prefer Gemini for proofreading (never downgrade good Gemini Sinhala via Groq)
+  const geminiProviders = providers.filter((p) => p.kind === 'gemini');
+  const ordered = geminiProviders.length > 0 ? geminiProviders : [providers[activeProviderIdx % providers.length]];
+
+  for (const provider of ordered) {
+    try {
+      const mapped =
+        provider.kind === 'gemini'
+          ? await callGeminiTranslate(systemPrompt, userContent, provider.model, provider.apiKey, genOpts)
+          : await callGroqTranslate(systemPrompt, userContent, provider.model, provider.apiKey, genOpts);
+      const checked = validateChunkMap(items, mapped, sourceLang, 'si');
+      if (checked.accepted.size > 0) {
+        return { accepted: checked.accepted, model: `${provider.kind}:${provider.model}` };
+      }
+    } catch (_) {}
+  }
+  return { accepted: new Map(), model: '' };
+}
+
 function buildProviderChain(env) {
   const providers = [];
   if (env.GEMINI_API_KEY) {
@@ -818,7 +879,7 @@ async function translateBatchWithFallback(items, contextBefore, contextAfter, so
   let usedModel = '';
   let usedProviderIdx = startProviderIdx;
 
-  const genOpts = isRetry ? { temperature: 0.25, topP: 0.85 } : { temperature: 0.4, topP: 0.9 };
+  const genOpts = isRetry ? { temperature: 0.25, topP: 0.85 } : { temperature: 0.45, topP: 0.9 };
 
   for (let offset = 0; offset < providers.length; offset++) {
     const providerIdx = (startProviderIdx + offset) % providers.length;
@@ -878,11 +939,19 @@ async function translateCuesPipeline(cues, sourceLang, targetLang, env) {
   const chunks = chunkCuesByBudget(cues);
   const cuePosByIndex = new Map(cues.map((c, pos) => [c.index, pos]));
   let totalRetried = 0;
+  let proofreadPasses = 0;
   let lastModel = '';
   // Sticky healthy provider index: avoids re-hitting a rate-limited model on every chunk of a long movie
   let activeProviderIdx = 0;
 
-  for (const chunk of chunks) {
+  for (let chunkIdx = 0; chunkIdx < chunks.length; chunkIdx++) {
+    const chunk = chunks[chunkIdx];
+    // Rate-limit friendly pacing between chunks for free-tier API quotas
+    if (chunkIdx > 0) {
+      await sleep(3000);
+    }
+
+    // PASS 1: Context-Aware Draft Translation (temperature: 0.45, topP: 0.9)
     const initial = await translateBatchWithFallback(
       chunk.items,
       chunk.contextBefore,
@@ -897,13 +966,15 @@ async function translateCuesPipeline(cues, sourceLang, targetLang, env) {
       lastModel = initial.usedModel;
       activeProviderIdx = initial.usedProviderIdx;
     }
+    const chunkAccepted = new Map(initial.accepted);
     for (const [id, text] of initial.accepted.entries()) {
       translations.set(id, text);
     }
 
-    // Targeted retries ONLY for failed/missing/untranslated/wrong-script cues
+    // Targeted retries ONLY for failed/missing/untranslated/wrong-script/leaked cues
     let pending = initial.failedItems;
     for (let retryRound = 1; retryRound <= 2 && pending.length > 0; retryRound++) {
+      await sleep(1500);
       totalRetried += pending.length;
       const stillFailed = [];
 
@@ -931,11 +1002,34 @@ async function translateCuesPipeline(cues, sourceLang, targetLang, env) {
         if (retryRes.usedModel) lastModel = retryRes.usedModel;
         for (const [id, text] of retryRes.accepted.entries()) {
           translations.set(id, text);
+          chunkAccepted.set(id, text);
         }
         stillFailed.push(...retryRes.failedItems);
       }
 
       pending = stillFailed;
+    }
+
+    // PASS 2 (Sinhala Proofread & Meaning Fix — temperature: 0.35):
+    // Compares original English + draft Sinhala to fix mistranslated slang/idioms/meaning,
+    // strictly validated so Pass 2 can ONLY improve quality and never introduce foreign leaks.
+    if (targetLang === 'si' && chunkAccepted.size > 0) {
+      await sleep(3000);
+      const proof = await proofreadSinhalaBatch(
+        chunk.items,
+        chunkAccepted,
+        chunk.contextBefore,
+        chunk.contextAfter,
+        sourceLang,
+        providers,
+        activeProviderIdx
+      );
+      if (proof.accepted.size > 0) {
+        proofreadPasses++;
+        for (const [id, text] of proof.accepted.entries()) {
+          translations.set(id, text);
+        }
+      }
     }
   }
 
@@ -956,7 +1050,7 @@ async function translateCuesPipeline(cues, sourceLang, targetLang, env) {
 
   return {
     translations,
-    mode: 'context_translated',
+    mode: proofreadPasses > 0 ? '2pass_proofread' : 'context_translated',
     chunks: chunks.length,
     retried: totalRetried,
     untranslated,

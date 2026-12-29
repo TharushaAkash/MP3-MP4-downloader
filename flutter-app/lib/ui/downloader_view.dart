@@ -2297,6 +2297,91 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
     );
   }
 
+  void _showLargeThumbnailPreview(MediaInfo media) {
+    final thumbUrl = media.thumbnail;
+    if (thumbUrl == null || thumbUrl.isEmpty) return;
+    showDialog<void>(
+      context: context,
+      barrierColor: Colors.black.withValues(alpha: 0.88),
+      builder: (ctx) => Dialog(
+        backgroundColor: Colors.transparent,
+        insetPadding: const EdgeInsets.all(16),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 960, maxHeight: 720),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      media.title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  FilledButton.icon(
+                    onPressed: _savingThumbnail
+                        ? null
+                        : () {
+                            Navigator.of(ctx).pop();
+                            _handleSaveThumbnail(media);
+                          },
+                    style: FilledButton.styleFrom(
+                      backgroundColor: AppTheme.primary,
+                      foregroundColor: Colors.white,
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                    ),
+                    icon: const Icon(Icons.download_rounded, size: 16),
+                    label: const Text('Save', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800)),
+                  ),
+                  const SizedBox(width: 6),
+                  IconButton(
+                    tooltip: 'Close',
+                    onPressed: () => Navigator.of(ctx).pop(),
+                    icon: const Icon(Icons.close_rounded, color: Colors.white),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Flexible(
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(18),
+                  child: Container(
+                    color: Colors.black,
+                    child: InteractiveViewer(
+                      minScale: 1.0,
+                      maxScale: 4.0,
+                      child: Image.network(
+                        thumbUrl,
+                        fit: BoxFit.contain,
+                        errorBuilder: (_, _, _) => const Padding(
+                          padding: EdgeInsets.all(40),
+                          child: Icon(Icons.broken_image_outlined, size: 48, color: Colors.white54),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 6),
+              const Text(
+                'Pinch or scroll to zoom',
+                style: TextStyle(color: Colors.white60, fontSize: 11.5),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _buildMediaPreviewCard(MediaInfo media) {
     final views = formatCompactCount(media.viewCount, 'views');
     final likes = formatCompactCount(media.likeCount, 'likes');
@@ -2341,84 +2426,118 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
                       );
               }
 
-              final thumb = GestureDetector(
-                onTap: isSensitive
-                    ? () => setState(() => _revealSensitivePreview = !_revealSensitivePreview)
-                    : null,
-                child: ClipRRect(
-                  borderRadius: BorderRadius.circular(16),
-                  child: AspectRatio(
-                    aspectRatio: 16 / 9,
-                    child: Stack(
-                      fit: StackFit.expand,
-                      children: [
-                        Container(color: AppTheme.surfaceLight),
-                        rawThumbImage,
-                        // Subtle bottom vignette (or stronger privacy veil when shielded)
-                        Positioned.fill(
-                          child: DecoratedBox(
-                            decoration: BoxDecoration(
-                              gradient: LinearGradient(
-                                begin: Alignment.topCenter,
-                                end: Alignment.bottomCenter,
-                                colors: shieldActive
-                                    ? [
-                                        Colors.black.withValues(alpha: 0.42),
-                                        Colors.black.withValues(alpha: 0.36),
-                                        Colors.black.withValues(alpha: 0.62),
-                                      ]
-                                    : [
-                                        Colors.black.withValues(alpha: 0.2),
-                                        Colors.transparent,
-                                        Colors.black.withValues(alpha: 0.55),
-                                      ],
-                              ),
-                            ),
-                          ),
-                        ),
-                        if (shieldActive)
-                          Center(
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+              final canZoomThumb = !shieldActive && media.thumbnail != null && media.thumbnail!.isNotEmpty;
+              final thumb = MouseRegion(
+                cursor: (isSensitive || canZoomThumb)
+                    ? SystemMouseCursors.click
+                    : SystemMouseCursors.basic,
+                child: GestureDetector(
+                  onTap: shieldActive
+                      ? () => setState(() => _revealSensitivePreview = true)
+                      : (canZoomThumb ? () => _showLargeThumbnailPreview(media) : null),
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(16),
+                    child: AspectRatio(
+                      aspectRatio: 16 / 9,
+                      child: Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          Container(color: AppTheme.surfaceLight),
+                          rawThumbImage,
+                          // Subtle bottom vignette (or stronger privacy veil when shielded)
+                          Positioned.fill(
+                            child: DecoratedBox(
                               decoration: BoxDecoration(
-                                color: Colors.black.withValues(alpha: 0.72),
-                                borderRadius: BorderRadius.circular(99),
-                                border: Border.all(color: Colors.white.withValues(alpha: 0.24)),
-                              ),
-                              child: const Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Icon(Icons.visibility_off_rounded, size: 15, color: Colors.white),
-                                  SizedBox(width: 6),
-                                  Text(
-                                    'Protected Preview • Tap to Peek',
-                                    style: TextStyle(
-                                      color: Colors.white,
-                                      fontSize: 11.5,
-                                      fontWeight: FontWeight.w800,
-                                    ),
-                                  ),
-                                ],
+                                gradient: LinearGradient(
+                                  begin: Alignment.topCenter,
+                                  end: Alignment.bottomCenter,
+                                  colors: shieldActive
+                                      ? [
+                                          Colors.black.withValues(alpha: 0.42),
+                                          Colors.black.withValues(alpha: 0.36),
+                                          Colors.black.withValues(alpha: 0.62),
+                                        ]
+                                      : [
+                                          Colors.black.withValues(alpha: 0.2),
+                                          Colors.transparent,
+                                          Colors.black.withValues(alpha: 0.55),
+                                        ],
+                                ),
                               ),
                             ),
                           ),
-                        Positioned(
-                          top: 9,
-                          left: 9,
-                          child: _OverlayPill(text: shieldActive ? 'Protected' : media.platform),
-                        ),
-                        if (media.maxResolution != null)
+                          if (shieldActive)
+                            Center(
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+                                decoration: BoxDecoration(
+                                  color: Colors.black.withValues(alpha: 0.72),
+                                  borderRadius: BorderRadius.circular(99),
+                                  border: Border.all(color: Colors.white.withValues(alpha: 0.24)),
+                                ),
+                                child: const Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(Icons.visibility_off_rounded, size: 15, color: Colors.white),
+                                    SizedBox(width: 6),
+                                    Text(
+                                      'Protected Preview • Tap to Peek',
+                                      style: TextStyle(
+                                        color: Colors.white,
+                                        fontSize: 11.5,
+                                        fontWeight: FontWeight.w800,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
                           Positioned(
                             top: 9,
-                            right: 9,
-                            child: _OverlayPill(
-                              text: media.maxResolution!,
+                            left: 9,
+                            child: _OverlayPill(text: shieldActive ? 'Protected' : media.platform),
+                          ),
+                          if (canZoomThumb)
+                            Positioned(
+                              bottom: 9,
+                              left: 9,
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                                decoration: BoxDecoration(
+                                  color: Colors.black.withValues(alpha: 0.65),
+                                  borderRadius: BorderRadius.circular(8),
+                                  border: Border.all(color: Colors.white.withValues(alpha: 0.18)),
+                                ),
+                                child: const Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(Icons.zoom_in_rounded, size: 13, color: Colors.white),
+                                    SizedBox(width: 4),
+                                    Text(
+                                      'Preview',
+                                      style: TextStyle(
+                                        color: Colors.white,
+                                        fontSize: 10.5,
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          if (media.maxResolution != null)
+                            Positioned(
+                              top: 9,
+                              right: 9,
+                              child: _OverlayPill(
+                                text: media.maxResolution!,
                               color: AppTheme.primary.withValues(alpha: 0.92),
                             ),
                           ),
-                        if (media.durationString.isNotEmpty)
-                          Positioned(bottom: 9, right: 9, child: _OverlayPill(text: media.durationString)),
-                      ],
+                          if (media.durationString.isNotEmpty)
+                            Positioned(bottom: 9, right: 9, child: _OverlayPill(text: media.durationString)),
+                        ],
+                      ),
                     ),
                   ),
                 ),
