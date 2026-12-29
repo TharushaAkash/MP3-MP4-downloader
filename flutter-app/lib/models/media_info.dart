@@ -103,11 +103,13 @@ class SubtitleTrack {
   final String code;
   final String name;
   final bool isAuto;
+  final String? url;
 
   const SubtitleTrack({
     required this.code,
     required this.name,
     this.isAuto = false,
+    this.url,
   });
 
   String get displayLabel => isAuto ? '$name (Auto)' : name;
@@ -173,6 +175,7 @@ class MediaInfo {
     bool? cached,
     String? referer,
     String? userAgent,
+    List<SubtitleTrack>? subtitles,
   }) =>
       MediaInfo(
         url: url,
@@ -193,7 +196,7 @@ class MediaInfo {
         platform: platform,
         videoFormats: videoFormats,
         audioFormats: audioFormats,
-        subtitles: subtitles,
+        subtitles: subtitles ?? this.subtitles,
         language: language,
         ageLimit: ageLimit,
         tags: tags,
@@ -280,6 +283,7 @@ class DownloadTask {
   final String? referer;
   final String? userAgent;
   final String? subtitleLang;
+  final String? subtitleUrl;
   final bool embedSubtitles;
   final bool generateAiSubtitles;
   final String? aiSubtitleLang;
@@ -323,6 +327,7 @@ class DownloadTask {
     this.referer,
     this.userAgent,
     this.subtitleLang,
+    this.subtitleUrl,
     this.embedSubtitles = false,
     this.generateAiSubtitles = false,
     this.aiSubtitleLang,
@@ -394,6 +399,7 @@ class DownloadTask {
         'referer': referer,
         'userAgent': userAgent,
         'subtitleLang': subtitleLang,
+        'subtitleUrl': subtitleUrl,
         'embedSubtitles': embedSubtitles,
         'generateAiSubtitles': generateAiSubtitles,
         'aiSubtitleLang': aiSubtitleLang,
@@ -453,6 +459,7 @@ class DownloadTask {
       referer: json['referer'] as String?,
       userAgent: json['userAgent'] as String?,
       subtitleLang: json['subtitleLang'] as String?,
+      subtitleUrl: json['subtitleUrl'] as String?,
       embedSubtitles: json['embedSubtitles'] == true,
       generateAiSubtitles: json['generateAiSubtitles'] == true,
       aiSubtitleLang: json['aiSubtitleLang'] as String?,

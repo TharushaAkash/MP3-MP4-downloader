@@ -51,7 +51,10 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
   String _selectedSubtitleLang = 'en';
   bool _embedSubtitles = false;
   bool _requestAiSubtitles = false;
-  String _selectedAiSubtitleLang = 'auto';
+  bool _translateOriginalSub = false;
+  String _selectedAiSubtitleLang = 'si';
+  String _srtTabSelectedTrackCode = '';
+  String _srtTabTargetLang = 'si';
   bool _enableTrim = false;
   int _trimStartSec = 0;
   int _trimEndSec = 0;
@@ -983,8 +986,20 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
     }
     final isVideo = format.type == 'Video';
     final hasOriginalSubs = media.subtitles.isNotEmpty;
-    final useNativeSubs = isVideo && _downloadSubtitles && hasOriginalSubs && !_requestAiSubtitles;
-    final useAiSubs = isVideo && _requestAiSubtitles;
+    SubtitleTrack? selectedOrigTrack;
+    if (hasOriginalSubs) {
+      selectedOrigTrack = media.subtitles.firstWhere(
+        (t) => t.code == _selectedSubtitleLang,
+        orElse: () => media.subtitles.first,
+      );
+    }
+    final useOriginalSubs = isVideo && _downloadSubtitles && hasOriginalSubs;
+    final useTranslateOriginal = useOriginalSubs && _translateOriginalSub;
+    final useAiFromAudio = isVideo && !hasOriginalSubs && (_requestAiSubtitles || _downloadSubtitles);
+    if ((useTranslateOriginal || useAiFromAudio) &&
+        !await _ensurePro('AI Subtitles & Auto-Translation')) {
+      return;
+    }
     final validTrim = _enableTrim && _trimEndSec > _trimStartSec;
     widget.controller.startDownload(
       media,
@@ -992,10 +1007,11 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
       overrideOutputDir: _customVideoSaveDir,
       isPrivate: _saveToPrivateVault,
       scheduledAt: _scheduledAt,
-      subtitleLang: useNativeSubs ? _selectedSubtitleLang : null,
-      embedSubtitles: useNativeSubs && _embedSubtitles,
-      generateAiSubtitles: useAiSubs,
-      aiSubtitleLang: useAiSubs ? _selectedAiSubtitleLang : null,
+      subtitleLang: useOriginalSubs ? selectedOrigTrack?.code : null,
+      subtitleUrl: useOriginalSubs ? selectedOrigTrack?.url : null,
+      embedSubtitles: useOriginalSubs && _embedSubtitles,
+      generateAiSubtitles: useTranslateOriginal || useAiFromAudio,
+      aiSubtitleLang: (useTranslateOriginal || useAiFromAudio) ? _selectedAiSubtitleLang : null,
       trimStartSec: validTrim ? _trimStartSec : null,
       trimEndSec: validTrim ? _trimEndSec : null,
       discreetFileName: _useDiscreetFileName,
@@ -3026,17 +3042,17 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
   Widget _buildSubtitleStrip(MediaInfo media) {
     final tracks = media.subtitles;
     final hasTracks = tracks.isNotEmpty;
-    final effectiveLang = hasTracks
-        ? (tracks.any((t) => t.code == _selectedSubtitleLang) ? _selectedSubtitleLang : tracks.first.code)
-        : _selectedSubtitleLang;
+    final selectedTrack = hasTracks
+        ? tracks.firstWhere((t) => t.code == _selectedSubtitleLang, orElse: () => tracks.first)
+        : null;
     final anySubsOn = _downloadSubtitles || _requestAiSubtitles;
-    final usingAi = _requestAiSubtitles || (!hasTracks && anySubsOn);
+    final usingAi = (!hasTracks && anySubsOn) || (hasTracks && anySubsOn && _translateOriginalSub);
     final accent = usingAi ? AppTheme.amber : AppTheme.cyan;
     final detectedVideoLangName = SubtitleAiService.friendlyLanguageName(media.language);
 
     return Container(
       width: double.infinity,
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
       decoration: BoxDecoration(
         color: anySubsOn
             ? accent.withValues(alpha: 0.08)
@@ -3055,7 +3071,7 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
           Row(
             children: [
               Icon(
-                usingAi ? Icons.auto_awesome_rounded : Icons.subtitles_rounded,
+                hasTracks ? Icons.subtitles_rounded : Icons.auto_awesome_rounded,
                 size: 18,
                 color: anySubsOn ? accent : AppTheme.textSecondary,
               ),
@@ -3065,28 +3081,33 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     const Text(
-                      'Subtitles & AI Translate (.srt)',
+                      'Include Subtitles with Video (.srt)',
                       style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800),
                     ),
                     Text(
                       hasTracks
-                          ? '${tracks.length} caption${tracks.length == 1 ? '' : 's'} found • or use AI Translate'
-                          : 'Optional — turn ON to generate & translate AI subtitles',
-                      style: TextStyle(fontSize: 11, color: AppTheme.textSecondary),
+                          ? 'Original subtitles available (${tracks.length} language${tracks.length == 1 ? '' : 's'})'
+                          : 'No original subtitles found • AI can generate from audio',
+                      style: TextStyle(
+                        fontSize: 11,
+                        color: hasTracks ? AppTheme.emerald : AppTheme.amber,
+                        fontWeight: FontWeight.w600,
+                      ),
                     ),
                   ],
                 ),
               ),
-              Switch(
+              Switch.adaptive(
                 value: anySubsOn,
                 onChanged: (val) => setState(() {
                   if (!val) {
                     _downloadSubtitles = false;
                     _requestAiSubtitles = false;
+                    _translateOriginalSub = false;
                   } else if (hasTracks) {
                     _downloadSubtitles = true;
                     _requestAiSubtitles = false;
-                    _selectedSubtitleLang = effectiveLang;
+                    _selectedSubtitleLang = selectedTrack!.code;
                   } else {
                     _downloadSubtitles = false;
                     _requestAiSubtitles = true;
@@ -3097,62 +3118,12 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
           ),
           if (anySubsOn) ...[
             if (hasTracks) ...[
-              const SizedBox(height: 8),
-              Wrap(
-                spacing: 8,
-                runSpacing: 6,
-                children: [
-                  ChoiceChip(
-                    avatar: Icon(
-                      Icons.subtitles_rounded,
-                      size: 15,
-                      color: !usingAi ? Colors.black : AppTheme.cyan,
-                    ),
-                    label: Text(
-                      'Original Captions',
-                      style: TextStyle(
-                        fontSize: 11.5,
-                        fontWeight: FontWeight.w800,
-                        color: !usingAi ? Colors.black : AppTheme.textPrimary,
-                      ),
-                    ),
-                    selected: !usingAi,
-                    selectedColor: AppTheme.cyan,
-                    onSelected: (_) => setState(() {
-                      _downloadSubtitles = true;
-                      _requestAiSubtitles = false;
-                    }),
-                  ),
-                  ChoiceChip(
-                    avatar: Icon(
-                      Icons.auto_awesome_rounded,
-                      size: 15,
-                      color: usingAi ? Colors.black : AppTheme.amber,
-                    ),
-                    label: Text(
-                      'AI Generate & Translate',
-                      style: TextStyle(
-                        fontSize: 11.5,
-                        fontWeight: FontWeight.w800,
-                        color: usingAi ? Colors.black : AppTheme.textPrimary,
-                      ),
-                    ),
-                    selected: usingAi,
-                    selectedColor: AppTheme.amber,
-                    onSelected: (_) async {
-                      if (!await _ensurePro('AI Subtitles & Auto-Translation')) return;
-                      if (!mounted) return;
-                      setState(() {
-                        _downloadSubtitles = false;
-                        _requestAiSubtitles = true;
-                      });
-                    },
-                  ),
-                ],
+              const SizedBox(height: 10),
+              Text(
+                '1. Original Subtitle Track',
+                style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: AppTheme.textSecondary),
               ),
-            ],
-            if (!usingAi && hasTracks) ...[
-              const SizedBox(height: 8),
+              const SizedBox(height: 6),
               Wrap(
                 spacing: 10,
                 runSpacing: 8,
@@ -3163,11 +3134,11 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
                     decoration: BoxDecoration(
                       color: AppTheme.inputFill.withValues(alpha: 0.85),
                       borderRadius: BorderRadius.circular(10),
-                      border: Border.all(color: AppTheme.cyan.withValues(alpha: 0.35)),
+                      border: Border.all(color: AppTheme.cyan.withValues(alpha: 0.38)),
                     ),
                     child: DropdownButtonHideUnderline(
                       child: DropdownButton<String>(
-                        value: effectiveLang,
+                        value: selectedTrack!.code,
                         isDense: true,
                         dropdownColor: AppTheme.surface,
                         style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: AppTheme.textPrimary),
@@ -3203,26 +3174,103 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
                   ),
                 ],
               ),
-            ] else ...[
-              const SizedBox(height: 8),
+              const SizedBox(height: 10),
               Container(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                decoration: BoxDecoration(
+                  color: _translateOriginalSub
+                      ? AppTheme.amber.withValues(alpha: 0.10)
+                      : Colors.white.withValues(alpha: 0.03),
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(
+                    color: _translateOriginalSub
+                        ? AppTheme.amber.withValues(alpha: 0.38)
+                        : Colors.white.withValues(alpha: 0.08),
+                  ),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Icon(
+                          Icons.translate_rounded,
+                          size: 15,
+                          color: _translateOriginalSub ? AppTheme.amber : AppTheme.textSecondary,
+                        ),
+                        const SizedBox(width: 7),
+                        const Expanded(
+                          child: Text(
+                            'Translate original subtitle to another language (AI)',
+                            style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700),
+                          ),
+                        ),
+                        Switch.adaptive(
+                          value: _translateOriginalSub,
+                          onChanged: (v) async {
+                            if (v && !await _ensurePro('AI Subtitles & Auto-Translation')) return;
+                            if (!mounted) return;
+                            setState(() {
+                              _translateOriginalSub = v;
+                              if (v && _selectedAiSubtitleLang == 'auto') {
+                                _selectedAiSubtitleLang = 'si';
+                              }
+                            });
+                          },
+                        ),
+                      ],
+                    ),
+                    if (_translateOriginalSub) ...[
+                      const SizedBox(height: 6),
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 6,
+                        children: SubtitleAiService.supportedLanguages
+                            .where((opt) => opt.$1 != 'auto')
+                            .take(7)
+                            .map((opt) {
+                          final selected = _selectedAiSubtitleLang == opt.$1;
+                          return ChoiceChip(
+                            label: Text(
+                              opt.$2,
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: selected ? FontWeight.w800 : FontWeight.w600,
+                                color: selected ? Colors.black : AppTheme.textPrimary,
+                              ),
+                            ),
+                            selected: selected,
+                            selectedColor: AppTheme.amber,
+                            onSelected: (_) => setState(() => _selectedAiSubtitleLang = opt.$1),
+                          );
+                        }).toList(),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ] else ...[
+              const SizedBox(height: 10),
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
                 decoration: BoxDecoration(
                   color: AppTheme.amber.withValues(alpha: 0.12),
                   borderRadius: BorderRadius.circular(10),
                   border: Border.all(color: AppTheme.amber.withValues(alpha: 0.35)),
                 ),
                 child: Row(
-                  mainAxisSize: MainAxisSize.min,
                   children: [
-                    Icon(Icons.record_voice_over_rounded, size: 14, color: AppTheme.amber),
-                    const SizedBox(width: 6),
-                    Text(
-                      'Video Audio Language: $detectedVideoLangName',
-                      style: TextStyle(
-                        fontSize: 11.5,
-                        fontWeight: FontWeight.w800,
-                        color: AppTheme.amber,
+                    Icon(Icons.info_outline_rounded, size: 15, color: AppTheme.amber),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        'No original subtitles exist for this video. AI will generate subtitles from the audio ($detectedVideoLangName).',
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w600,
+                          color: AppTheme.textPrimary,
+                        ),
                       ),
                     ),
                   ],
@@ -3230,14 +3278,14 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
               ),
               const SizedBox(height: 8),
               Text(
-                'Translate Subtitles To:',
+                'Choose Subtitle Language:',
                 style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: AppTheme.textSecondary),
               ),
               const SizedBox(height: 6),
               Wrap(
-                spacing: 7,
-                runSpacing: 7,
-                children: SubtitleAiService.supportedLanguages.take(6).map((opt) {
+                spacing: 6,
+                runSpacing: 6,
+                children: SubtitleAiService.supportedLanguages.take(7).map((opt) {
                   final selected = _selectedAiSubtitleLang == opt.$1;
                   return ChoiceChip(
                     label: Text(
@@ -3266,13 +3314,20 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
     required String langCode,
     required String langLabel,
     required bool useAi,
+    String? sourceTrackUrl,
+    String? translateToLang,
+    String? translateToLabel,
   }) async {
-    if (useAi && !await _ensurePro('AI Subtitles & Auto-Translation')) return;
+    final needsPro = useAi || (translateToLang != null && translateToLang.isNotEmpty);
+    if (needsPro && !await _ensurePro('AI Subtitles & Auto-Translation')) return;
     widget.controller.startSubtitleOnlyDownload(
       media,
       langCode: langCode,
       langLabel: langLabel,
       useAi: useAi,
+      sourceTrackUrl: sourceTrackUrl,
+      translateToLang: translateToLang,
+      translateToLabel: translateToLabel,
       overrideOutputDir: _customVideoSaveDir,
       isPrivate: _saveToPrivateVault,
     );
@@ -3280,9 +3335,11 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(
-          useAi
-              ? 'Generating AI .SRT ($langLabel) — check Downloads'
-              : 'Downloading .SRT subtitle ($langLabel)',
+          translateToLabel != null
+              ? 'Translating original $langLabel → $translateToLabel (.SRT) — check Downloads'
+              : (useAi
+                  ? 'Generating AI .SRT from audio ($langLabel) — check Downloads'
+                  : 'Downloading original .SRT ($langLabel)'),
         ),
         behavior: SnackBarBehavior.floating,
         action: SnackBarAction(
@@ -3297,258 +3354,345 @@ class _DownloaderViewState extends State<DownloaderView> with WidgetsBindingObse
     final estBytes = (media.duration > 0 ? media.duration * 28 : 12000).clamp(2048, 256000);
     final estSize = formatFileSize(estBytes, estimated: true);
     final detectedLangName = SubtitleAiService.friendlyLanguageName(media.language);
+    final tracks = media.subtitles;
+    final hasOriginal = tracks.isNotEmpty;
+    final selectedOrig = hasOriginal
+        ? tracks.firstWhere(
+            (t) => t.code == _srtTabSelectedTrackCode,
+            orElse: () => tracks.first,
+          )
+        : null;
+    final targetOptions = SubtitleAiService.supportedLanguages
+        .where((opt) => hasOriginal ? opt.$1 != 'auto' : true)
+        .take(8)
+        .toList();
+    final selectedTargetOpt = targetOptions.firstWhere(
+      (opt) => opt.$1 == _srtTabTargetLang,
+      orElse: () => targetOptions.first,
+    );
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        // Section 1: Built-In Video Captions (instant SRT-only download)
-        if (media.subtitles.isNotEmpty) ...[
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 14, 16, 6),
-            child: Row(
-              children: [
-                Icon(Icons.subtitles_rounded, size: 16, color: AppTheme.cyan),
-                const SizedBox(width: 7),
-                Text(
-                  'Built-In Captions (${media.subtitles.length}) • SRT Only',
-                  style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800, color: AppTheme.cyan),
-                ),
-              ],
-            ),
-          ),
-          ListView.separated(
-            shrinkWrap: true,
-            physics: const NeverScrollableScrollPhysics(),
-            itemCount: media.subtitles.length,
-            separatorBuilder: (_, _) => Divider(height: 1, color: Colors.white.withValues(alpha: 0.06)),
-            itemBuilder: (context, index) {
-              final track = media.subtitles[index];
-              return Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-                child: Row(
-                  children: [
-                    Container(
-                      width: 42,
-                      height: 42,
-                      decoration: BoxDecoration(
-                        color: AppTheme.cyan.withValues(alpha: 0.14),
-                        borderRadius: BorderRadius.circular(12),
-                        border: Border.all(color: AppTheme.cyan.withValues(alpha: 0.30)),
-                      ),
-                      child: Icon(Icons.closed_caption_rounded, color: AppTheme.cyan, size: 21),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Wrap(
-                            spacing: 7,
-                            runSpacing: 5,
-                            crossAxisAlignment: WrapCrossAlignment.center,
-                            children: [
-                              Text(
-                                track.name,
-                                style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14.5),
-                              ),
-                              Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-                                decoration: BoxDecoration(
-                                  color: (track.isAuto ? AppTheme.amber : AppTheme.emerald)
-                                      .withValues(alpha: 0.16),
-                                  borderRadius: BorderRadius.circular(7),
-                                  border: Border.all(
-                                    color: (track.isAuto ? AppTheme.amber : AppTheme.emerald)
-                                        .withValues(alpha: 0.42),
-                                  ),
-                                ),
-                                child: Text(
-                                  track.isAuto ? 'Auto Caption' : 'Original',
-                                  style: TextStyle(
-                                    fontSize: 10.5,
-                                    fontWeight: FontWeight.w800,
-                                    color: track.isAuto ? AppTheme.amber : AppTheme.emerald,
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 4),
-                          Text(
-                            'SRT • UTF-8 BOM • Code: ${track.code}${media.durationString.isNotEmpty ? ' • ${media.durationString}' : ''}',
-                            style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondary),
-                          ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Column(
-                      crossAxisAlignment: CrossAxisAlignment.end,
-                      children: [
-                        Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                          decoration: BoxDecoration(
-                            color: const Color(0xFF070C1A),
-                            borderRadius: BorderRadius.circular(8),
-                            border: Border.all(color: Colors.white.withValues(alpha: 0.10)),
-                          ),
-                          child: Text(
-                            estSize,
-                            style: TextStyle(
-                              fontSize: 11.5,
-                              fontFamily: 'monospace',
-                              fontWeight: FontWeight.w700,
-                              color: AppTheme.textPrimary,
-                            ),
-                          ),
-                        ),
-                        const SizedBox(height: 7),
-                        FilledButton.icon(
-                          onPressed: () => _startSubtitleOnly(
-                            media,
-                            langCode: track.code,
-                            langLabel: track.name,
-                            useAi: false,
-                          ),
-                          style: FilledButton.styleFrom(
-                            backgroundColor: AppTheme.cyan,
-                            foregroundColor: Colors.black,
-                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
-                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                          ),
-                          icon: const Icon(Icons.download_rounded, size: 16),
-                          label: const Text('SRT', style: TextStyle(fontWeight: FontWeight.w900, fontSize: 12)),
-                        ),
-                      ],
-                    ),
-                  ],
-                ),
-              );
-            },
-          ),
-          Divider(height: 1, color: Colors.white.withValues(alpha: 0.08)),
-        ],
-
-        // Section 2: Gemini AI Generate & Translate SRT Only (works for ANY video, zero video saved!)
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 14, 16, 6),
-          child: Wrap(
-            spacing: 8,
-            runSpacing: 6,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(Icons.auto_awesome_rounded, size: 16, color: AppTheme.amber),
-                  const SizedBox(width: 7),
-                  Text(
-                    'AI Generate & Translate (.SRT Only)',
-                    style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800, color: AppTheme.amber),
-                  ),
-                ],
+    return Padding(
+      padding: const EdgeInsets.all(14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (hasOriginal) ...[
+            // CARD 1: Download Original Subtitle Directly (Instant, Free, Exact Timing)
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                color: AppTheme.cyan.withValues(alpha: 0.08),
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(color: AppTheme.cyan.withValues(alpha: 0.34)),
               ),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                decoration: BoxDecoration(
-                  color: AppTheme.amber.withValues(alpha: 0.12),
-                  borderRadius: BorderRadius.circular(8),
-                  border: Border.all(color: AppTheme.amber.withValues(alpha: 0.35)),
-                ),
-                child: Text(
-                  'Audio: $detectedLangName',
-                  style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: AppTheme.amber),
-                ),
-              ),
-            ],
-          ),
-        ),
-        ListView.separated(
-          shrinkWrap: true,
-          physics: const NeverScrollableScrollPhysics(),
-          itemCount: SubtitleAiService.supportedLanguages.take(6).length,
-          separatorBuilder: (_, _) => Divider(height: 1, color: Colors.white.withValues(alpha: 0.06)),
-          itemBuilder: (context, index) {
-            final opt = SubtitleAiService.supportedLanguages[index];
-            return Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-              child: Row(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Container(
-                    width: 42,
-                    height: 42,
-                    decoration: BoxDecoration(
-                      color: AppTheme.amber.withValues(alpha: 0.14),
-                      borderRadius: BorderRadius.circular(12),
-                      border: Border.all(color: AppTheme.amber.withValues(alpha: 0.32)),
-                    ),
-                    child: Icon(Icons.translate_rounded, color: AppTheme.amber, size: 20),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          '${opt.$2} (.SRT)',
-                          style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14.5),
-                        ),
-                        const SizedBox(height: 3),
-                        Text(
-                          opt.$1 == 'auto'
-                              ? 'Gemini AI • Original spoken language • UTF-8 BOM'
-                              : 'Gemini AI • $detectedLangName → ${opt.$2} • UTF-8 BOM',
-                          style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondary),
-                        ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.end,
+                  Row(
                     children: [
+                      Icon(Icons.subtitles_rounded, size: 18, color: AppTheme.cyan),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          'Original Subtitles Available (${tracks.length})',
+                          style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w800, color: AppTheme.cyan),
+                        ),
+                      ),
                       Container(
                         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                         decoration: BoxDecoration(
-                          color: const Color(0xFF070C1A),
+                          color: AppTheme.surface.withValues(alpha: 0.8),
                           borderRadius: BorderRadius.circular(8),
                           border: Border.all(color: Colors.white.withValues(alpha: 0.10)),
                         ),
                         child: Text(
                           estSize,
                           style: TextStyle(
-                            fontSize: 11.5,
+                            fontSize: 11,
                             fontFamily: 'monospace',
                             fontWeight: FontWeight.w700,
                             color: AppTheme.textPrimary,
                           ),
                         ),
                       ),
-                      const SizedBox(height: 7),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    'Download the original .SRT subtitle file directly without downloading the video.',
+                    style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondary),
+                  ),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
+                          decoration: BoxDecoration(
+                            color: AppTheme.inputFill.withValues(alpha: 0.9),
+                            borderRadius: BorderRadius.circular(11),
+                            border: Border.all(color: AppTheme.cyan.withValues(alpha: 0.38)),
+                          ),
+                          child: DropdownButtonHideUnderline(
+                            child: DropdownButton<String>(
+                              value: selectedOrig!.code,
+                              isExpanded: true,
+                              dropdownColor: AppTheme.surface,
+                              style: TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w700,
+                                color: AppTheme.textPrimary,
+                              ),
+                              items: tracks
+                                  .map((t) => DropdownMenuItem<String>(
+                                        value: t.code,
+                                        child: Text(
+                                          '${t.displayLabel} (${t.code})',
+                                          overflow: TextOverflow.ellipsis,
+                                        ),
+                                      ))
+                                  .toList(),
+                              onChanged: (val) {
+                                if (val != null) setState(() => _srtTabSelectedTrackCode = val);
+                              },
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
                       FilledButton.icon(
                         onPressed: () => _startSubtitleOnly(
                           media,
-                          langCode: opt.$1,
-                          langLabel: opt.$2,
-                          useAi: true,
+                          langCode: selectedOrig.code,
+                          langLabel: selectedOrig.name,
+                          useAi: false,
+                          sourceTrackUrl: selectedOrig.url,
                         ),
                         style: FilledButton.styleFrom(
-                          backgroundColor: AppTheme.amber,
+                          backgroundColor: AppTheme.cyan,
                           foregroundColor: Colors.black,
-                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(11)),
                         ),
-                        icon: const Icon(Icons.auto_awesome_rounded, size: 15),
-                        label: const Text('Get SRT', style: TextStyle(fontWeight: FontWeight.w900, fontSize: 12)),
+                        icon: const Icon(Icons.download_rounded, size: 17),
+                        label: const Text('Download .SRT', style: TextStyle(fontWeight: FontWeight.w900, fontSize: 12.5)),
                       ),
                     ],
                   ),
                 ],
               ),
-            );
-          },
-        ),
-      ],
+            ),
+            const SizedBox(height: 12),
+
+            // CARD 2: Translate the Selected Original Subtitle to Any Language (Fast & Exact Timing)
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                color: AppTheme.amber.withValues(alpha: 0.08),
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(color: AppTheme.amber.withValues(alpha: 0.34)),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Icon(Icons.translate_rounded, size: 18, color: AppTheme.amber),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          'Translate Original Subtitle (AI)',
+                          style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w800, color: AppTheme.amber),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 5),
+                  Text(
+                    'Translates "${selectedOrig.name}" directly into your chosen language — preserves exact timestamps.',
+                    style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondary),
+                  ),
+                  const SizedBox(height: 10),
+                  Wrap(
+                    spacing: 7,
+                    runSpacing: 7,
+                    children: targetOptions.map((opt) {
+                      final active = opt.$1 == selectedTargetOpt.$1;
+                      return ChoiceChip(
+                        label: Text(
+                          opt.$2,
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: active ? FontWeight.w800 : FontWeight.w600,
+                            color: active ? Colors.black : AppTheme.textPrimary,
+                          ),
+                        ),
+                        selected: active,
+                        selectedColor: AppTheme.amber,
+                        onSelected: (_) => setState(() => _srtTabTargetLang = opt.$1),
+                      );
+                    }).toList(),
+                  ),
+                  const SizedBox(height: 12),
+                  SizedBox(
+                    width: double.infinity,
+                    child: FilledButton.icon(
+                      onPressed: () => _startSubtitleOnly(
+                        media,
+                        langCode: selectedOrig.code,
+                        langLabel: selectedOrig.name,
+                        useAi: false,
+                        sourceTrackUrl: selectedOrig.url,
+                        translateToLang: selectedTargetOpt.$1,
+                        translateToLabel: selectedTargetOpt.$2,
+                      ),
+                      style: FilledButton.styleFrom(
+                        backgroundColor: AppTheme.amber,
+                        foregroundColor: Colors.black,
+                        padding: const EdgeInsets.symmetric(vertical: 12),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(11)),
+                      ),
+                      icon: const Icon(Icons.auto_awesome_rounded, size: 17),
+                      label: Text(
+                        'Translate ${selectedOrig.name} → ${selectedTargetOpt.$2} (.SRT)',
+                        style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 12.5),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ] else ...[
+            // NO ORIGINAL SUBTITLES -> Clear Explanation + AI Audio Generator
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: AppTheme.rose.withValues(alpha: 0.09),
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: AppTheme.rose.withValues(alpha: 0.34)),
+              ),
+              child: Row(
+                children: [
+                  Icon(Icons.subtitles_off_rounded, size: 20, color: AppTheme.rose),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text(
+                          'No original subtitles available for this video',
+                          style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          'You can generate accurate .SRT subtitles from the video\'s audio using AI below.',
+                          style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondary),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 12),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                color: AppTheme.amber.withValues(alpha: 0.08),
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(color: AppTheme.amber.withValues(alpha: 0.34)),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Icon(Icons.auto_awesome_rounded, size: 18, color: AppTheme.amber),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          'Generate AI Subtitles from Audio (.SRT)',
+                          style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w800, color: AppTheme.amber),
+                        ),
+                      ),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                        decoration: BoxDecoration(
+                          color: AppTheme.surface.withValues(alpha: 0.8),
+                          borderRadius: BorderRadius.circular(8),
+                          border: Border.all(color: Colors.white.withValues(alpha: 0.10)),
+                        ),
+                        child: Text(
+                          estSize,
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontFamily: 'monospace',
+                            fontWeight: FontWeight.w700,
+                            color: AppTheme.textPrimary,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 5),
+                  Text(
+                    'Detected audio: $detectedLangName • Select the subtitle language you want:',
+                    style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondary),
+                  ),
+                  const SizedBox(height: 10),
+                  Wrap(
+                    spacing: 7,
+                    runSpacing: 7,
+                    children: targetOptions.map((opt) {
+                      final active = opt.$1 == selectedTargetOpt.$1;
+                      return ChoiceChip(
+                        label: Text(
+                          opt.$2,
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: active ? FontWeight.w800 : FontWeight.w600,
+                            color: active ? Colors.black : AppTheme.textPrimary,
+                          ),
+                        ),
+                        selected: active,
+                        selectedColor: AppTheme.amber,
+                        onSelected: (_) => setState(() => _srtTabTargetLang = opt.$1),
+                      );
+                    }).toList(),
+                  ),
+                  const SizedBox(height: 12),
+                  SizedBox(
+                    width: double.infinity,
+                    child: FilledButton.icon(
+                      onPressed: () => _startSubtitleOnly(
+                        media,
+                        langCode: selectedTargetOpt.$1,
+                        langLabel: selectedTargetOpt.$2,
+                        useAi: true,
+                      ),
+                      style: FilledButton.styleFrom(
+                        backgroundColor: AppTheme.amber,
+                        foregroundColor: Colors.black,
+                        padding: const EdgeInsets.symmetric(vertical: 12),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(11)),
+                      ),
+                      icon: const Icon(Icons.auto_awesome_rounded, size: 17),
+                      label: Text(
+                        'Generate ${selectedTargetOpt.$2} .SRT from Audio',
+                        style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 12.5),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ],
+      ),
     );
   }
 

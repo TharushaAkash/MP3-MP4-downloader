@@ -1204,4 +1204,34 @@ https://vimeo.com/123456
     );
     expect(AppController.isSensitiveTask(normalTask), isFalse);
   });
+
+  test('HTML VTT/SRT subtitle scanner and VTT-to-SRT converter preserve tracks and timestamps', () {
+    const sampleHtml = r'''
+      {"subtitles":[
+        "https:\/\/thumb-nss.xhcdn.com\/a\/abc\/031\/sw_es_1.vtt.v1792673045",
+        "https:\/\/thumb-nss.xhcdn.com\/a\/def\/031\/sw_en_1.vtt.v1792673129",
+        "https:\/\/thumb-nss.xhcdn.com\/a\/ghi\/031\/sw_ja_1.vtt.v1792673000",
+        "https:\/\/cdn.example.com\/storyboard.vtt"
+      ]}
+    ''';
+    final tracks = SubtitleAiService.parseHtmlSubtitles(sampleHtml);
+    expect(tracks.length, 3);
+    expect(tracks.first.code, 'en'); // English prioritized first
+    expect(tracks.first.name, 'English');
+    expect(tracks.first.url, contains('sw_en_1.vtt'));
+    expect(tracks.any((t) => t.code == 'es' && t.name == 'Spanish'), isTrue);
+    expect(tracks.any((t) => t.code == 'ja' && t.name == 'Japanese'), isTrue);
+
+    const sampleVtt = '''WEBVTT
+
+00:01.250 --> 00:03.800 align:start position:0%
+<i>Hello</i> there!
+
+00:04.000 --> 00:06.500
+How are you doing?
+''';
+    final srt = SubtitleAiService.convertVttToSrt(sampleVtt);
+    expect(srt, contains('1\n00:00:01,250 --> 00:00:03,800\nHello there!'));
+    expect(srt, contains('2\n00:00:04,000 --> 00:00:06,500\nHow are you doing?'));
+  });
 }

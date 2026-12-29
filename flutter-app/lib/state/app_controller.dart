@@ -1807,6 +1807,17 @@ class AppController extends ChangeNotifier {
             info = info.copyWith(title: preferredTitle.trim());
           }
         }
+        if (info.subtitles.isEmpty) {
+          final scanUrl = info.webpageUrl.isNotEmpty ? info.webpageUrl : url;
+          final htmlSubs = await SubtitleAiService.discoverHtmlSubtitles(
+            scanUrl,
+            userAgent: info.userAgent ?? userAgent,
+          );
+          if (mySeq != _extractSeq) return;
+          if (htmlSubs.isNotEmpty) {
+            info = info.copyWith(subtitles: htmlSubs);
+          }
+        }
         currentPlaylist = null;
         selectedPlaylistIds.clear();
         currentMedia = info;
@@ -1833,6 +1844,7 @@ class AppController extends ChangeNotifier {
     bool isPrivate = false,
     DateTime? scheduledAt,
     String? subtitleLang,
+    String? subtitleUrl,
     bool embedSubtitles = false,
     bool generateAiSubtitles = false,
     String? aiSubtitleLang,
@@ -1878,6 +1890,9 @@ class AppController extends ChangeNotifier {
       subtitleLang: (!isAudio && subtitleLang != null && subtitleLang.trim().isNotEmpty)
           ? subtitleLang.trim()
           : null,
+      subtitleUrl: (!isAudio && subtitleUrl != null && subtitleUrl.trim().isNotEmpty)
+          ? subtitleUrl.trim()
+          : null,
       embedSubtitles: !isAudio && embedSubtitles,
       generateAiSubtitles: !isAudio && generateAiSubtitles,
       aiSubtitleLang: (!isAudio && generateAiSubtitles) ? (aiSubtitleLang ?? defaultAiSubtitleLang) : null,
@@ -1909,6 +1924,9 @@ class AppController extends ChangeNotifier {
     required String langCode,
     required String langLabel,
     bool useAi = false,
+    String? sourceTrackUrl,
+    String? translateToLang,
+    String? translateToLabel,
     String? overrideOutputDir,
     bool isPrivate = false,
   }) async {
@@ -1916,7 +1934,13 @@ class AppController extends ChangeNotifier {
         ? overrideOutputDir.trim()
         : effectiveDownloadDir;
     final subDir = baseDir.isEmpty ? '' : p.join(baseDir, 'Subtitles');
-    final processId = 'srt_${DateTime.now().millisecondsSinceEpoch}_${langCode.replaceAll(RegExp(r'[^a-zA-Z0-9]'), '')}';
+    final effectiveOutCode = (translateToLang != null && translateToLang.isNotEmpty)
+        ? translateToLang
+        : langCode;
+    final effectiveOutLabel = (translateToLabel != null && translateToLabel.isNotEmpty)
+        ? '$langLabel → $translateToLabel'
+        : langLabel;
+    final processId = 'srt_${DateTime.now().millisecondsSinceEpoch}_${effectiveOutCode.replaceAll(RegExp(r'[^a-zA-Z0-9]'), '')}';
     final safeName = sanitizeFileName(media.title);
 
     final task = DownloadTask(
@@ -1925,30 +1949,42 @@ class AppController extends ChangeNotifier {
       title: media.title,
       thumbnail: media.thumbnail,
       platform: media.platform,
-      formatLabel: useAi ? 'AI Subtitle SRT ($langLabel)' : 'Subtitle SRT ($langLabel)',
+      formatLabel: translateToLang != null
+          ? 'Translated SRT ($effectiveOutLabel)'
+          : (useAi ? 'AI Audio SRT ($langLabel)' : 'Original SRT ($langLabel)'),
       ext: 'srt',
       durationString: media.durationString,
-      resolution: langLabel,
+      resolution: effectiveOutLabel,
       outputDir: subDir,
       fileName: safeName,
       formatSelector: 'bestaudio/best',
       referer: media.referer,
       userAgent: media.userAgent,
       subtitleLang: langCode,
-      generateAiSubtitles: useAi,
-      aiSubtitleLang: useAi ? langCode : null,
+      subtitleUrl: sourceTrackUrl,
+      generateAiSubtitles: useAi || translateToLang != null,
+      aiSubtitleLang: translateToLang ?? (useAi ? langCode : null),
       sourceLanguage: media.language,
       isPrivate: isPrivate,
       status: DownloadStatus.downloading,
       progress: 10,
-      statusLine: useAi ? 'Preparing AI subtitle generation...' : 'Downloading .SRT subtitle...',
+      statusLine: translateToLang != null
+          ? 'Fetching original subtitle for translation...'
+          : (useAi ? 'Preparing AI subtitle generation...' : 'Downloading original .SRT subtitle...'),
     );
 
     downloads.insert(0, task);
     notifyListeners();
     unawaited(_saveHistory());
 
-    unawaited(_executeSubtitleOnlyTask(task, media, langCode: langCode, useAi: useAi));
+    unawaited(_executeSubtitleOnlyTask(
+      task,
+      media,
+      langCode: langCode,
+      useAi: useAi,
+      sourceTrackUrl: sourceTrackUrl,
+      translateToLang: translateToLang,
+    ));
   }
 
   Future<void> _executeSubtitleOnlyTask(
@@ -1956,6 +1992,8 @@ class AppController extends ChangeNotifier {
     MediaInfo media, {
     required String langCode,
     required bool useAi,
+    String? sourceTrackUrl,
+    String? translateToLang,
   }) async {
     try {
       if (task.outputDir.isNotEmpty) {
@@ -1966,27 +2004,76 @@ class AppController extends ChangeNotifier {
       String finalSrtPath = '';
       int finalSize = 0;
 
-      if (!useAi) {
-        task.progress = 35;
-        task.statusLine = 'Fetching caption track ($langCode)...';
+      // Path A: Download original subtitle (either directly from HTML VTT/SRT URL or via yt-dlp)
+      if (!useAi || (translateToLang != null && translateToLang.isNotEmpty)) {
+        task.progress = 30;
+        task.statusLine = 'Fetching original subtitle ($langCode)...';
         notifyListeners();
+        String? fetchedOriginalPath;
         try {
-          final res = await _engine.downloadSubtitleOnly(
-            processId: task.id,
-            media: media,
-            subtitleLang: langCode,
-            outputDir: task.outputDir,
-            customFileName: task.fileName,
-          );
-          if (res.filePath.isNotEmpty && File(res.filePath).existsSync()) {
-            finalSrtPath = res.filePath;
-            finalSize = res.fileSize;
+          if (sourceTrackUrl != null && sourceTrackUrl.isNotEmpty) {
+            final targetPath = p.join(task.outputDir, '${task.fileName}.$langCode.srt');
+            fetchedOriginalPath = await SubtitleAiService.downloadDirectSubtitleToSrt(
+              subtitleUrl: sourceTrackUrl,
+              outPath: targetPath,
+              referer: media.referer ?? media.webpageUrl,
+              userAgent: media.userAgent,
+            );
+          } else {
+            final res = await _engine.downloadSubtitleOnly(
+              processId: task.id,
+              media: media,
+              subtitleLang: langCode,
+              outputDir: task.outputDir,
+              customFileName: task.fileName,
+            );
+            if (res.filePath.isNotEmpty && File(res.filePath).existsSync()) {
+              fetchedOriginalPath = res.filePath;
+            }
           }
         } catch (_) {}
+
+        if (fetchedOriginalPath != null && File(fetchedOriginalPath).existsSync()) {
+          if (translateToLang != null && translateToLang.isNotEmpty) {
+            // Translate the downloaded ORIGINAL subtitle directly (fast & exact timestamps!)
+            task.progress = 60;
+            task.status = DownloadStatus.processing;
+            task.statusLine = 'Translating original subtitle to ${translateToLang.toUpperCase()}...';
+            notifyListeners();
+            final origText = await File(fetchedOriginalPath).readAsString();
+            final translatedSrt = await SubtitleAiService.translateSrtContent(
+              srtContent: origText,
+              targetLang: translateToLang,
+              sourceLang: SubtitleAiService.normalizeLangCode(langCode),
+              groqApiKey: groqApiKey,
+              cloudflareWorkerUrl: subtitleWorkerUrl,
+              onStatus: (s) {
+                task.statusLine = s;
+                notifyListeners();
+              },
+            );
+            final normTarget = SubtitleAiService.normalizeLangCode(translateToLang);
+            final destPath = p.join(task.outputDir, '${task.fileName}.$normTarget.srt');
+            await File(destPath).writeAsString('\uFEFF$translatedSrt\n', encoding: utf8);
+            if (destPath != fetchedOriginalPath) {
+              try {
+                await File(fetchedOriginalPath).delete();
+              } catch (_) {}
+            }
+            finalSrtPath = destPath;
+            finalSize = await File(destPath).length();
+          } else {
+            finalSrtPath = fetchedOriginalPath;
+            finalSize = await File(fetchedOriginalPath).length();
+          }
+        }
       }
 
-      // If AI mode was chosen OR native yt-dlp captions returned nothing, generate via Gemini AI!
+      // Path B: No original subtitle available (or AI from Audio requested) -> transcribe & translate audio
       if (finalSrtPath.isEmpty) {
+        final effectiveAudioLang = (translateToLang != null && translateToLang.isNotEmpty)
+            ? translateToLang
+            : langCode;
         if (!hasAiSubtitlesConfigured) {
           throw Exception('No built-in caption track could be downloaded for "$langCode".');
         }
@@ -2036,7 +2123,7 @@ class AppController extends ChangeNotifier {
             mediaPath: audioRes.filePath,
             groqApiKey: groqApiKey,
             cloudflareWorkerUrl: subtitleWorkerUrl,
-            language: SubtitleAiService.normalizeLangCode(langCode),
+            language: SubtitleAiService.normalizeLangCode(effectiveAudioLang),
             sourceLanguage: media.language ?? 'auto',
             onStatus: (s) {
               task.statusLine = s;
@@ -2044,7 +2131,7 @@ class AppController extends ChangeNotifier {
             },
           );
 
-          final normLang = SubtitleAiService.normalizeLangCode(langCode);
+          final normLang = SubtitleAiService.normalizeLangCode(effectiveAudioLang);
           final suffix = normLang != 'auto' ? '.$normLang' : '.ai';
           final destPath = p.join(task.outputDir, '${task.fileName}$suffix.srt');
           await File(generatedTmpSrt).copy(destPath);
@@ -2280,18 +2367,53 @@ class AppController extends ChangeNotifier {
       await _saveHistory();
       unawaited(_computeAndAttachSha256(task));
 
-      // Generate AI subtitles if:
-      // 1) User explicitly requested AI subtitles on Extract, OR
-      // 2) User requested native subtitles (e.g. Sinhala/English) but yt-dlp could not download any .srt -> automatic AI fallback!
-      final needsAiSubs = task.generateAiSubtitles ||
-          (task.subtitleLang != null && task.subtitleLang!.isNotEmpty);
-      if (needsAiSubs &&
-          (task.subtitlePath == null || task.subtitlePath!.isEmpty) &&
+      // 1) If a direct HTML-discovered original subtitle URL was selected (e.g. xhaccess.com),
+      //    download & convert it to .srt right next to the video!
+      if ((task.subtitlePath == null || task.subtitlePath!.isEmpty) &&
+          task.subtitleUrl != null &&
+          task.subtitleUrl!.isNotEmpty &&
+          task.filePath != null &&
+          task.filePath!.isNotEmpty) {
+        try {
+          final vDir = p.dirname(task.filePath!);
+          final vBase = p.basenameWithoutExtension(task.filePath!);
+          final sLang = SubtitleAiService.normalizeLangCode(task.subtitleLang ?? 'en');
+          final directSrtPath = p.join(vDir, '$vBase.$sLang.srt');
+          task.subtitlePath = await SubtitleAiService.downloadDirectSubtitleToSrt(
+            subtitleUrl: task.subtitleUrl!,
+            outPath: directSrtPath,
+            referer: task.referer ?? task.url,
+            userAgent: task.userAgent,
+          );
+          await _saveHistory();
+        } catch (_) {}
+      }
+
+      // 2) If original subtitle was downloaded AND user also asked to translate it via AI:
+      //    translate the original .srt directly (fast & exact timestamps)!
+      if (task.subtitlePath != null &&
+          task.subtitlePath!.isNotEmpty &&
+          task.generateAiSubtitles &&
+          task.aiSubtitleLang != null &&
+          task.aiSubtitleLang!.isNotEmpty &&
           hasAiSubtitlesConfigured) {
-        final targetLang = task.generateAiSubtitles
-            ? (task.aiSubtitleLang ?? defaultAiSubtitleLang)
-            : SubtitleAiService.normalizeLangCode(task.subtitleLang!);
-        unawaited(_runRequestedAiSubtitles(task, languageOverride: targetLang));
+        final targetLang = SubtitleAiService.normalizeLangCode(task.aiSubtitleLang!);
+        final origLang = SubtitleAiService.normalizeLangCode(task.subtitleLang ?? 'auto');
+        if (targetLang != 'auto' && targetLang != origLang) {
+          unawaited(_runTranslateExistingSrt(task, targetLang: targetLang, sourceLang: origLang));
+        }
+      } else {
+        // 3) Generate AI subtitles from video audio if requested (or if native yt-dlp failed to fetch)
+        final needsAiSubs = task.generateAiSubtitles ||
+            (task.subtitleLang != null && task.subtitleLang!.isNotEmpty);
+        if (needsAiSubs &&
+            (task.subtitlePath == null || task.subtitlePath!.isEmpty) &&
+            hasAiSubtitlesConfigured) {
+          final targetLang = task.generateAiSubtitles
+              ? (task.aiSubtitleLang ?? defaultAiSubtitleLang)
+              : SubtitleAiService.normalizeLangCode(task.subtitleLang!);
+          unawaited(_runRequestedAiSubtitles(task, languageOverride: targetLang));
+        }
       }
 
       // Trigger both OS-level notification and in-app completion banner
@@ -2319,6 +2441,45 @@ class AppController extends ChangeNotifier {
       _runningTaskIds.remove(task.id);
       notifyListeners();
       _pumpQueue();
+    }
+  }
+
+  Future<void> _runTranslateExistingSrt(
+    DownloadTask task, {
+    required String targetLang,
+    required String sourceLang,
+  }) async {
+    try {
+      final origPath = task.subtitlePath;
+      if (origPath == null || origPath.isEmpty || !File(origPath).existsSync()) return;
+      task.statusLine = 'Translating original subtitle to ${targetLang.toUpperCase()}...';
+      notifyListeners();
+      final origText = await File(origPath).readAsString();
+      final translated = await SubtitleAiService.translateSrtContent(
+        srtContent: origText,
+        targetLang: targetLang,
+        sourceLang: sourceLang,
+        groqApiKey: groqApiKey,
+        cloudflareWorkerUrl: subtitleWorkerUrl,
+        onStatus: (s) {
+          task.statusLine = s;
+          notifyListeners();
+        },
+      );
+      final dir = p.dirname(origPath);
+      final base = task.filePath != null && task.filePath!.isNotEmpty
+          ? p.basenameWithoutExtension(task.filePath!)
+          : p.basenameWithoutExtension(origPath);
+      final outPath = p.join(dir, '$base.$targetLang.srt');
+      await File(outPath).writeAsString('\uFEFF$translated\n', encoding: utf8);
+      task.subtitlePath = outPath;
+      task.statusLine = 'Completed • Translated SRT (${targetLang.toUpperCase()}) Ready';
+      notifyListeners();
+      await _saveHistory();
+    } catch (e) {
+      final msg = e.toString().replaceFirst('Exception: ', '');
+      task.statusLine = 'Completed (Translate SRT: ${msg.length > 50 ? '${msg.substring(0, 50)}…' : msg})';
+      notifyListeners();
     }
   }
 

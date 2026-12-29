@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
+import '../models/media_info.dart';
 
 /// Immutable subtitle cue locking in original sequence number & exact SRT timestamps
 /// so Stage 4 reconstruction never mutates timing.
@@ -790,8 +791,303 @@ class SubtitleAiService {
       'ur': 'Urdu',
       'ml': 'Malayalam',
       'te': 'Telugu',
+      'bn': 'Bengali',
+      'da': 'Danish',
+      'fa': 'Persian',
+      'he': 'Hebrew',
+      'th': 'Thai',
+      'hr': 'Croatian',
+      'nl': 'Dutch',
+      'pl': 'Polish',
+      'sv': 'Swedish',
+      'vi': 'Vietnamese',
+      'uk': 'Ukrainian',
+      'cs': 'Czech',
+      'ro': 'Romanian',
+      'el': 'Greek',
+      'hu': 'Hungarian',
+      'fi': 'Finnish',
+      'no': 'Norwegian',
+      'ms': 'Malay',
+      'fil': 'Filipino',
     };
     return extra[norm] ?? norm.toUpperCase();
+  }
+
+  /// Extracts original `.vtt` / `.srt` subtitle tracks directly from a webpage's HTML
+  /// (catches mirror domains like `xhaccess.com` where `yt-dlp` falls back to `[generic]`).
+  static List<SubtitleTrack> parseHtmlSubtitles(String html) {
+    final normalizedHtml = html.replaceAll(r'\/', '/');
+    final rx = RegExp(
+      r'''https?://[^\s"'<>\\]+\.(?:vtt|srt)(?:\.[^\s"'<>\\/?#]+)?(?:\?[^\s"'<>\\]*)?''',
+      caseSensitive: false,
+    );
+    final foundByCode = <String, SubtitleTrack>{};
+    int unknownIdx = 1;
+
+    for (final m in rx.allMatches(normalizedHtml)) {
+      final url = m.group(0)!.trim();
+      final lower = url.toLowerCase();
+      // Skip thumbnail sprite VTTs (e.g., thumbnails.vtt, storyboard.vtt, preview.vtt)
+      if (lower.contains('thumb') && lower.contains('sprite')) continue;
+      if (lower.contains('storyboard') || lower.contains('preview.vtt') || lower.contains('bif.vtt')) {
+        continue;
+      }
+
+      String? code;
+      // Pattern 1: xHamster / xhaccess style `sw_en_1.vtt` or `sub_en.vtt`
+      final swMatch = RegExp(r'(?:^|[/_\-.])(?:sw|sub|subs|cc|caption)[_\-]([a-z]{2,3})(?:[_\-.]|$)', caseSensitive: false)
+          .firstMatch(url);
+      if (swMatch != null) {
+        code = normalizeLangCode(swMatch.group(1)!);
+      }
+      // Pattern 2: filename like `/en.vtt`, `/en-US.vtt`, `/video.si.srt`
+      if (code == null || code == 'auto') {
+        final fileMatch = RegExp(r'[/_.\-]([a-z]{2})(?:[-_][a-z]{2})?\.(?:vtt|srt)', caseSensitive: false)
+            .firstMatch(url);
+        if (fileMatch != null) {
+          code = normalizeLangCode(fileMatch.group(1)!);
+        }
+      }
+      if (code == null || code.isEmpty || code == 'auto' || code.length > 5) {
+        code = 'sub$unknownIdx';
+        unknownIdx++;
+      }
+
+      if (!foundByCode.containsKey(code)) {
+        final label = code.startsWith('sub') ? 'Subtitle $code' : friendlyLanguageName(code);
+        foundByCode[code] = SubtitleTrack(
+          code: code,
+          name: label,
+          isAuto: false,
+          url: url,
+        );
+      }
+    }
+
+    final list = foundByCode.values.toList();
+    // Sort English, Sinhala, Tamil first, then alphabetically
+    int priority(SubtitleTrack t) {
+      if (t.code == 'en') return 0;
+      if (t.code == 'si') return 1;
+      if (t.code == 'ta') return 2;
+      return 10;
+    }
+
+    list.sort((a, b) {
+      final pCmp = priority(a).compareTo(priority(b));
+      if (pCmp != 0) return pCmp;
+      return a.name.compareTo(b.name);
+    });
+    return list;
+  }
+
+  /// Fetches the webpage HTML and scans for embedded `.vtt` / `.srt` subtitle tracks.
+  static Future<List<SubtitleTrack>> discoverHtmlSubtitles(
+    String pageUrl, {
+    String? userAgent,
+  }) async {
+    final uri = Uri.tryParse(pageUrl.trim());
+    if (uri == null || (uri.scheme != 'http' && uri.scheme != 'https')) return const [];
+    try {
+      final res = await http
+          .get(
+            uri,
+            headers: {
+              'User-Agent': (userAgent != null && userAgent.isNotEmpty)
+                  ? userAgent
+                  : 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+              'Accept': 'text/html,application/xhtml+xml,*/*;q=0.8',
+            },
+          )
+          .timeout(const Duration(seconds: 9));
+      if (res.statusCode < 200 || res.statusCode >= 300) return const [];
+      final html = utf8.decode(res.bodyBytes, allowMalformed: true);
+      return parseHtmlSubtitles(html);
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  /// Converts a WebVTT (`.vtt`) string into clean, standard `.srt` format while
+  /// preserving exact cue timestamps (`HH:MM:SS,mmm --> HH:MM:SS,mmm`).
+  static String convertVttToSrt(String vttText) {
+    final cleaned = vttText
+        .replaceFirst('\uFEFF', '')
+        .replaceAll('\r\n', '\n')
+        .replaceAll('\r', '\n');
+    final lines = cleaned.split('\n');
+    final blocks = <String>[];
+    int seq = 1;
+    int i = 0;
+
+    String normTs(String raw) {
+      final s = raw.trim().replaceAll('.', ',');
+      final parts = s.split(':');
+      if (parts.length == 2) {
+        return '00:${parts[0].padLeft(2, '0')}:${parts[1]}';
+      }
+      if (parts.length == 3) {
+        return '${parts[0].padLeft(2, '0')}:${parts[1].padLeft(2, '0')}:${parts[2]}';
+      }
+      return s;
+    }
+
+    while (i < lines.length) {
+      final line = lines[i].trim();
+      if (line.contains('-->')) {
+        final parts = line.split('-->');
+        if (parts.length >= 2) {
+          final startStr = normTs(parts[0].trim());
+          final endStr = normTs(parts[1].trim().split(RegExp(r'\s+')).first);
+          final textLines = <String>[];
+          i++;
+          while (i < lines.length && lines[i].trim().isNotEmpty) {
+            final cleanLine = lines[i]
+                .replaceAll(RegExp(r'<[^>]+>'), '')
+                .trim();
+            if (cleanLine.isNotEmpty) textLines.add(cleanLine);
+            i++;
+          }
+          if (textLines.isNotEmpty) {
+            blocks.add('$seq\n$startStr --> $endStr\n${textLines.join('\n')}');
+            seq++;
+          }
+          continue;
+        }
+      }
+      i++;
+    }
+    return blocks.join('\n\n');
+  }
+
+  /// Downloads a direct `.vtt` or `.srt` subtitle URL and writes a clean UTF-8 BOM `.srt` file.
+  static Future<String> downloadDirectSubtitleToSrt({
+    required String subtitleUrl,
+    required String outPath,
+    String? referer,
+    String? userAgent,
+  }) async {
+    final uri = Uri.parse(subtitleUrl);
+    final headers = <String, String>{
+      'User-Agent': (userAgent != null && userAgent.isNotEmpty)
+          ? userAgent
+          : 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/126.0.0.0 Safari/537.36',
+    };
+    if (referer != null && referer.isNotEmpty) {
+      headers['Referer'] = referer;
+    }
+    final res = await http.get(uri, headers: headers).timeout(const Duration(seconds: 25));
+    if (res.statusCode < 200 || res.statusCode >= 300) {
+      throw Exception('Subtitle download failed (HTTP ${res.statusCode})');
+    }
+    final raw = utf8.decode(res.bodyBytes, allowMalformed: true).replaceFirst('\uFEFF', '').trim();
+    if (raw.isEmpty) {
+      throw Exception('Downloaded subtitle file was empty.');
+    }
+    final isVtt = raw.startsWith('WEBVTT') || subtitleUrl.toLowerCase().contains('.vtt');
+    final srt = isVtt ? convertVttToSrt(raw) : raw;
+    if (srt.trim().isEmpty) {
+      throw Exception('Subtitle file contained no valid cues.');
+    }
+    final outFile = File(outPath);
+    if (!await outFile.parent.exists()) {
+      await outFile.parent.create(recursive: true);
+    }
+    await outFile.writeAsString('\uFEFF${srt.trim()}\n', encoding: utf8);
+    return outPath;
+  }
+
+  /// Translates an EXISTING `.srt` subtitle string directly into [targetLang]
+  /// using the 4-stage context-aware pipeline (Worker v6 `srt_text` endpoint or
+  /// direct Groq BYOK), preserving 100% of original timestamps & sequence numbers.
+  static Future<String> translateSrtContent({
+    required String srtContent,
+    required String targetLang,
+    String sourceLang = 'auto',
+    String groqApiKey = '',
+    String cloudflareWorkerUrl = '',
+    void Function(String status)? onStatus,
+  }) async {
+    final normTarget = normalizeLangCode(targetLang);
+    final normSource = normalizeLangCode(sourceLang);
+    final cues = parseSrt(srtContent);
+    if (cues.isEmpty) {
+      throw Exception('Original subtitle file contains no valid cues.');
+    }
+    if (normTarget == 'auto' || (normSource != 'auto' && normTarget == normSource)) {
+      return reconstructSrt(cues, {for (final c in cues) '${c.index}': c.text});
+    }
+
+    final trimmedKey = groqApiKey.trim();
+    final trimmedWorker = cloudflareWorkerUrl.trim();
+    final effectiveWorker = (trimmedWorker.isEmpty && trimmedKey.isEmpty)
+        ? defaultCloudflareWorkerUrl
+        : trimmedWorker;
+
+    if (effectiveWorker.isEmpty && trimmedKey.isEmpty) {
+      throw Exception('AI Subtitles not configured. Add a Groq API key or Cloudflare Worker URL in Settings.');
+    }
+
+    // Direct Groq BYOK path
+    if (effectiveWorker.isEmpty && trimmedKey.isNotEmpty) {
+      final translated = await _translateCuesDirectGroqPipeline(
+        cues,
+        normSource,
+        normTarget,
+        trimmedKey,
+        onStatus: onStatus,
+      );
+      return reconstructSrt(cues, translated);
+    }
+
+    // Cloudflare Worker v6 `srt_text` path:
+    // Batch into <=240 cues per HTTP call so even 1,500-cue full movies stay safely
+    // under Cloudflare Workers' per-request subrequest cap!
+    const maxCuesPerWorkerCall = 240;
+    final totalBatches = (cues.length / maxCuesPerWorkerCall).ceil();
+    final translatedBlocks = <String>[];
+    final uri = Uri.parse(effectiveWorker);
+
+    for (int b = 0; b < totalBatches; b++) {
+      final start = b * maxCuesPerWorkerCall;
+      final end = math.min(start + maxCuesPerWorkerCall, cues.length);
+      final slice = cues.sublist(start, end);
+      final sliceSrt = reconstructSrt(slice, {for (final c in slice) '${c.index}': c.text});
+
+      onStatus?.call(
+        totalBatches == 1
+            ? 'Translating original subtitle to ${normTarget.toUpperCase()}...'
+            : 'Translating subtitle part ${b + 1}/$totalBatches to ${normTarget.toUpperCase()}...',
+      );
+
+      final res = await _postJsonWithRetry(
+        uri,
+        {'Content-Type': 'application/json'},
+        jsonEncode({
+          'srt_text': sliceSrt,
+          'source_language': normSource,
+          'target_language': normTarget,
+        }),
+        maxAttempts: 2,
+      );
+      final body = utf8.decode(res.bodyBytes, allowMalformed: true).replaceFirst('\uFEFF', '').trim();
+      if (res.statusCode < 200 || res.statusCode >= 300) {
+        String detail = body;
+        try {
+          final errJson = jsonDecode(body);
+          if (errJson is Map && errJson['error'] != null) {
+            detail = errJson['error'].toString();
+          }
+        } catch (_) {}
+        throw Exception('Subtitle translation failed (HTTP ${res.statusCode}): $detail');
+      }
+      if (body.isNotEmpty) {
+        translatedBlocks.add(body);
+      }
+    }
+
+    return translatedBlocks.join('\n\n').trim();
   }
 
   /// Generates a synced, context-translated, validated, UTF-8 BOM `.srt` subtitle
