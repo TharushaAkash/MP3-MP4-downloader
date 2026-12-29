@@ -41,6 +41,13 @@ const SCRIPT_REGEX = {
 
 const GEMINI_MODELS = ['gemini-flash-lite-latest', 'gemini-flash-latest'];
 
+const GEMINI_SAFETY_SETTINGS = [
+  { category: 'HARM_CATEGORY_HARASSMENT', threshold: 'BLOCK_NONE' },
+  { category: 'HARM_CATEGORY_HATE_SPEECH', threshold: 'BLOCK_NONE' },
+  { category: 'HARM_CATEGORY_SEXUALLY_EXPLICIT', threshold: 'BLOCK_NONE' },
+  { category: 'HARM_CATEGORY_DANGEROUS_CONTENT', threshold: 'BLOCK_NONE' },
+];
+
 const GROQ_TRANSLATION_MODELS = [
   'openai/gpt-oss-120b',
   'qwen/qwen3.8-27b',
@@ -351,6 +358,7 @@ async function transcribeWithGeminiAudio(file, sourceLang, apiKey) {
               maxOutputTokens: 65536,
               responseMimeType: 'application/json',
             },
+            safetySettings: GEMINI_SAFETY_SETTINGS,
           }),
         },
         { maxAttempts: 1, timeoutMs: 55000, fastFailover: true }
@@ -570,14 +578,17 @@ function buildTranslationPrompt(items, contextBefore, contextAfter, sourceLang, 
   if (targetLang === 'si') {
     systemLines.push(
       'SRI LANKAN SPOKEN SINHALA (කටවහර) STYLE RULES — MANDATORY:',
-      '- Write like real Sri Lankans actually speak in movies, dramas, and everyday life (කටවහර), NEVER stiff formal/bookish/news-anchor written Sinhala (ලිඛිත භාෂාව).',
-      '- Use natural spoken pronouns: මම, ඔයා, එයා, අපි, ඒගොල්ලො, මේක, ඒක — AVOID bookish ඔහු, ඇය, ඔවුන්, නුඹ unless the scene is genuinely formal/historical.',
-      '- Use natural spoken verb forms & endings: ගියා, ආවා, කිව්වා, බැහැ/බෑ, ඕනෙ, වෙනවා, ඉන්නවා, කරන්නෙ, දන්නවද, නැද්ද, පුළුවන් — AVOID stiff written endings like ගියේය, පැවසීය, නොහැකිය, යුතුය, ආරම්භ වේ, සිදු කරයි, තිබේද.',
-      '- Example of BAD written style: "වර්ෂාව ආරම්භ වීමට පෙර අපි දැන්ම පිටවිය යුතුයි."',
-      '- Example of GOOD spoken Sri Lankan style: "වහින්න කලින් අපි දැන්ම යන්න ඕනෙ."',
-      '- Example of BAD written style: "ඔහු කාමරයට ඇතුළු වූ විට මට මගේ ඇස් විශ්වාස කළ නොහැකි විය."',
-      '- Example of GOOD spoken Sri Lankan style: "එයා කාමරේට ආපු වෙලේ මට ඇස් අදහාගන්නත් බැරි වුණා."',
-      '- Match the speaker\'s natural emotion, slang, warmth, or urgency authentically (use natural spoken flow like ඇත්තටම, පොඩ්ඩක්, නේද, අනේ, හරි when it fits the dialogue).'
+      '- Write like real Sri Lankans actually speak in movies, TV dramas, and everyday life (කටවහර). NEVER use stiff textbook/written/news Sinhala (ලිඛිත භාෂාව).',
+      '- Use natural spoken pronouns: මම, ඔයා, එයා, අපි, ඒගොල්ලො, මේක, ඒක — AVOID bookish ඔහු, ඇය, ඔවුන්, නුඹ.',
+      '- Use natural spoken verb endings: ගියා, ආවා, කිව්වා, බෑ/බැහැ, ඕනෙ, වෙනවා, ඉන්නවා, කරන්නෙ, දන්නවද, නැද්ද, පුළුවන් — AVOID bookish endings like ගියේය, පැවසීය, නොහැකිය, යුතුය, ආරම්භ වේ, සිදු කරයි, දෝෂ දාන්න.',
+      '- NEVER transliterate common English words awkwardly into Sinhala letters (e.g. NEVER write "ගුඩ්බායි", "බෑග්ස්", "සොරි වෙන්න"). Use natural Sinhala phrasing instead.',
+      '- Match these EXACT spoken Sri Lankan movie subtitle examples:',
+      '  * "Wait, are you serious right now?" -> "ඉන්න පොඩ්ඩක්, ඔයා ඇත්තටමද මේ කියන්නේ?"',
+      '  * "Don\'t worry about it, I\'ve got your back." -> "ඒ ගැන හිතන්න එපා, මම ඉන්නවනේ."',
+      '  * "He walked out without even saying goodbye." -> "එයා කාටවත් මුකුත් කියන්නෙවත් නැතුව යන්න ගියා."',
+      '  * "Come on, we\'re gonna be late!" -> "යමු අනේ, අපිට පරක්කු වෙනවා!"',
+      '  * "I can\'t believe you actually did that." -> "ඔයා ඇත්තටම එහෙම කළා කියලා මට හිතාගන්නවත් බෑ."',
+      '  * "We need to leave right now before the rain starts." -> "වහින්න කලින් අපි දැන්ම යන්න ඕනෙ."'
     );
   }
 
@@ -618,15 +629,21 @@ async function callGeminiTranslate(systemPrompt, userContent, model, apiKey) {
         contents: [{ role: 'user', parts: [{ text: userContent }] }],
         generationConfig: {
           temperature: 0.3,
+          maxOutputTokens: 8192,
           responseMimeType: 'application/json',
         },
+        safetySettings: GEMINI_SAFETY_SETTINGS,
       }),
     },
-    { maxAttempts: 1, timeoutMs: 14000, fastFailover: true }
+    { maxAttempts: 2, timeoutMs: 16000, fastFailover: false }
   );
   if (!res.ok) throw new Error(`Gemini ${model} HTTP ${res.status}`);
   const data = await res.json();
   const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+  if (!rawText) {
+    const reason = data?.candidates?.[0]?.finishReason || data?.promptFeedback?.blockReason || 'empty';
+    throw new Error(`Gemini ${model} ${reason}`);
+  }
   return extractTranslationMap(extractJsonObject(rawText));
 }
 
