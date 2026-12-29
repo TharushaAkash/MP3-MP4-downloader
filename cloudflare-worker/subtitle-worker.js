@@ -39,7 +39,7 @@ const SCRIPT_REGEX = {
   zh: /[\u4E00-\u9FFF]/,
 };
 
-const GEMINI_MODELS = ['gemini-flash-latest', 'gemini-flash-lite-latest'];
+const GEMINI_MODELS = ['gemini-flash-lite-latest', 'gemini-flash-latest'];
 
 const GROQ_TRANSLATION_MODELS = [
   'openai/gpt-oss-120b',
@@ -622,7 +622,7 @@ async function callGeminiTranslate(systemPrompt, userContent, model, apiKey) {
         },
       }),
     },
-    { maxAttempts: 1, timeoutMs: 9000, fastFailover: true }
+    { maxAttempts: 1, timeoutMs: 14000, fastFailover: true }
   );
   if (!res.ok) throw new Error(`Gemini ${model} HTTP ${res.status}`);
   const data = await res.json();
